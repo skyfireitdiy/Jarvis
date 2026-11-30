@@ -320,7 +320,6 @@ cd Jarvis
 export PATH="$(pwd)/src/jarvis/jarvis_data/deps/x86_64_linux:$PATH"
 uv tool install -e . --python 3.12
 uv tool install playwright
-uv tool install ddgr
 ```
 
 > Docker 相关说明请参考 [Docker 使用指南](docs/docker_usage.md)；主安装入口已统一为“源码下载 + 仓库内置 `uv` + `uv tool` 安装”方式。

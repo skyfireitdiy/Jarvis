@@ -9,7 +9,6 @@ from jarvis.jarvis_utils.output import PrettyOutput
 # -*- coding: utf-8 -*-
 
 import html
-import json
 import re
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -25,9 +24,6 @@ try:
     PLAYWRIGHT_AVAILABLE = True
 except ImportError:
     PLAYWRIGHT_AVAILABLE = False
-import shutil
-import subprocess
-import sys
 
 # pylint: disable=import-error,missing-module-docstring
 
@@ -272,7 +268,7 @@ class SearchWebTool:
         agent: Agent,
         site: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """ddgr 失败时的降级入口：先多源聚合，失败再退回 Bing。
+        """搜索主入口：先多源聚合，无结果时退回 Bing 搜索。
 
         参数:
             query: 搜索关键词
@@ -282,7 +278,7 @@ class SearchWebTool:
         返回:
             Dict[str, Any]: 与 execute 一致的输出结构
         """
-        PrettyOutput.auto_print("⚠️ ddgr 不可用，降级到多源聚合搜索...")
+        PrettyOutput.auto_print("🔍 开始多源聚合搜索...")
         try:
             aggregated = self._search_multi_source(query=query, site=site)
         except Exception as e:
@@ -374,134 +370,6 @@ class SearchWebTool:
             deduped.append(item)
         return deduped
 
-    def _get_ddgr_command(self) -> list[str]:
-        """获取 ddgr 命令，支持多种调用方式
-
-        返回:
-            list[str]: ddgr 命令列表
-        """
-        # 方法1: 尝试直接使用 ddgr 命令（如果它在 PATH 中）
-        ddgr_path = shutil.which("ddgr")
-        if ddgr_path:
-            return [ddgr_path]
-
-        # 方法2: 尝试使用 python -m ddgr（适用于 uv tool install 等安装方式）
-        try:
-            # 检查 ddgr 模块是否可用
-            import importlib.util
-
-            spec = importlib.util.find_spec("ddgr")
-            if spec is not None:
-                return [sys.executable, "-m", "ddgr"]
-        except Exception as e:
-            save_exception(
-                e, module="jarvis_tools.search_web", function="_get_ddgr_command"
-            )
-            pass
-
-        # 方法3: 回退到直接使用 ddgr（让 subprocess 处理错误）
-        return ["ddgr"]
-
-    def _search_with_ddgr(
-        self,
-        query: str,
-        agent: Agent,
-        site: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        # pylint: disable=too-many-locals, broad-except
-        """使用ddgr命令执行网络搜索、抓取内容并总结结果。"""
-        try:
-            # 获取 ddgr 命令
-            ddgr_cmd = self._get_ddgr_command()
-
-            # 构建ddgr命令
-            cmd = ddgr_cmd + [
-                "--json",
-                "--np",
-                "-x",
-            ]  # --np 表示不提示，直接执行；-x 显示完整URL
-
-            # 添加网站特定搜索参数
-            if site:
-                cmd.extend(["-w", site])
-
-            # 添加搜索关键词
-            cmd.append(query)
-
-            result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=30, check=False
-            )
-
-            if result.returncode != 0:
-                PrettyOutput.auto_print(f"⚠️ ddgr 命令执行失败: {result.stderr}")
-                # 降级到 Playwright 方案
-                return self._fallback_search(query=query, agent=agent, site=site)
-
-            try:
-                results = json.loads(result.stdout)
-            except json.JSONDecodeError as e:
-                PrettyOutput.auto_print(f"⚠️ 解析ddgr JSON输出失败: {e}")
-                # 降级到 Playwright 方案
-                return self._fallback_search(query=query, agent=agent, site=site)
-
-            if not results:
-                PrettyOutput.auto_print("⚠️ ddgr 未找到搜索结果")
-                # 降级到 Playwright 方案
-                return self._fallback_search(query=query, agent=agent, site=site)
-
-            # 先打印搜索结果
-            PrettyOutput.auto_print("🔍 网络搜索结果")
-            PrettyOutput.auto_print(f"📝 查询关键词: {query}")
-            PrettyOutput.auto_print(f"📊 搜索结果数: {len(results)}")
-            PrettyOutput.auto_print("📄 搜索摘要:")
-
-            # 收集搜索结果并格式化输出
-            results_text = ""
-            visited_urls = []
-
-            for idx, r in enumerate(results[:10], 1):
-                title = r.get("title", "")
-                url = r.get("url", "")
-                abstract = r.get("abstract", "")
-
-                if title:
-                    PrettyOutput.auto_print(f"  {idx}. {title}")
-                    if url:
-                        PrettyOutput.auto_print(f"     URL: {url}")
-                        visited_urls.append(url)
-                    if abstract:
-                        PrettyOutput.auto_print(
-                            f"     摘要: {abstract[:150]}..."
-                            if len(abstract) > 150
-                            else f"     摘要: {abstract}"
-                        )
-
-                    # 添加到返回文本
-                    results_text += f"{idx}. {title}\n"
-                    if url:
-                        results_text += f"   URL: {url}\n"
-                    if abstract:
-                        results_text += f"   摘要: {abstract}\n"
-                    results_text += "\n"
-
-            # 添加提示信息
-            results_text += "💡 提示：如果想要获取详细信息，可以调用read_webpage工具\n"
-
-            return {
-                "stdout": results_text,
-                "stderr": "",
-                "success": True,
-            }
-
-        except subprocess.TimeoutExpired:
-            PrettyOutput.auto_print("⚠️ ddgr 命令执行超时")
-            # 降级到 Playwright 方案
-            return self._fallback_search(query=query, agent=agent, site=site)
-        except Exception as e:
-            PrettyOutput.auto_print(f"❌ 网页搜索过程中发生错误: {e}")
-            # 降级到 Playwright 方案
-            return self._fallback_search(query=query, agent=agent, site=site)
-
     def _build_bing_url(self, query: str, site: Optional[str] = None) -> str:
         """构建 Bing 搜索 URL。
 
@@ -563,7 +431,7 @@ class SearchWebTool:
         site: Optional[str],
         backend: str = "Bing",
     ) -> Dict[str, Any]:
-        """格式化搜索结果输出（与 ddgr 保持一致）。"""
+        """格式化搜索结果输出。"""
         PrettyOutput.auto_print(f"🔍 网络搜索结果（来源: {backend}）")
         PrettyOutput.auto_print(f"📝 查询关键词: {query}")
         if site:
@@ -608,9 +476,9 @@ class SearchWebTool:
         site: Optional[str] = None,
     ) -> Dict[str, Any]:
         # pylint: disable=too-many-locals, broad-except
-        """使用 Bing 搜索作为 ddgr 的降级方案。"""
+        """使用 Bing 搜索作为多源聚合无结果时的兜底方案。"""
         search_url = self._build_bing_url(query, site)
-        PrettyOutput.auto_print("⚠️ ddgr 搜索失败，正在降级使用 Bing 搜索...")
+        PrettyOutput.auto_print("⚠️ 多源聚合无结果，回退使用 Bing 搜索...")
         PrettyOutput.auto_print(f"🌐 访问搜索页面: {search_url}")
 
         try:
@@ -661,7 +529,7 @@ class SearchWebTool:
         """
         Executes the web search.
 
-        Uses ddgr command to search the web and scrape pages for content.
+        先并行聚合 StackOverflow / GitHub / 360 多源结果，无结果时回退 Bing。
         Supports site-specific search.
         """
         query = args.get("query")
@@ -680,7 +548,7 @@ class SearchWebTool:
         # 提取可选参数
         site = args.get("site")
 
-        return self._search_with_ddgr(query=query, agent=agent, site=site)
+        return self._fallback_search(query=query, agent=agent, site=site)
 
     @staticmethod
     def check() -> bool:

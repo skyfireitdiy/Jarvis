@@ -213,7 +213,7 @@ class TestSearchMultiSource:
 
 
 class TestFallbackSearch:
-    """ddgr 降级入口测试。"""
+    """搜索主入口测试：多源聚合优先，无结果回退 Bing。"""
 
     def test_uses_aggregation_when_available(self):
         tool = SearchWebTool()
