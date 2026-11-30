@@ -8,7 +8,8 @@ sub_agent 工具
 - 可选参数：summary_prompt
 - 子Agent继承父Agent的对话历史，无需指定system_prompt
 - 工具集：默认使用系统工具集（无需传入 use_tools）
-- 继承父 Agent 的部分配置：model_group、input_handler、execute_tool_confirm、multiline_inputer、use_methodology、use_analysis；其他参数需显式提供
+- 继承父 Agent 的部分配置：model_group、input_handler、execute_tool_confirm、multiline_inputer、use_methodology；其他参数需显式提供
+- 任务分析（use_analysis）默认关闭：子 Agent 是临时执行单元，任务分析/满意度收集/方法论生成对父 Agent 才有意义，且会额外消耗模型调用并打断并行流程
 - 非交互模式：默认继承父 Agent 的交互设置；调用方可通过 force_non_interactive=True 强制子 Agent 非交互（工具调用场景应强制，避免并行子 Agent 抢占终端输入）
 - 子Agent必须自动完成(auto_complete=True)且需要summary(need_summary=True)
 """
@@ -176,7 +177,6 @@ class SubAgentTool:
             parent_execute_tool_confirm = None
             parent_multiline_inputer = None
             parent_use_methodology = None
-            parent_use_analysis = None
             parent_non_interactive = None  # 继承父Agent的非交互模式设置
             parent_auto_complete = None  # 继承父Agent的自动完成设置
             try:
@@ -190,7 +190,6 @@ class SubAgentTool:
                     parent_use_methodology = getattr(
                         parent_agent, "use_methodology", None
                     )
-                    parent_use_analysis = getattr(parent_agent, "use_analysis", None)
                     parent_non_interactive = getattr(
                         parent_agent, "non_interactive", None
                     )
@@ -230,7 +229,8 @@ class SubAgentTool:
                 need_summary=need_summary,
                 multiline_inputer=parent_multiline_inputer,
                 use_methodology=parent_use_methodology,
-                use_analysis=parent_use_analysis,
+                # 子 Agent 是临时执行单元，默认关闭任务分析（不继承父 Agent 设置）
+                use_analysis=False,
                 force_save_memory=None,
                 files=None,
                 non_interactive=force_non_interactive,
