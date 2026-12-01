@@ -166,6 +166,8 @@ function makeHarness(overrides = {}) {
   const topologyDaemonSessions = ref([])
   const topologyExtensionSessions = ref([])
   const getWorkspaceTargetNodeId = vi.fn(() => 'master')
+  // 插件文件链接处理器（file_link_handlers 扩展点）：默认无注册
+  const pluginFileLinkHandlers = ref([])
 
   const api = useWorkspaceEditor({
     // 直传
@@ -275,6 +277,7 @@ function makeHarness(overrides = {}) {
     topologyDaemonSessions: () => topologyDaemonSessions,
     topologyExtensionSessions: () => topologyExtensionSessions,
     getWorkspaceTargetNodeId: () => getWorkspaceTargetNodeId,
+    pluginFileLinkHandlers: () => pluginFileLinkHandlers,
     ...overrides,
   })
 
@@ -293,7 +296,7 @@ function makeHarness(overrides = {}) {
       effectiveGlobalSearchAgentId, fileTreeState, expandedAgents, fileTreeExpanded, fileTreeLoading,
       fileTreeSelectedAgentId, fileTreeSelectedPath, selectedAgentId, gitLogLoading,
       topologyDaemonSessions, topologyExtensionSessions, currentAgent, workspaceHostsChat,
-      workspaceHostsTerminal,
+      workspaceHostsTerminal, pluginFileLinkHandlers,
     },
     mocks: {
       showToast, showConfirm, pushOverlayState, getNodeDisplayName, getCurrentAgentOrNull, isStoppedAgent,
@@ -546,6 +549,86 @@ describe('useWorkspaceEditor', () => {
       const { api, mocks } = makeHarness()
       await api.ensureWorkspaceSidebarFileTree(null)
       expect(mocks.initFileTree).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('openFileLink（插件文件链接处理器分发）', () => {
+    // 构造 fetchFileStat 成功响应
+    function statOk() {
+      return { ok: true, json: async () => ({ success: true, data: { type: 'file' } }) }
+    }
+    function callOk(data) {
+      return { ok: true, json: async () => ({ success: true, result: data }) }
+    }
+
+    it('无插件注册时行为不变：校验存在后在编辑器打开', async () => {
+      const { api, mocks } = makeHarness()
+      mocks.fetchWithAuth.mockResolvedValueOnce(statOk())
+      const result = await api.openFileLink('/abs/x.py')
+      expect(result).toMatchObject({ success: true, path: '/abs/x.py' })
+      expect(result.handledByPlugin).toBeUndefined()
+      // 只发生 file-stat 一次请求，未调用插件回调
+      expect(mocks.fetchWithAuth).toHaveBeenCalledTimes(1)
+      expect(mocks.fetchWithAuth.mock.calls[0][0]).toContain('file-stat')
+    })
+
+    it('命中插件处理器时调用回调并返回插件数据，不再打开编辑器', async () => {
+      const { api, mocks, refs } = makeHarness()
+      refs.pluginFileLinkHandlers.value = [
+        { id: 'md-link', plugin: 'md-preview', extType: 'file_link_handlers', callback: 'preview_markdown', match: { ext: ['.md'] }, display: 'preview' },
+      ]
+      mocks.fetchWithAuth
+        .mockResolvedValueOnce(statOk())
+        .mockResolvedValueOnce(callOk({ content: '# hi', path: '/abs/readme.md', title: 'readme.md' }))
+      const result = await api.openFileLink('/abs/readme.md')
+      expect(result.success).toBe(true)
+      expect(result.handledByPlugin).toMatchObject({ plugin: 'md-preview', id: 'md-link', display: 'preview' })
+      expect(result.pluginData).toMatchObject({ content: '# hi' })
+      // 插件接管后不再打开编辑器（无 file-content 请求）
+      expect(mocks.fetchWithAuth.mock.calls.map(c => c[0]).some(u => u.includes('file-content'))).toBe(false)
+      // 校验回调请求体
+      const callBody = JSON.parse(mocks.fetchWithAuth.mock.calls[1][1].body)
+      expect(callBody).toMatchObject({ plugin: 'md-preview', function: 'preview_markdown' })
+      expect(callBody.arguments).toMatchObject({ path: '/abs/readme.md' })
+    })
+
+    it('扩展名不匹配时不走插件，回退编辑器打开', async () => {
+      const { api, mocks, refs } = makeHarness()
+      refs.pluginFileLinkHandlers.value = [
+        { id: 'md-link', plugin: 'md-preview', callback: 'preview_markdown', match: { ext: ['.md'] }, display: 'preview' },
+      ]
+      mocks.fetchWithAuth.mockResolvedValueOnce(statOk())
+      const result = await api.openFileLink('/abs/x.py')
+      expect(result.success).toBe(true)
+      expect(result.handledByPlugin).toBeUndefined()
+      // 未命中插件：只有 file-stat，无插件 function-call
+      expect(mocks.fetchWithAuth).toHaveBeenCalledTimes(1)
+      expect(mocks.fetchWithAuth.mock.calls[0][0]).toContain('file-stat')
+    })
+
+    it('插件回调失败时提示并回退编辑器打开', async () => {
+      const { api, mocks, refs } = makeHarness()
+      refs.pluginFileLinkHandlers.value = [
+        { id: 'md-link', plugin: 'md-preview', callback: 'preview_markdown', match: { ext: ['.md'] }, display: 'preview' },
+      ]
+      mocks.fetchWithAuth
+        .mockResolvedValueOnce(statOk())
+        .mockResolvedValueOnce({ ok: false, json: async () => ({ success: false, error: { message: 'boom' } }) })
+      const result = await api.openFileLink('/abs/readme.md')
+      expect(result.success).toBe(true)
+      expect(result.handledByPlugin).toBeUndefined()
+      expect(mocks.showToast).toHaveBeenCalledWith(expect.stringContaining('boom'), 'warning')
+    })
+
+    it('文件不存在时返回失败、不打开也不调插件', async () => {
+      const { api, mocks, refs } = makeHarness()
+      refs.pluginFileLinkHandlers.value = [
+        { id: 'md-link', plugin: 'md-preview', callback: 'preview_markdown', match: { ext: ['.md'] }, display: 'preview' },
+      ]
+      mocks.fetchWithAuth.mockResolvedValueOnce({ ok: false, json: async () => ({ success: false, error: { message: 'not found' } }) })
+      const result = await api.openFileLink('/abs/readme.md')
+      expect(result.success).toBe(false)
+      expect(mocks.fetchWithAuth).toHaveBeenCalledTimes(1)
     })
   })
 })

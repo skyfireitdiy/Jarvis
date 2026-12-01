@@ -26,3 +26,17 @@ frontend:
       # display: preview 表示回调返回原始 Markdown 文本，前端用会话渲染管线
       # （marked + mermaid/dot 图表）渲染为 HTML 展示在预览弹窗
       display: preview
+  # file_link_handlers 扩展点：点击会话/终端消息中的文件路径时优先交给插件处理。
+  # 未注册任何处理器时，点击路径的默认行为是在编辑器中打开文件；
+  # 此处为 .md/.markdown 注册处理器，点击后直接打开 Markdown 预览弹窗。
+  # 处理器失败时会自动回退到编辑器打开，不影响用户操作。
+  file_link_handlers:
+    - id: preview-file-link
+      title: "Markdown 预览"
+      # callback: 回调函数名，须在 plugin/api.py 的 PUBLIC_FUNCTIONS 白名单内
+      callback: preview_markdown
+      # match: 仅当路径后缀命中 ext 时交给本处理器（大小写不敏感）
+      match:
+        ext: [".md", ".markdown"]
+      # display: preview 表示回调返回原始 Markdown 文本，交给宿主的预览弹窗渲染
+      display: preview

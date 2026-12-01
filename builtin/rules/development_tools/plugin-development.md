@@ -196,6 +196,21 @@ YAML 编排流水线，配合 `OrganizeAgents` 与 `jca -n --task-file` 消费�
 
 前端通过 `GET /api/plugins/{node_id}/{name}/frontend/{path}` 动态加载插件 JS（后端返回 JSON 包裹的 content），用 Blob URL `import()` 加载为 Vue 组件。插件 JS 应**单文件自包含**（不引用相对路径资源），否则 Blob module 无法解析。
 
+**声明式扩展点（不加载组件）**：`context_menu_items`（目录树右键菜单）与 `file_link_handlers`（消息文件路径点击）不加载前端 JS，只声明「条目 + 回调函数」，回调实现在 `plugin/api.py` 的 `PUBLIC_FUNCTIONS` 白名单内，前端经 `POST /api/plugins/{node_id}/function-call` 调用。两者都支持 `display: preview`（回调返回 Markdown 文本，由宿主的预览弹窗渲染）。
+
+`file_link_handlers` 用于接管「点击会话/终端消息中的文件路径」：默认行为是在编辑器中打开；插件可用 `match.ext`（扩展名数组，大小写不敏感）声明只处理特定文件，回调失败自动回退编辑器打开。示例：
+
+```yaml
+frontend:
+  file_link_handlers:
+    - id: preview-file-link
+      title: "Markdown 预览"
+      callback: preview_markdown
+      match:
+        ext: [".md", ".markdown"]
+      display: preview
+```
+
 ### 7. LSP 语言服务（lsp/，可选）
 
 插件可在 config.yaml 声明 `lsp.languages`，为指定语言注册 LSP 服务器。声明会按语言名**深度合并**进全局 `lsp.languages`（与用户手动写全局 `~/.jarvis/config.yaml` 等效），插件安装后免重启生效、卸载后自动撤销。

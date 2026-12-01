@@ -149,6 +149,8 @@ export function useWorkspaceEditor({
   topologyDaemonSessions: topologyDaemonSessionsGetter,
   topologyExtensionSessions: topologyExtensionSessionsGetter,
   getWorkspaceTargetNodeId: getWorkspaceTargetNodeIdGetter,
+  // 插件文件链接处理器清单（file_link_handlers 扩展点，usePlugins 提供）
+  pluginFileLinkHandlers: pluginFileLinkHandlersGetter,
 }) {
   // 侧边栏布局常量：活动栏固定 44px；侧边栏最小宽度与 App.vue 的 EDITOR_SIDEBAR_MIN_WIDTH 保持一致。
   const WORKSPACE_ACTIVITY_BAR_WIDTH = 44
@@ -1831,8 +1833,84 @@ function resolveFileLinkCandidates(rawPath, agentId = null) {
   return candidates
 }
 
-// 点击消息中的文件路径：校验文件存在后在编辑器中打开（不存在则提示，不打开）。
-// 返回 { success, path?, agentId?, error? }，供调用方决定是否提示。
+// ===== 文件链接处理器（file_link_handlers 扩展点）=====
+// 判断插件声明的 match 条件是否命中给定路径。当前支持：
+//   - ext: 扩展名数组（含点，如 [".md", ".markdown"]），大小写不敏感；
+//   - 未声明 match（或 match 不是对象）视为命中任意文件。
+function matchFileLinkHandler(handler, absPath) {
+  const match = handler?.match
+  if (!match || typeof match !== 'object') return true
+  if (Array.isArray(match.ext) && match.ext.length > 0) {
+    const lower = String(absPath || '').toLowerCase()
+    if (!match.ext.some(ext => lower.endsWith(String(ext).toLowerCase()))) return false
+  }
+  return true
+}
+
+// 在已注册的文件链接处理器中挑第一个命中的（按扩展清单顺序，先声明先匹配）。
+function findFileLinkHandler(absPath) {
+  const handlers = typeof pluginFileLinkHandlersGetter === 'function' ? pluginFileLinkHandlersGetter() : null
+  const list = (handlers && handlers.value) || handlers || []
+  if (!Array.isArray(list)) return null
+  return list.find(handler => matchFileLinkHandler(handler, absPath)) || null
+}
+
+// 调用插件文件链接回调（POST /api/plugins/{node_id}/function-call）。
+// 返回 { ok: true, data } 或 { ok: false, error }；任何异常都转为 ok:false，
+// 由调用方回退到默认行为（编辑器打开），不影响用户操作。
+async function callFileLinkHandler(handler, absPath, agentId) {
+  const pluginName = handler?.plugin
+  const fnName = handler?.callback || handler?.id
+  if (!pluginName || !fnName) {
+    return { ok: false, error: '插件文件链接处理器缺少 plugin/callback 配置' }
+  }
+  const agent = agentId
+    ? (agentListGetter().value.find(a => a.agent_id === agentId) || getVirtualWorkspaceAgent(agentId))
+    : null
+  const targetNodeId = String(agent?.node_id || '').trim() || getWorkspaceTargetNodeId() || 'master'
+  const { host, port } = getGatewayAddress()
+  const url = buildNodeHttpUrl(host, port, targetNodeId, 'plugins/' + encodeURIComponent(targetNodeId) + '/function-call')
+  try {
+    const response = await fetchWithAuth(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        plugin: pluginName,
+        function: fnName,
+        arguments: {
+          nodeId: targetNodeId,
+          agentId: agentId || '',
+          path: absPath,
+          workingDir: String(agent?.working_dir || '').trim(),
+          plugin: pluginName,
+          itemId: handler.id,
+        },
+      }),
+    })
+    let result = null
+    try {
+      result = await response.json()
+    } catch {
+      result = null
+    }
+    if (!response.ok || !result || !result.success) {
+      const err = (result && result.error) || {}
+      return { ok: false, error: err.message || err.code || '插件回调失败' }
+    }
+    // 兼容两种返回结构：{ result: {...} } 与 { data: {...} }
+    let data = result.result !== undefined ? result.result : result.data
+    if (data && typeof data === 'object' && 'data' in data && !('content' in data) && !('html' in data)) {
+      data = data.data
+    }
+    return { ok: true, data }
+  } catch (error) {
+    return { ok: false, error: error?.message || '插件回调异常' }
+  }
+}
+
+// 点击消息中的文件路径：先尝试插件文件链接处理器（file_link_handlers 扩展点），
+// 未命中或插件处理失败时回退默认行为——校验文件存在后在编辑器中打开。
+// 返回 { success, path?, agentId?, error?, handledByPlugin? }，供调用方决定是否提示。
 async function openFileLink(rawPath, agentId = null) {
   const candidates = resolveFileLinkCandidates(rawPath, agentId)
   if (candidates.length === 0) {
@@ -1845,6 +1923,24 @@ async function openFileLink(rawPath, agentId = null) {
     } catch (error) {
       lastError = error?.message || ''
       continue
+    }
+    // 文件确认存在后，先尝试插件注册的处理器（如 md-preview 对 .md 文件预览）。
+    // 插件未命中或处理失败都回退到默认行为（编辑器打开），保证点击始终有响应。
+    const handler = findFileLinkHandler(candidate.path)
+    if (handler) {
+      const handled = await callFileLinkHandler(handler, candidate.path, candidate.agentId)
+      if (handled.ok) {
+        return {
+          success: true,
+          path: candidate.path,
+          agentId: candidate.agentId,
+          handledByPlugin: { plugin: handler.plugin, id: handler.id, display: handler.display || null },
+          pluginData: handled.data,
+        }
+      }
+      if (handled.error) {
+        showToast(`插件处理失败，已改用编辑器打开：${handled.error}`, 'warning')
+      }
     }
     await openWorkspaceFile(candidate.path, candidate.agentId)
     return { success: true, path: candidate.path, agentId: candidate.agentId }

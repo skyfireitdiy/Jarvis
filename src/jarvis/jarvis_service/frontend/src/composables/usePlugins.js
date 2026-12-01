@@ -2,6 +2,7 @@
 //
 // 从 App.vue 的 <script setup> 中拆出（Issue #118 Step 8），保持行为完全一致：
 // - 状态：pluginExtensions / pluginAdminTabs / pluginSidebarViews / pluginToolPanels / pluginPaneViews
+//   / pluginContextMenuItems / pluginFileLinkHandlers
 // - 标题映射：pluginSidebarTitle / pluginToolPanelTitle / pluginPaneTitle / WORKSPACE_SIDEBAR_TITLES / workspaceSidebarTitle
 // - 加载：loadPluginExtensionsForUi / resolvePluginExtensionComponent
 // - 判断：isPluginSidebarView / isPluginToolView / isPluginPaneView
@@ -30,6 +31,9 @@ export function usePlugins({
   const pluginToolPanels = computed(() => pluginExtensions.value.filter(e => e.extType === 'tool_panels'))
   const pluginPaneViews = computed(() => pluginExtensions.value.filter(e => e.extType === 'pane_views'))
   const pluginContextMenuItems = computed(() => pluginExtensions.value.filter(e => e.extType === 'context_menu_items'))
+  // 文件链接处理器（file_link_handlers 扩展点）：会话消息 / diff 标题中点击文件路径时，
+  // 按 match 条件（如扩展名）匹配到的插件回调优先执行；无匹配时默认在编辑器打开。
+  const pluginFileLinkHandlers = computed(() => pluginExtensions.value.filter(e => e.extType === 'file_link_handlers'))
   // 动态侧边栏 view 的标题映射：view 名 = `plugin:${id}`
   function pluginSidebarTitle(view) {
     const ext = pluginSidebarViews.value.find(e => `plugin:${e.id}` === view)
@@ -175,6 +179,7 @@ export function usePlugins({
     pluginToolPanels,
     pluginPaneViews,
     pluginContextMenuItems,
+    pluginFileLinkHandlers,
     pluginSidebarTitle,
     pluginToolPanelTitle,
     pluginPaneTitle,

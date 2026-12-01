@@ -50,11 +50,17 @@ export async function fetchPluginExtensions({
         "tool_panels",
         "pane_views",
         "context_menu_items",
+        // 文件链接处理器：会话消息 / diff 标题中点击文件路径时的处理器。
+        // 未注册任何处理器时，默认行为是在编辑器中打开该文件。
+        "file_link_handlers",
       ]) {
         const list = frontend[extType];
         if (!Array.isArray(list)) continue;
         for (const ext of list) {
-          if (!ext || !ext.id || !ext.entry) continue;
+          if (!ext || !ext.id) continue;
+          // file_link_handlers 是纯声明式回调（由后端 plugin/api.py 实现），
+          // 不需要前端 JS 入口文件，因此不强制要求 entry；其余扩展点仍需 entry。
+          if (extType !== "file_link_handlers" && !ext.entry) continue;
           extensions.push({
             nodeId,
             plugin: plugin.id || plugin.name,

@@ -3635,6 +3635,7 @@ const {
   restoreWorkspacePaneLayout, restoreWorkspacePaneContents, canRestoreWorkspacePaneContents,
   // 插件扩展（usePlugins 返回透传）
   pluginExtensions, pluginAdminTabs, pluginSidebarViews, pluginToolPanels, pluginPaneViews, pluginContextMenuItems,
+  pluginFileLinkHandlers,
   pluginSidebarTitle, pluginToolPanelTitle, pluginPaneTitle, WORKSPACE_SIDEBAR_TITLES, workspaceSidebarTitle,
   loadPluginExtensionsForUi, resolvePluginExtensionComponent, isPluginSidebarView,
   isPluginToolView, isPluginPaneView, pluginSidebarCompCache, activePluginSidebarComp,
@@ -3864,6 +3865,7 @@ const {
   topologyDaemonSessions: () => topologyDaemonSessions,
   topologyExtensionSessions: () => topologyExtensionSessions,
   getWorkspaceTargetNodeId: () => getWorkspaceTargetNodeId,
+  pluginFileLinkHandlers: () => pluginFileLinkHandlers,
 })
 // 暴露「在编辑器中打开文件」的钩子给插件前端扩展。
 // 插件常需要展示自己产出的文件（如黑灯工厂的 _reversa_sdd/ 产物），侧边栏内嵌预览
@@ -3962,6 +3964,7 @@ const {
   copyTextToClipboard: () => copyTextToClipboard,
   getPanelAgent: () => getPanelAgent,
   getCurrentAgentOrNull: () => getCurrentAgentOrNull,
+  openMarkdownPreview: (...args) => openMarkdownPreview(...args),
 })
 
 // 目录树右键菜单项

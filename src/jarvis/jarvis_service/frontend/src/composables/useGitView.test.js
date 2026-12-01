@@ -109,6 +109,7 @@ function makeHarness(overrides = {}) {
   const copyTextToClipboard = vi.fn(async () => {})
   const getPanelAgent = vi.fn(() => null)
   const getCurrentAgentOrNull = vi.fn(() => null)
+  const openMarkdownPreview = vi.fn()
 
   const api = useGitView({
     EDITOR_FONT_FAMILY,
@@ -142,6 +143,7 @@ function makeHarness(overrides = {}) {
     copyTextToClipboard: () => copyTextToClipboard,
     getPanelAgent: () => getPanelAgent,
     getCurrentAgentOrNull: () => getCurrentAgentOrNull,
+    openMarkdownPreview: (...args) => openMarkdownPreview(...args),
     ...overrides,
   })
 
@@ -177,6 +179,7 @@ function makeHarness(overrides = {}) {
     copyTextToClipboard,
     getPanelAgent,
     getCurrentAgentOrNull,
+    openMarkdownPreview,
   }
 }
 
@@ -764,6 +767,32 @@ describe('useGitView', () => {
       openFileLink.mockResolvedValueOnce({ success: false, error: '文件不存在：/abs/x.py' })
       await api.onOpenDiffFileFromMessage('/abs/x.py')
       expect(showToast).toHaveBeenCalledWith('文件不存在：/abs/x.py', 'error')
+    })
+    it('插件以 preview 接管时交给预览弹窗、不提示错误', async () => {
+      const { api, openFileLink, openMarkdownPreview, showToast } = makeHarness()
+      openFileLink.mockResolvedValueOnce({
+        success: true,
+        path: '/abs/readme.md',
+        agentId: null,
+        handledByPlugin: { plugin: 'md-preview', id: 'md-preview-file-link', display: 'preview' },
+        pluginData: { content: '# hi', path: '/abs/readme.md', title: 'readme.md' },
+      })
+      await api.onOpenDiffFileFromMessage('/abs/readme.md')
+      expect(openMarkdownPreview).toHaveBeenCalledTimes(1)
+      expect(openMarkdownPreview.mock.calls[0][0].data.content).toBe('# hi')
+      expect(showToast).not.toHaveBeenCalled()
+    })
+    it('插件接管但 display 非 preview 时不打开预览弹窗', async () => {
+      const { api, openFileLink, openMarkdownPreview } = makeHarness()
+      openFileLink.mockResolvedValueOnce({
+        success: true,
+        path: '/abs/x.py',
+        agentId: null,
+        handledByPlugin: { plugin: 'p', id: 'i', display: null },
+        pluginData: {},
+      })
+      await api.onOpenDiffFileFromMessage('/abs/x.py')
+      expect(openMarkdownPreview).not.toHaveBeenCalled()
     })
   })
 

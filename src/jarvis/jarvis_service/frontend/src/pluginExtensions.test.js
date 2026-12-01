@@ -127,6 +127,52 @@ describe("fetchPluginExtensions", () => {
     const exts = await fetchPluginExtensions({ ...baseOpts, fetchWithAuth });
     expect(exts).toEqual([]);
   });
+
+  // file_link_handlers 是纯声明式回调（后端 plugin/api.py 实现），
+  // 不要求 entry；其余扩展点缺少 entry 仍应被丢弃。
+  test("file_link_handlers 无 entry 也能被加载，并透传 match/callback/display", async () => {
+    const fetchWithAuth = makeFetch({
+      "GET http://127.0.0.1:8000/api/plugins?node_id=master": () => ({
+        success: true,
+        data: {
+          node_id: "master",
+          plugins: [
+            {
+              name: "md-preview",
+              version: "1.0.0",
+              frontend: {
+                file_link_handlers: [
+                  {
+                    id: "preview",
+                    title: "Markdown 预览",
+                    callback: "preview_markdown",
+                    display: "preview",
+                    match: { ext: [".md", ".markdown"] },
+                  },
+                  // 缺少 id 的条目应被丢弃
+                  { title: "无 id" },
+                ],
+                // 其它扩展点缺 entry 仍应被丢弃
+                sidebar_views: [{ id: "no-entry" }],
+              },
+            },
+          ],
+        },
+      }),
+    });
+    const exts = await fetchPluginExtensions({ ...baseOpts, fetchWithAuth });
+    expect(exts).toHaveLength(1);
+    const handler = exts[0];
+    expect(handler).toMatchObject({
+      extType: "file_link_handlers",
+      plugin: "md-preview",
+      id: "preview",
+      title: "Markdown 预览",
+      callback: "preview_markdown",
+      display: "preview",
+      match: { ext: [".md", ".markdown"] },
+    });
+  });
 });
 
 describe("buildExtensionUrl", () => {

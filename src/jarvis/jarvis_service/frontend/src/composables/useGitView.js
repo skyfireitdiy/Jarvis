@@ -65,6 +65,7 @@ export function useGitView({
   copyTextToClipboard,
   getPanelAgent,
   getCurrentAgentOrNull,
+  openMarkdownPreview,
 }) {
 
 // ===== 编辑器侧边栏 Git 视图（只读：提交历史/详情/diff/分支） =====
@@ -367,8 +368,18 @@ async function onOpenDiffFileFromMessage(filePath) {
   // 统一走 openFileLink：先校验文件存在（不存在只提示、不打开），
   // 再按「消息所属 Agent → 当前 Agent → 编辑器目标 Agent」的工作目录解析相对路径。
   const result = await openFileLink(filePath, agent?.agent_id || effectiveGitAgentId().value)
-  if (!result.success && result.error) {
-    showToast()(result.error, 'error')
+  if (!result.success) {
+    if (result.error) showToast()(result.error, 'error')
+    return
+  }
+  // 插件文件链接处理器（file_link_handlers）接管时，按 display 决定呈现方式：
+  //   display: 'preview' → 交给宿主的预览弹窗（当前为 Markdown 预览）；
+  //   其它/未声明 → 视为插件已自行处理（如直接打开了面板），不再额外动作。
+  if (result.handledByPlugin) {
+    const display = result.handledByPlugin.display
+    if (display === 'preview' && typeof openMarkdownPreview === 'function') {
+      openMarkdownPreview({ data: result.pluginData || {} })
+    }
   }
 }
 
