@@ -2637,6 +2637,8 @@ function openWorkspaceGlobalSearch(mode = 'content') {
     getPaneTabs,
     getVirtualWorkspaceAgent,
     getWorkspaceTabByPath,
+    fetchFileContent,
+    fetchFileStat,
     hideWorkspaceHostedPanelState,
     ensureVirtualWorkspaceSession,
     layoutMonacoEditor,

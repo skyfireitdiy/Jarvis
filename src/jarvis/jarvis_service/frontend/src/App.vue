@@ -3733,6 +3733,7 @@ const {
   ensureWorkspacePanelInViewport,
   ensureWorkspaceSidebarFileTree,
   fetchFileContent,
+  fetchFileStat,
   fetchFileSearchResults,
   focusWindow,
   getActiveWorkspaceView,
@@ -6212,22 +6213,21 @@ function onFileLinkContextMenu(payload) {
   })
 }
 
-// 内置动作：在编辑器中打开该文件（复用 openFileLink，含存在性校验与插件 file_link_handlers 接管）
+// 内置动作：在编辑器中打开该文件。
+// 语义明确——用户已显式选择「在编辑器中打开」，因此**不**再走插件 file_link_handlers
+// 接管（否则 .md 会被 md-preview 抢走又弹一次预览，与菜单项名称不符）。
+// 仍保留存在性校验：文件不存在时提示，避免打开空白标签页。
 async function openFileLinkFromContextMenu() {
   const { filePath, agentId } = fileLinkContextMenu.value
   closeFileLinkContextMenu()
   if (!filePath) return
-  const result = await openFileLink(filePath, agentId)
-  if (!result.success) {
-    if (result.error) showToast(result.error, 'error')
+  try {
+    await fetchFileStat(filePath, agentId)
+  } catch (error) {
+    showToast(error?.message || `文件不存在: ${filePath}`, 'error')
     return
   }
-  if (result.handledByPlugin) {
-    const display = result.handledByPlugin.display
-    if (display === 'preview' && typeof openMarkdownPreview === 'function') {
-      openMarkdownPreview({ data: result.pluginData || {} })
-    }
-  }
+  await openWorkspaceFile(filePath, agentId)
 }
 
 // 插件菜单条目：调用插件私有功能代理端点（PUBLIC_FUNCTIONS 白名单）
