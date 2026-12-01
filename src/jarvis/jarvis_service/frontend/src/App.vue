@@ -2543,6 +2543,23 @@ try {
   /* ignore */
 }
 
+// 暴露「按名称切换到指定 Agent」的钩子给插件前端扩展（如 autoworker 右键「换到执行 Agent」）。
+// 仅切换视图（打开该 Agent 到编辑器会话区并设为当前 Agent），不发送任何提示词。
+// 传 agentName 时按名称精确匹配（不存在则视为未找到，不兜底到当前 Agent）。
+// 返回 { success, agentId, agentName } 或 { success: false, error }。
+try {
+  window.__jarvisSwitchToAgentByName = (agentName = '') => {
+    const name = String(agentName || '').trim()
+    if (!name) return { success: false, error: 'Agent 名称为空' }
+    const agent = (agentList.value || []).find(a => a && (a.name || a.agent_id) === name) || null
+    if (!agent) return { success: false, error: `未找到名为「${name}」的 Agent` }
+    try { openAgentInPanel(agent) } catch (e) { /* ignore */ }
+    return { success: true, agentId: agent.agent_id, agentName: agent.name || agent.agent_id }
+  }
+} catch (e) {
+  /* ignore */
+}
+
 // 暴露「创建新普通 Agent 处理任务」的钩子给插件前端扩展（如 gh 插件的右键「创建新 Agent 处理」）。
 // 使用普通 Agent（agent_type='agent'）而非代码 Agent，避免同工作目录下代码 Agent 的互斥限制。
 // 以交互模式创建并把提示词作为初始任务，用户可随时干预；创建后自动打开该 Agent 面板。
