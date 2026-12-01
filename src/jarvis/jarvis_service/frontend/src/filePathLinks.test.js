@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { linkifyFilePaths } from './filePathLinks.js'
+import { Marked } from 'marked'
+import { linkifyFilePaths, createFileLinkMarkedExtension } from './filePathLinks.js'
 
 // 从 html 中抽出所有被识别为文件链接的路径
 function links(html) {
@@ -76,5 +77,47 @@ describe('linkifyFilePaths', () => {
   it('行尾中文标点不被吞进路径', () => {
     const { html } = linkifyFilePaths('参见 src/a/b.py，以及其它')
     expect(links(html)).toEqual(['src/a/b.py'])
+  })
+})
+
+describe('createFileLinkMarkedExtension', () => {
+  // 用独立的 marked 实例，避免污染其它用例
+  function render(md) {
+    const instance = new Marked()
+    instance.use(createFileLinkMarkedExtension())
+    return instance.parse(md, { breaks: true })
+  }
+
+  it('Markdown 正文中的行内代码路径被链接化', () => {
+    const html = render('见 `/home/u/a/b.md` 文件')
+    expect(links(html)).toEqual(['/home/u/a/b.md'])
+    expect(html).toContain('class="jarvis-file-link"')
+  })
+
+  it('行内代码不是路径时保持 <code>', () => {
+    const html = render('执行 `npm run build` 即可')
+    expect(links(html)).toEqual([])
+    expect(html).toContain('<code>npm run build</code>')
+  })
+
+  it('行内代码带行号后缀也识别为路径', () => {
+    expect(links(render('`src/a/b.py:12`'))).toEqual(['src/a/b.py:12'])
+  })
+
+  it('代码块内的路径不被链接化', () => {
+    const html = render('```bash\ncat /home/u/a/b.md\n```')
+    expect(links(html)).toEqual([])
+    expect(html).toContain('<pre><code')
+  })
+
+  it('Markdown 正文中的裸路径被链接化', () => {
+    expect(links(render('路径 /home/u/a/b.md 结束'))).toEqual(['/home/u/a/b.md'])
+  })
+
+  it('普通文本与特殊字符仍被正确转义', () => {
+    const html = render('a < b && c > d')
+    expect(links(html)).toEqual([])
+    expect(html).toContain('&lt;')
+    expect(html).toContain('&amp;&amp;')
   })
 })

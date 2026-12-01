@@ -24,7 +24,7 @@ import { nextTick } from 'vue'
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.main.js'
 import { marked } from 'marked'
 import { renderSideBySideDiff } from '../diffRenderer.js'
-import { linkifyFilePaths } from '../filePathLinks.js'
+import { linkifyFilePaths, createFileLinkMarkedExtension } from '../filePathLinks.js'
 import historyStorage from '../historyStorage.js'
 /* global ElMessage */
 
@@ -783,6 +783,11 @@ const CODE_LANGS = new Set([
   'scala', 'perl', 'lua', 'yaml', 'json', 'xml', 'dockerfile', 'makefile',
   'ini', 'toml', 'diff',
 ])
+// Markdown 消息渲染：在 marked 全局实例上注册「文件路径链接化」扩展，
+// 使 Agent 回复正文中的行内代码路径（`/a/b/c.md`）与裸路径可点击。
+// 代码块（```...```）不处理，避免误伤代码内容。
+marked.use(createFileLinkMarkedExtension())
+
 function renderMessageHtml(payload) {
   if (payload?.output_type === 'DIFF') {
     // 专门的 DIFF 类型：解析 side by side diff 数据

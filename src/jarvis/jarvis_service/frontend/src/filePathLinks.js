@@ -127,3 +127,47 @@ export function linkifyFilePaths(text) {
   html += escapeHtml(source.slice(cursor))
   return { html, count: matches.length }
 }
+
+// ===== Markdown 正文中的路径链接化 =====
+// 会话里 Agent 的回复通常是 Markdown（lang=markdown），走 marked 渲染。
+// 这里提供一个 marked 扩展：只处理「行内代码」(`...`) 与「纯文本 token」，
+// 代码块（fenced/indented）不处理，避免误伤代码内容。
+//
+// 行内代码规则：内容整体是一个文件路径时才链接化（如 `/a/b/c.md`、
+// `src/x/y.py:12`），否则原样保留为 <code>。
+const INLINE_CODE_PATH_RE = /^(?:\/[\w.@+\-~%]+(?:\/[\w.@+\-~%]+)+|(?:\.{1,2}\/)?[\w.@+\-~%]+(?:\/[\w.@+\-~%]+)+)(?::\d+(?::\d+)?)?$/
+
+// 把一段纯文本中的路径替换为链接 HTML（复用 linkifyFilePaths 的识别规则）
+function linkifyPlainTextSegment(text) {
+  const { html, count } = linkifyFilePaths(text)
+  return count > 0 ? html : null
+}
+
+// marked 扩展：返回 { renderer }，由调用方 marked.use() 注册。
+// 说明：marked v11 的扩展 API 为 renderer 覆盖，这里覆盖 code（行内）与 text。
+export function createFileLinkMarkedExtension() {
+  return {
+    renderer: {
+      // 行内代码：整体是文件路径时输出链接，否则维持原样
+      codespan(token) {
+        const raw = String(token ?? '')
+        const path = raw.trim()
+        if (INLINE_CODE_PATH_RE.test(path)) {
+          return (
+            `<span class="jarvis-file-link" data-jarvis-file-path="${escapeHtml(path)}" ` +
+            `title="点击在编辑器中打开">${escapeHtml(path)}</span>`
+          )
+        }
+        return `<code>${escapeHtml(raw)}</code>`
+      },
+      // 纯文本 token：识别其中的路径并链接化（不改变其余文本）。
+      // 注意：marked 会对 text token 的输出再做一次实体转义（escape），
+      // 因此这里不能预先 escapeHtml，否则会出现 &amp;lt; 双重转义。
+      text(token) {
+        const raw = String(token ?? '')
+        const linked = linkifyPlainTextSegment(raw)
+        return linked === null ? raw : linked
+      },
+    },
+  }
+}
