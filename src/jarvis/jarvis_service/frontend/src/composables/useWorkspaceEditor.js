@@ -1895,7 +1895,12 @@ async function callFileLinkHandler(handler, absPath, agentId) {
     }
     if (!response.ok || !result || !result.success) {
       const err = (result && result.error) || {}
-      return { ok: false, error: err.message || err.code || '插件回调失败' }
+      // 非 JSON 响应（如网关/代理直接返回 400 纯文本）时 result 为 null，
+      // 此时把 HTTP 状态码带进错误信息，避免用户只看到笼统的「插件回调失败」。
+      const fallback = response.ok
+        ? '插件回调失败'
+        : `插件回调失败（HTTP ${response.status}）`
+      return { ok: false, error: err.message || err.code || fallback }
     }
     // 兼容两种返回结构：{ result: {...} } 与 { data: {...} }
     let data = result.result !== undefined ? result.result : result.data

@@ -620,6 +620,19 @@ describe('useWorkspaceEditor', () => {
       expect(mocks.showToast).toHaveBeenCalledWith(expect.stringContaining('boom'), 'warning')
     })
 
+    it('插件回调返回非 JSON 的 HTTP 错误时，提示中带上状态码', async () => {
+      const { api, mocks, refs } = makeHarness()
+      refs.pluginFileLinkHandlers.value = [
+        { id: 'md-link', plugin: 'md-preview', callback: 'preview_markdown', match: { ext: ['.md'] }, display: 'preview' },
+      ]
+      mocks.fetchWithAuth
+        .mockResolvedValueOnce(statOk())
+        .mockResolvedValueOnce({ ok: false, status: 400, json: async () => { throw new Error('not json') } })
+      const result = await api.openFileLink('/abs/readme.md')
+      expect(result.success).toBe(true)
+      expect(result.handledByPlugin).toBeUndefined()
+      expect(mocks.showToast).toHaveBeenCalledWith(expect.stringContaining('HTTP 400'), 'warning')
+    })
     it('文件不存在时返回失败、不打开也不调插件', async () => {
       const { api, mocks, refs } = makeHarness()
       refs.pluginFileLinkHandlers.value = [

@@ -12145,6 +12145,50 @@ def create_app(
         ):
             result = await _handle_plugin_orchestrations_request()
         elif (
+            normalized_method == "POST"
+            and normalized_path.startswith("/plugins/")
+            and normalized_path.endswith("/function-call")
+        ):
+            # 插件私有功能调用：经节点 HTTP 代理（/api/node/{node_id}/plugins/{node_id}/function-call）
+            # 到达时，复用与 /api/plugins/{node_id}/function-call 相同的白名单执行逻辑。
+            # 注意必须在插件管理分支之前判断，否则会被 _handle_plugin_manage_dispatch
+            # 当作未知管理动作返回 INVALID_ACTION（HTTP 400）。
+            # 权限：登录用户即可调用，具体函数由插件 api.py 的 PUBLIC_FUNCTIONS 白名单约束。
+            _fn_plugin = str(payload.get("plugin") or "").strip()
+            _fn_name = str(payload.get("function") or "").strip()
+            _fn_args = payload.get("arguments") or {}
+            if not _fn_plugin or not _fn_name:
+                result = {
+                    "success": False,
+                    "status_code": 400,
+                    "headers": {"content-type": "application/json"},
+                    "body": json.dumps(
+                        {
+                            "success": False,
+                            "error": {
+                                "code": "INVALID_REQUEST",
+                                "message": "plugin and function are required",
+                            },
+                        }
+                    ),
+                }
+            else:
+                result = await _run_plugin_function(
+                    _node_runtime.local_node_id if _node_runtime else "master",
+                    _fn_plugin,
+                    _fn_name,
+                    _fn_args,
+                )
+            # 插件函数失败属于业务级失败（如路径校验未通过），仍以 HTTP 200 返回
+            # {success:false, error}，与 /api/plugins/{node_id}/function-call 行为一致，
+            # 避免前端把业务错误误判为网关 400。
+            return {
+                "success": bool(result.get("success")),
+                "status_code": 200,
+                "headers": {"content-type": "application/json"},
+                "body": json.dumps(result),
+            }
+        elif (
             normalized_path == "/plugins"
             or normalized_path == "/plugins/install"
             or normalized_path.startswith("/plugins/")

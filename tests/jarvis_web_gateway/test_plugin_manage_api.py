@@ -427,8 +427,49 @@ def test_call_plugin_function_not_in_whitelist(client, isolated_data_dir):
     assert body["error"]["code"] == "FUNCTION_NOT_ALLOWED"
 
 
+def test_call_plugin_function_via_node_proxy(client, isolated_data_dir):
+    """经节点 HTTP 代理路径调用插件私有功能（前端实际使用的 URL）。
+
+    回归背景：前端 buildNodeHttpUrl 生成
+    /api/node/{node_id}/plugins/{node_id}/function-call，该请求落到通配节点代理后
+    曾被插件管理分发当成未知管理动作返回 INVALID_ACTION（HTTP 400），
+    导致会话消息里点击 .md 文件链接无法预览。
+    """
+    plugins_dir = Path(isolated_data_dir) / "plugins"
+    _make_plugin_with_api(plugins_dir / "fn-plugin", "fn-plugin")
+    resp = client.post(
+        "/api/node/master/plugins/master/function-call",
+        json={
+            "plugin": "fn-plugin",
+            "function": "hello",
+            "arguments": {"name": "proxy"},
+        },
+        headers=_auth_headers(),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is True
+    assert body["result"]["message"] == "hello proxy"
+
+
+def test_call_plugin_function_via_node_proxy_not_in_whitelist(
+    client, isolated_data_dir
+):
+    """节点代理路径同样受 PUBLIC_FUNCTIONS 白名单约束，且业务失败仍返回 200。"""
+    plugins_dir = Path(isolated_data_dir) / "plugins"
+    _make_plugin_with_api(plugins_dir / "fn-plugin", "fn-plugin")
+    resp = client.post(
+        "/api/node/master/plugins/master/function-call",
+        json={"plugin": "fn-plugin", "function": "secret", "arguments": {}},
+        headers=_auth_headers(),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is False
+    assert body["error"]["code"] == "FUNCTION_NOT_ALLOWED"
+
+
 def test_call_plugin_function_plugin_not_found(client, isolated_data_dir):
-    """调用不存在插件的功能返回失败。"""
     resp = client.post(
         "/api/plugins/master/function-call",
         json={

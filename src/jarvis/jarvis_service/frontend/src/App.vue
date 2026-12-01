@@ -6270,7 +6270,10 @@ async function runFileLinkContextPluginItem(item) {
     }
     if (!response.ok || !result || !result.success) {
       const err = (result && result.error) || {}
-      throw new Error(err.message || err.code || '插件回调失败')
+      const fallback = response.ok
+        ? '插件回调失败'
+        : `插件回调失败（HTTP ${response.status}）`
+      throw new Error(err.message || err.code || fallback)
     }
     let data = result.result !== undefined ? result.result : result.data
     if (data && typeof data === 'object' && 'data' in data && !('content' in data) && !('html' in data)) {
