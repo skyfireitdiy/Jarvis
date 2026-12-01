@@ -2601,6 +2601,27 @@ def _build_plugin_capabilities(config: dict, plugin_dir=None) -> List[dict]:
                 else:
                     desc = f"点击文件路径「{title}」：调用插件私有功能回调处理{scope}"
                 _append("frontend", f"文件链接：{title}", desc)
+        # 文件路径右键菜单条目（file_link_menu_items）：会话消息中右键文件路径时的菜单项
+        file_link_menu_items = frontend.get("file_link_menu_items")
+        if isinstance(file_link_menu_items, list):
+            for item in file_link_menu_items:
+                if not isinstance(item, dict):
+                    continue
+                item_id = str(item.get("id") or "").strip()
+                if not item_id:
+                    continue
+                title = str(item.get("title") or item_id)
+                match = item.get("match")
+                exts = []
+                if isinstance(match, dict) and isinstance(match.get("ext"), list):
+                    exts = [str(e) for e in match["ext"] if e]
+                scope = f"（匹配 {'/'.join(exts)}）" if exts else "（匹配任意文件）"
+                display = item.get("display")
+                if display == "preview":
+                    desc = f"文件路径右键菜单「{title}」：回调返回 Markdown，前端以预览弹窗展示{scope}"
+                else:
+                    desc = f"文件路径右键菜单「{title}」：点击调用插件私有功能回调{scope}"
+                _append("frontend", f"路径右键菜单：{title}", desc)
     # 插件作者声明的自定义能力（事件钩子、@内置命令等）
     custom = config.get("capabilities")
     if isinstance(custom, list):

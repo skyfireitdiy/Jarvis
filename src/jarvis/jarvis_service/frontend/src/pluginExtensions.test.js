@@ -173,6 +173,48 @@ describe("fetchPluginExtensions", () => {
       match: { ext: [".md", ".markdown"] },
     });
   });
+
+  // file_link_menu_items 同为纯声明式回调，不要求 entry。
+  test("file_link_menu_items 无 entry 也能被加载，并透传 match/callback/display", async () => {
+    const fetchWithAuth = makeFetch({
+      "GET http://127.0.0.1:8000/api/plugins?node_id=master": () => ({
+        success: true,
+        data: {
+          node_id: "master",
+          plugins: [
+            {
+              name: "md-preview",
+              version: "1.0.0",
+              frontend: {
+                file_link_menu_items: [
+                  {
+                    id: "preview-on-right-click",
+                    title: "Markdown 预览",
+                    callback: "preview_markdown",
+                    display: "preview",
+                    match: { ext: [".md"] },
+                  },
+                  // 缺少 id 的条目应被丢弃
+                  { title: "无 id" },
+                ],
+              },
+            },
+          ],
+        },
+      }),
+    });
+    const exts = await fetchPluginExtensions({ ...baseOpts, fetchWithAuth });
+    expect(exts).toHaveLength(1);
+    expect(exts[0]).toMatchObject({
+      extType: "file_link_menu_items",
+      plugin: "md-preview",
+      id: "preview-on-right-click",
+      title: "Markdown 预览",
+      callback: "preview_markdown",
+      display: "preview",
+      match: { ext: [".md"] },
+    });
+  });
 });
 
 describe("buildExtensionUrl", () => {

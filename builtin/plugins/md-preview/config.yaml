@@ -40,3 +40,12 @@ frontend:
         ext: [".md", ".markdown"]
       # display: preview 表示回调返回原始 Markdown 文本，交给宿主的预览弹窗渲染
       display: preview
+  # file_link_menu_items 扩展点：右键会话消息中的文件路径时，在菜单中追加条目。
+  # 菜单首项固定为内置「在编辑器中打开」，其后列出 match 命中的插件条目。
+  file_link_menu_items:
+    - id: preview-on-right-click
+      title: "Markdown 预览"
+      callback: preview_markdown
+      match:
+        ext: [".md", ".markdown"]
+      display: preview

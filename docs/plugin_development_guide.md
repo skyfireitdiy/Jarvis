@@ -298,7 +298,7 @@ YAML 编排流水线，配合 `OrganizeAgents` 与 `jca -n --task-file` 消费�
 
 前端通过 `GET /api/plugins/{node_id}/{name}/frontend/{path}` 动态加载插件 JS，用 Blob URL `import()` 加载为 Vue 组件。插件 JS 应**单文件自包含**（不引用相对路径资源），否则 Blob module 无法解析。
 
-#### 6.1 六个扩展点
+#### 6.1 七个扩展点
 
 | 扩展点 | 渲染位置 | 说明 |
 |--------|----------|------|
@@ -308,6 +308,7 @@ YAML 编排流水线，配合 `OrganizeAgents` 与 `jca -n --task-file` 消费�
 | `pane_views` | 工作区 pane | 插件 UI 作为工作区自由分割 pane 承载，view 名为 `plugin-pane:<id>`（host 单例，同 id 至多一个 pane） |
 | `context_menu_items` | 目录树右键菜单 | 在目录树右键菜单新增动作条目，点击后调用插件私有功能（`plugin/api.py` 的 `PUBLIC_FUNCTIONS` 白名单函数） |
 | `file_link_handlers` | 消息中的文件路径 | 点击会话/终端消息里的文件路径时优先交给插件处理，未注册则默认在编辑器中打开 |
+| `file_link_menu_items` | 消息文件路径右键菜单 | 右键会话消息里的文件路径时，在菜单中追加插件条目（内置项为「在编辑器中打开」） |
 
 #### 6.2 context_menu_items（目录树右键菜单）
 
@@ -387,7 +388,46 @@ frontend:
 
 回调参数：`{ nodeId, agentId, path, workingDir, plugin, itemId }`，返回 `{"success": true, "data": {...}}`。
 
-#### 6.4 统一 props（宿主自动注入）
+#### 6.4 file_link_menu_items（消息文件路径右键菜单）
+
+会话消息中的文件路径不仅可点击，还可以**右键**。右键时的菜单固定包含内置项「在编辑器中打开」，
+`file_link_menu_items` 让插件按条件往这个菜单里追加自己的条目（例如「用 AI 解释此文件」）。
+
+与 `file_link_handlers` 一样是**纯声明式回调**，不加载 Vue 组件，因此 `entry` 可省略。每项字段：
+
+| 字段 | 必填 | 说明 |
+|------|------|------|
+| `id` | 是 | 条目唯一标识（同插件内） |
+| `title` | 否 | 菜单显示名（缺省用 `id`） |
+| `callback` | 否 | 回调函数名（须在 `plugin/api.py` 的 `PUBLIC_FUNCTIONS` 白名单内），缺省用 `id` |
+| `match` | 否 | 命中条件。目前支持 `ext`（扩展名数组，含点、大小写不敏感）。缺省或非对象表示对任意文件显示该条目 |
+| `icon` | 否 | 图标文件路径（相对插件 frontend 目录），缺省用内置图标 |
+| `display` | 否 | 回调结果展示方式。`preview` 表示 `data.content` 是原始 Markdown 文本，交给宿主的预览弹窗渲染；缺省则仅 toast「操作完成」 |
+
+示例（内置 `md-preview` 插件）：
+
+```yaml
+frontend:
+  file_link_menu_items:
+    - id: preview-on-right-click
+      title: "Markdown 预览"
+      callback: preview_markdown
+      match:
+        ext: [".md", ".markdown"]
+      display: preview
+```
+
+**分发规则**：
+
+1. 在会话消息中右键文件路径时，弹出「文件路径右键菜单」（不再弹出 Agent 操作菜单）；
+2. 菜单首项固定为内置「在编辑器中打开」（走与左键点击相同的解析逻辑，含存在性校验）；
+3. 其后按扩展清单顺序列出所有 `match` 命中的插件条目；点击后经 `POST /api/plugins/{node_id}/function-call` 调用回调；
+4. 回调成功且 `display: preview` 时打开预览弹窗，否则 toast「操作完成」；回调失败 toast 错误提示；
+5. 未注册任何条目时，菜单只有内置「在编辑器中打开」一项。
+
+回调参数：`{ nodeId, agentId, path, workingDir, plugin, itemId }`，返回 `{"success": true, "data": {...}}`。
+
+#### 6.5 统一 props（宿主自动注入）
 
 宿主在渲染插件组件时会自动注入以下 props（插件组件通过 `props` 声明接收，未声明则忽略）：
 
@@ -410,7 +450,7 @@ export default {
 };
 ```
 
-#### 6.5 window.__jarvis* 接口族
+#### 6.6 window.__jarvis* 接口族
 
 插件组件也可通过全局 `window.__jarvis*` 接口访问宿主能力（无需声明 props）：
 
@@ -429,7 +469,7 @@ export default {
 | `__jarvisOpenFile` | `(path, options) => Promise<{success, path, agentId}>` | 在工作区编辑器中打开文件。`options` 可选 `{agentId}` 或 `{nodeId, workingDir}`（未指定时按路径反查已打开目录，或按节点+目录建立虚拟会话） |
 | `__jarvisGetGatewayInfo` | `() => {host, port, protocol}` | 获取当前网关信息 |
 
-#### 6.6 事件订阅
+#### 6.7 事件订阅
 
 插件可通过 `window.__jarvisOn(event, handler)` 订阅宿主事件，返回取消订阅函数；`window.__jarvisOff(event, handler)` 取消订阅（handler 省略则清空该事件全部订阅）。
 

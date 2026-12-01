@@ -242,6 +242,51 @@ def test_frontend_file_link_handlers_missing_id_skipped():
     assert [c["name"] for c in frontend_caps] == ["文件链接：正常"]
 
 
+def test_frontend_file_link_menu_items_capability():
+    """file_link_menu_items 扩展点生成文件路径右键菜单能力项。"""
+    caps = _build(
+        {
+            "frontend": {
+                "file_link_menu_items": [
+                    {
+                        "id": "preview-on-right-click",
+                        "title": "Markdown 预览",
+                        "callback": "preview_markdown",
+                        "match": {"ext": [".md", ".markdown"]},
+                        "display": "preview",
+                    },
+                    {"id": "explain-file", "title": "解释此文件"},
+                ]
+            }
+        }
+    )
+    frontend_caps = [c for c in caps if c["type"] == "frontend"]
+    assert len(frontend_caps) == 2
+    assert frontend_caps[0]["name"] == "路径右键菜单：Markdown 预览"
+    assert "预览弹窗" in frontend_caps[0]["description"]
+    assert ".md/.markdown" in frontend_caps[0]["description"]
+    assert frontend_caps[1]["name"] == "路径右键菜单：解释此文件"
+    assert "回调" in frontend_caps[1]["description"]
+    assert "任意文件" in frontend_caps[1]["description"]
+
+
+def test_frontend_file_link_menu_items_missing_id_skipped():
+    """file_link_menu_items 缺少 id 或非 dict 的项被跳过。"""
+    caps = _build(
+        {
+            "frontend": {
+                "file_link_menu_items": [
+                    {"title": "无 id"},
+                    "not-a-dict",
+                    {"id": "ok", "title": "正常"},
+                ]
+            }
+        }
+    )
+    frontend_caps = [c for c in caps if c["type"] == "frontend"]
+    assert [c["name"] for c in frontend_caps] == ["路径右键菜单：正常"]
+
+
 def test_frontend_pane_views_counts_as_extension():
     """仅声明 pane_views 的插件也计入前端扩展能力。"""
     caps = _build({"frontend": {"pane_views": [{"id": "p1"}]}})

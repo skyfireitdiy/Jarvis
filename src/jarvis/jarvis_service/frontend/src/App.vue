@@ -976,6 +976,7 @@
                       @show-toast="showToast"
                       @context-menu="onPanelContextMenu(getPanePanel(pane), $event)"
                       @open-diff-file="onOpenDiffFileFromMessage"
+                      @file-link-context-menu="onFileLinkContextMenu"
                     />
                   </div>
                   <div v-else class="workspace-pane-placeholder" @click="activateWorkspacePane(pane.id)">
@@ -1732,6 +1733,32 @@
       </button>
     </div>
 
+    <!-- 会话消息「文件路径」右键菜单：内置「在编辑器中打开」+ 插件 file_link_menu_items 条目 -->
+    <div
+      v-if="fileLinkContextMenu.visible"
+      class="file-tree-context-menu"
+      :style="{ left: fileLinkContextMenu.x + 'px', top: fileLinkContextMenu.y + 'px' }"
+      @pointerdown.stop
+      @click.stop
+      @contextmenu.prevent.stop
+    >
+      <button
+        class="file-tree-context-item"
+        @click="openFileLinkFromContextMenu"
+      >
+        <span class="file-tree-context-icon" v-html="UI_ICONS.folderStack"></span>
+        <span class="file-tree-context-label">在编辑器中打开</span>
+      </button>
+      <button
+        v-for="item in fileLinkContextPluginItems"
+        :key="`${item.plugin}:${item.id}`"
+        class="file-tree-context-item"
+        @click="runFileLinkContextPluginItem(item)"
+      >
+        <span class="file-tree-context-icon" v-html="item.iconSvg || UI_ICONS.copy"></span>
+        <span class="file-tree-context-label">{{ item.title || item.id }}</span>
+      </button>
+    </div>
     <!-- Session 标签栏右键菜单：关闭右侧所有 / 关闭除当前所有 / 关闭所有 -->
     <div
       v-if="sessionTabContextMenu.visible"
@@ -3636,6 +3663,7 @@ const {
   // 插件扩展（usePlugins 返回透传）
   pluginExtensions, pluginAdminTabs, pluginSidebarViews, pluginToolPanels, pluginPaneViews, pluginContextMenuItems,
   pluginFileLinkHandlers,
+  pluginFileLinkMenuItems,
   pluginSidebarTitle, pluginToolPanelTitle, pluginPaneTitle, WORKSPACE_SIDEBAR_TITLES, workspaceSidebarTitle,
   loadPluginExtensionsForUi, resolvePluginExtensionComponent, isPluginSidebarView,
   isPluginToolView, isPluginPaneView, pluginSidebarCompCache, activePluginSidebarComp,
@@ -6130,6 +6158,133 @@ function onLobbyContextRun(action) {
 const panelContextMenu = ref({ visible: false, x: 0, y: 0, name: '' })
 // 右键菜单锁定的 Agent：菜单打开期间，「当前 Agent」组动作作用于它，而非当前激活面板
 const contextMenuAgentId = ref(null)
+
+// ===== 会话消息「文件路径」右键菜单（file_link_menu_items 扩展点）=====
+// 右键消息中被识别出的文件路径时弹出：内置「在编辑器中打开」+ 插件声明的菜单条目。
+// 未注册任何插件条目时，仍弹出内置单条菜单（不再是 Agent 操作菜单）。
+const fileLinkContextMenu = ref({ visible: false, x: 0, y: 0, filePath: '', agentId: null })
+
+function closeFileLinkContextMenu() {
+  if (fileLinkContextMenu.value.visible) {
+    fileLinkContextMenu.value = { ...fileLinkContextMenu.value, visible: false }
+  }
+}
+
+// 判断插件条目声明的 match 条件是否命中该路径（当前支持 ext，大小写不敏感）
+function matchFileLinkMenuItem(item, filePath) {
+  const match = item?.match
+  if (!match || typeof match !== 'object') return true
+  if (Array.isArray(match.ext) && match.ext.length > 0) {
+    const lower = String(filePath || '').toLowerCase()
+    if (!match.ext.some((ext) => lower.endsWith(String(ext).toLowerCase()))) return false
+  }
+  return true
+}
+
+// 当前右键路径下可用的插件菜单条目
+const fileLinkContextPluginItems = computed(() => {
+  const path = fileLinkContextMenu.value.filePath
+  if (!path) return []
+  return (pluginFileLinkMenuItems.value || []).filter((item) => matchFileLinkMenuItem(item, path))
+})
+
+// 在会话消息中右键文件路径：记录路径与所属 Agent，就地弹出菜单
+function onFileLinkContextMenu(payload) {
+  const filePath = String(payload?.filePath || '').trim()
+  if (!filePath) return
+  const event = payload?.event
+  const agent = getPanelAgent(getPanePanel(activePanelId.value)) || getCurrentAgentOrNull()
+  const MENU_W = 220
+  const MENU_H = Math.min(44 + (1 + fileLinkContextPluginItems.value.length) * 33, window.innerHeight * 0.6)
+  let x = event?.clientX || 0
+  let y = event?.clientY || 0
+  if (x + MENU_W > window.innerWidth) x = Math.max(window.innerWidth - MENU_W, 0)
+  if (y + MENU_H > window.innerHeight) y = Math.max(window.innerHeight - MENU_H, 0)
+  fileLinkContextMenu.value = {
+    visible: true,
+    x,
+    y,
+    filePath,
+    agentId: agent?.agent_id || null,
+  }
+  nextTick(() => {
+    document.addEventListener('pointerdown', closeFileLinkContextMenu, { once: true })
+  })
+}
+
+// 内置动作：在编辑器中打开该文件（复用 openFileLink，含存在性校验与插件 file_link_handlers 接管）
+async function openFileLinkFromContextMenu() {
+  const { filePath, agentId } = fileLinkContextMenu.value
+  closeFileLinkContextMenu()
+  if (!filePath) return
+  const result = await openFileLink(filePath, agentId)
+  if (!result.success) {
+    if (result.error) showToast(result.error, 'error')
+    return
+  }
+  if (result.handledByPlugin) {
+    const display = result.handledByPlugin.display
+    if (display === 'preview' && typeof openMarkdownPreview === 'function') {
+      openMarkdownPreview({ data: result.pluginData || {} })
+    }
+  }
+}
+
+// 插件菜单条目：调用插件私有功能代理端点（PUBLIC_FUNCTIONS 白名单）
+async function runFileLinkContextPluginItem(item) {
+  const { filePath, agentId } = fileLinkContextMenu.value
+  closeFileLinkContextMenu()
+  if (!item || !filePath) return
+  const plugin = item.plugin
+  const functionName = item.callback || item.id
+  if (!plugin || !functionName) {
+    showToast('插件菜单项缺少回调配置', 'error')
+    return
+  }
+  const agent = agentId ? agentList.value.find((a) => a.agent_id === agentId) : null
+  const nodeId = String(agent?.node_id || '').trim() || getWorkspaceTargetNodeId() || 'master'
+  const { host, port } = getGatewayAddress()
+  const url = buildNodeHttpUrl(host, port, nodeId, `plugins/${encodeURIComponent(nodeId)}/function-call`)
+  try {
+    const response = await fetchWithAuth(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        plugin,
+        function: functionName,
+        arguments: {
+          nodeId,
+          agentId: agentId || '',
+          path: filePath,
+          workingDir: String(agent?.working_dir || '').trim(),
+          plugin,
+          itemId: item.id,
+        },
+      }),
+    })
+    let result = null
+    try {
+      result = await response.json()
+    } catch {
+      result = null
+    }
+    if (!response.ok || !result || !result.success) {
+      const err = (result && result.error) || {}
+      throw new Error(err.message || err.code || '插件回调失败')
+    }
+    let data = result.result !== undefined ? result.result : result.data
+    if (data && typeof data === 'object' && 'data' in data && !('content' in data) && !('html' in data)) {
+      data = data.data
+    }
+    if (item.display === 'preview' && typeof openMarkdownPreview === 'function') {
+      openMarkdownPreview({ data: data || {} })
+    } else {
+      showToast('操作完成', 'success')
+    }
+  } catch (error) {
+    showToast(error?.message || '插件回调失败', 'error')
+  }
+}
 
 function closePanelContextMenu() {
   if (panelContextMenu.value.visible) panelContextMenu.value.visible = false

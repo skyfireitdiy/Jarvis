@@ -13,6 +13,13 @@
 // 已加载组件缓存：`${nodeId}/${pluginName}/${extType}/${extId}` -> Promise<Component|null>
 const componentCache = new Map();
 
+// 纯声明式扩展点：只声明「条目 + 回调函数」，回调由后端 plugin/api.py 实现，
+// 前端不需要加载 JS 组件，因此 entry 可省略。
+const DECLARATIVE_EXT_TYPES = new Set([
+  "file_link_handlers",
+  "file_link_menu_items",
+]);
+
 /**
  * 从后端拉取指定节点的插件扩展清单。
  *
@@ -53,14 +60,18 @@ export async function fetchPluginExtensions({
         // 文件链接处理器：会话消息 / diff 标题中点击文件路径时的处理器。
         // 未注册任何处理器时，默认行为是在编辑器中打开该文件。
         "file_link_handlers",
+        // 文件路径右键菜单条目：会话消息中右键文件路径时追加的菜单项。
+        // 未注册任何条目时，右键仍弹出内置菜单（在编辑器中打开）。
+        "file_link_menu_items",
       ]) {
         const list = frontend[extType];
         if (!Array.isArray(list)) continue;
         for (const ext of list) {
           if (!ext || !ext.id) continue;
-          // file_link_handlers 是纯声明式回调（由后端 plugin/api.py 实现），
-          // 不需要前端 JS 入口文件，因此不强制要求 entry；其余扩展点仍需 entry。
-          if (extType !== "file_link_handlers" && !ext.entry) continue;
+          // file_link_handlers / file_link_menu_items 是纯声明式回调（由后端
+          // plugin/api.py 实现），不需要前端 JS 入口文件，因此不强制要求 entry；
+          // 其余扩展点仍需 entry。
+          if (!DECLARATIVE_EXT_TYPES.has(extType) && !ext.entry) continue;
           extensions.push({
             nodeId,
             plugin: plugin.id || plugin.name,

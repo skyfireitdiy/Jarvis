@@ -34,6 +34,9 @@ export function usePlugins({
   // 文件链接处理器（file_link_handlers 扩展点）：会话消息 / diff 标题中点击文件路径时，
   // 按 match 条件（如扩展名）匹配到的插件回调优先执行；无匹配时默认在编辑器打开。
   const pluginFileLinkHandlers = computed(() => pluginExtensions.value.filter(e => e.extType === 'file_link_handlers'))
+  // 文件路径右键菜单条目（file_link_menu_items 扩展点）：会话消息中右键文件路径时，
+  // 按 match 条件（如扩展名）追加到右键菜单；点击后调用插件回调。
+  const pluginFileLinkMenuItems = computed(() => pluginExtensions.value.filter(e => e.extType === 'file_link_menu_items'))
   // 动态侧边栏 view 的标题映射：view 名 = `plugin:${id}`
   function pluginSidebarTitle(view) {
     const ext = pluginSidebarViews.value.find(e => `plugin:${e.id}` === view)
@@ -180,6 +183,7 @@ export function usePlugins({
     pluginPaneViews,
     pluginContextMenuItems,
     pluginFileLinkHandlers,
+    pluginFileLinkMenuItems,
     pluginSidebarTitle,
     pluginToolPanelTitle,
     pluginPaneTitle,

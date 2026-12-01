@@ -264,6 +264,8 @@ const emit = defineEmits([
   'startMove', 'startResize',
   'context-menu',
   'open-diff-file',
+  // 右键消息中的文件路径：携带 { filePath, event }，由 App 弹出文件路径右键菜单
+  'file-link-context-menu',
 ])
 
 // 消息内容点击委托：对话中嵌入的文件路径点击后，冒泡到 App 由其在编辑器面板打开该文件。
@@ -305,6 +307,18 @@ function handlePanelContextMenu(event) {
   if (!props.agent) return
   const selection = window.getSelection()
   if (selection && selection.toString().trim()) {
+    return
+  }
+  // 右键落在消息中的文件路径上：交给 App 弹出「文件路径右键菜单」
+  // （内置「在编辑器中打开」+ 插件 file_link_menu_items 条目），
+  // 而不是弹出 Agent 操作菜单。
+  const linkTarget = event?.target?.closest?.('[data-diff-file-path], [data-jarvis-file-path]')
+  const linkPath = linkTarget
+    ? (linkTarget.getAttribute('data-jarvis-file-path') || linkTarget.getAttribute('data-diff-file-path'))
+    : ''
+  if (linkPath) {
+    event.preventDefault()
+    emit('file-link-context-menu', { filePath: linkPath, event })
     return
   }
   event.preventDefault()
