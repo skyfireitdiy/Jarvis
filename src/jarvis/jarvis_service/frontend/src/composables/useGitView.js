@@ -55,6 +55,7 @@ export function useGitView({
   diffContainerRefs,
   diffEditorViews,
   openWorkspaceFile,
+  openFileLink,
   activePane,
   getPanePanel,
   effectiveGitAgentId,
@@ -363,11 +364,12 @@ async function onOpenDiffFileFromMessage(filePath) {
   const pane = activePane.value
   const panel = pane && pane.view === 'session' ? getPanePanel(pane) : null
   const agent = getPanelAgent()(panel) || getCurrentAgentOrNull()()
-  const workingDir = String(agent?.working_dir || '').trim() || getGitWorkingDir()
-  const absPath = filePath.startsWith('/')
-    ? filePath
-    : (workingDir ? `${workingDir.replace(/\/$/, '')}/${filePath.replace(/^\//, '')}` : filePath)
-  await openWorkspaceFile(absPath, agent?.agent_id || effectiveGitAgentId().value)
+  // 统一走 openFileLink：先校验文件存在（不存在只提示、不打开），
+  // 再按「消息所属 Agent → 当前 Agent → 编辑器目标 Agent」的工作目录解析相对路径。
+  const result = await openFileLink(filePath, agent?.agent_id || effectiveGitAgentId().value)
+  if (!result.success && result.error) {
+    showToast()(result.error, 'error')
+  }
 }
 
 // 查看某文件在某提交中的 diff

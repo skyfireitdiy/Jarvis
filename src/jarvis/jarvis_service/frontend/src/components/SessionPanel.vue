@@ -266,12 +266,16 @@ const emit = defineEmits([
   'open-diff-file',
 ])
 
-// 消息内容点击委托：对话中嵌入的 diff 文件路径（data-diff-file-path）点击后，
-// 冒泡到 App 由其在编辑器面板打开该文件。仅处理带该标记的元素。
+// 消息内容点击委托：对话中嵌入的文件路径点击后，冒泡到 App 由其在编辑器面板打开该文件。
+// 两类标记：
+//   - data-diff-file-path：diff 标题栏里的文件路径（历史能力）；
+//   - data-jarvis-file-path：普通文本消息中被识别出的文件路径（filePathLinks.js 生成）。
+// 仅处理带这些标记的元素，其余点击照常冒泡。
 function onMessageBodyClick(event) {
-  const target = event?.target?.closest?.('[data-diff-file-path]')
+  const target = event?.target?.closest?.('[data-diff-file-path], [data-jarvis-file-path]')
   if (!target) return
-  const filePath = target.getAttribute('data-diff-file-path')
+  const filePath =
+    target.getAttribute('data-jarvis-file-path') || target.getAttribute('data-diff-file-path')
   if (!filePath) return
   event.preventDefault()
   event.stopPropagation()

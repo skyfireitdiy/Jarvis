@@ -772,6 +772,14 @@ function closeWorkspacePane(paneId) {
     layoutGitDiffEditor()()
   })
 }
+// 终端进程已死（terminal_closed 事件 / 恢复时 attach 失败）：把承载该终端的 pane 降级为空。
+// 若该 pane 是唯一 leaf（未分割），降级后只剩一个空 leaf，persist 会直接删除持久化记录，
+// 下次刷新不会再把已死的终端恢复出来。
+function closePaneForTerminal(terminalId) {
+  if (!terminalId) return
+  downgradeTerminalPanes(terminalId)
+}
+
 function findFirstWorkspacePaneId(node) {
   if (!node) return null
   if (node.type === 'leaf') return node.id
@@ -1461,7 +1469,8 @@ function serializeWorkspacePaneTree(tree) {
     } else if (node.view === 'diff') {
       content = node.diff ? { commitHash: node.diff.commitHash || null, filePath: node.diff.filePath || null, agentId: node.agentId || null } : null
     } else if (node.view === 'terminal') {
-      content = { terminalId: activeTerminalId().value || null }
+      // 运行时优先用 leaf.terminalId（内容恢复后写入），兜底用全局激活终端 id
+      content = { terminalId: node.terminalId || activeTerminalId().value || null }
     }
     return { type: 'leaf', id: node.id, view: node.view, sessionPanelId: node.sessionPanelId, agentId: node.agentId, content }
   }
@@ -1507,7 +1516,8 @@ function downgradeTerminalPanes(terminalId) {
   const walk = (n) => {
     if (!n) return
     if (n.type === 'leaf') {
-      if (n.view === 'terminal' && n.content && n.content.terminalId === terminalId) {
+      // 兼容两种来源：内容恢复期 leaf.content.terminalId，或运行时 leaf.terminalId
+      if (n.view === 'terminal' && (n.content?.terminalId === terminalId || n.terminalId === terminalId)) {
         hitIds.push(n.id)
       }
       return
@@ -1522,6 +1532,7 @@ function downgradeTerminalPanes(terminalId) {
     leaf.view = 'empty'
     leaf.agentId = null
     leaf.sessionPanelId = null
+    leaf.terminalId = null
     leaf.content = null
   }
   if (activeTerminalId().value === terminalId) {
@@ -1529,6 +1540,21 @@ function downgradeTerminalPanes(terminalId) {
   }
   console.warn('[workspace-pane] terminal unavailable, downgraded panes:', hitIds)
   persistWorkspacePaneLayout()
+}
+
+// 终端 pane 降级判定：终端会话已不存在（进程已死 / 所属节点已离线 / 恢复超时）。
+// 保留 terminal 视图会让 TerminalPanel 渲染出没有后端支撑的 XTerm（输入无响应、
+// 反复兜底拉取），必须降级为空 pane。返回是否发生了降级。
+function downgradeTerminalPaneIfMissing(leaf, terminalId) {
+  if (!leaf || leaf.view !== 'terminal') return false
+  if (terminalId && terminalSessions().value.some(t => t.terminal_id === terminalId)) return false
+  leaf.view = 'empty'
+  leaf.agentId = null
+  leaf.sessionPanelId = null
+  leaf.terminalId = null
+  leaf.content = null
+  console.warn('[workspace-pane] terminal session missing, downgraded pane:', leaf.id, terminalId)
+  return true
 }
 
 // ===== 阶段 B：恢复每个 pane 的内容（session 会话 / 文件 / diff / terminal） =====
@@ -1637,20 +1663,25 @@ async function restoreWorkspacePaneContents() {
           pane.agentId = null
         }
       } else if (leaf.view === 'terminal' && content.terminalId) {
-        // 终端会话由 restoreTerminalSessions 恢复；此处仅匹配并激活
+        // 终端会话由 restoreTerminalSessions 恢复；此处仅匹配并激活。
         let session = terminalSessions().value.find(t => t.terminal_id === content.terminalId)
         if (!session) {
-          // 兜底：再尝试拉取一次存活终端（可能 restoreTerminalSessions 尚未完成）
+          // 兜底：再尝试拉取一次存活终端（可能 restoreTerminalSessions 尚未完成）。
+          // 注意：restoreTerminalSessions 自身幂等（已恢复的会话会被跳过），但这里仍只兜底一次，
+          // 避免「终端已死」时反复拉取形成请求风暴。
           await restoreTerminalSessions()()
           session = terminalSessions().value.find(t => t.terminal_id === content.terminalId)
         }
         if (session) {
           activeTerminalId().value = content.terminalId
+          // 记录运行时归属，供 downgradeTerminalPanes 按 terminalId 定位（content 已清空后）
+          leaf.terminalId = content.terminalId
         } else {
           // 终端会话已不存在（进程已死 / 所属 daemon 节点已离线）：降级为空 pane，
           // 不能保留 terminal 视图，否则 TerminalPanel 仍会渲染 host 并创建空 XTerm。
           leaf.view = 'empty'
           leaf.agentId = null
+          leaf.terminalId = null
           leaf.content = null
         }
       }
@@ -1759,6 +1790,7 @@ watch([workspaceSidebarView, showWorkspaceSidebar], () => {
     moveActivePaneInDirection,
     splitWorkspacePane,
     closeWorkspacePane,
+    closePaneForTerminal,
     collapseWorkspacePanes,
     findWorkspacePaneBySessionPanelId,
     findWorkspacePaneByView,
@@ -1780,6 +1812,7 @@ watch([workspaceSidebarView, showWorkspaceSidebar], () => {
     closeSessionTabInPane,
     startWorkspacePaneResize,
     persistWorkspacePaneLayout,
+    downgradeTerminalPanes,
     restoreWorkspacePaneLayout,
     restoreWorkspacePaneContents,
     canRestoreWorkspacePaneContents,

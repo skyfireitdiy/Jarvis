@@ -702,7 +702,9 @@ describe('useWorkspacePane', () => {
     await api.restoreWorkspacePaneContents()
     expect(activeTerminalId.value).toBe('term-1')
     expect(tree.view).toBe('terminal')
+    // content 清空，但运行时归属 terminalId 保留（供 downgradeTerminalPanes 定位）
     expect(tree.content).toBeNull()
+    expect(tree.terminalId).toBe('term-1')
   })
 
   it('restoreWorkspacePaneContents：terminal 会话不存在时降级为空', async () => {
@@ -720,6 +722,32 @@ describe('useWorkspacePane', () => {
     terminalSessions.value = []
     await api.restoreWorkspacePaneContents()
     expect(tree.view).toBe('empty')
+    expect(tree.terminalId).toBeNull()
+  })
+  it('downgradeTerminalPanes：按运行时 terminalId 或 content.terminalId 降级并清空激活终端', () => {
+    const { api, activeTerminalId } = makeHarness()
+    const tree = {
+      type: 'split',
+      id: 'split-1',
+      direction: 'horizontal',
+      ratio: 0.5,
+      children: [
+        { type: 'leaf', id: 'pane-1', view: 'terminal', sessionPanelId: null, agentId: null, terminalId: 'term-1', content: null },
+        { type: 'leaf', id: 'pane-2', view: 'terminal', sessionPanelId: null, agentId: null, content: { terminalId: 'term-2' } },
+      ],
+    }
+    api.workspacePaneTree.value = tree
+    activeTerminalId.value = 'term-1'
+    api.downgradeTerminalPanes('term-1')
+    expect(tree.children[0].view).toBe('empty')
+    expect(tree.children[0].terminalId).toBeNull()
+    expect(activeTerminalId.value).toBeNull()
+    // 其它终端的 pane 不受影响
+    expect(tree.children[1].view).toBe('terminal')
+    // 再次按 content.terminalId 匹配
+    api.downgradeTerminalPanes('term-2')
+    expect(tree.children[1].view).toBe('empty')
+    expect(tree.children[1].content).toBeNull()
   })
 
   it('setSplitWorkspaceContainerRef：注册/移除容器并触发 scheduleWorkspaceLayout', () => {

@@ -96,6 +96,8 @@ function makeHarness(overrides = {}) {
   const diffContainerRefs = ref(new Map())
   const diffEditorViews = new Map()
   const openWorkspaceFile = vi.fn(async () => {})
+  // openFileLink：先校验存在再打开的统一入口（useWorkspaceEditor 提供）
+  const openFileLink = vi.fn(async (path, agentId) => ({ success: true, path, agentId }))
   const activePane = ref(null)
   const getPanePanel = vi.fn(() => null)
 
@@ -129,6 +131,7 @@ function makeHarness(overrides = {}) {
     diffContainerRefs,
     diffEditorViews,
     openWorkspaceFile,
+    openFileLink,
     activePane,
     getPanePanel,
     // getter 注入（useGitView 内部以 xxx() 二次求值）
@@ -164,6 +167,7 @@ function makeHarness(overrides = {}) {
     diffContainerRefs,
     diffEditorViews,
     openWorkspaceFile,
+    openFileLink,
     activePane,
     getPanePanel,
     effectiveGitAgentId,
@@ -730,30 +734,36 @@ describe('useGitView', () => {
 
   describe('onOpenDiffFileFromMessage', () => {
     it('无 filePath 时直接返回', async () => {
-      const { api, openWorkspaceFile } = makeHarness()
+      const { api, openFileLink } = makeHarness()
       await api.onOpenDiffFileFromMessage('')
-      expect(openWorkspaceFile).not.toHaveBeenCalled()
+      expect(openFileLink).not.toHaveBeenCalled()
     })
     it('按会话 Agent 工作目录拼接并打开', async () => {
-      const { api, activePane, getPanePanel, getPanelAgent, openWorkspaceFile } = makeHarness()
+      const { api, activePane, getPanePanel, getPanelAgent, openFileLink } = makeHarness()
       const pane = { view: 'session', sessionPanelId: 'panel-1' }
       activePane.value = pane
       getPanePanel.mockReturnValue({ id: 'panel-1' })
       getPanelAgent.mockReturnValue(makeAgent('a1', '/work/a'))
       await api.onOpenDiffFileFromMessage('src/x.py')
-      expect(openWorkspaceFile).toHaveBeenCalledWith('/work/a/src/x.py', 'a1')
+      expect(openFileLink).toHaveBeenCalledWith('src/x.py', 'a1')
     })
-    it('无会话 Agent 时回退 Git 目标工作目录', async () => {
-      const { api, effectiveGitAgentId, agentList, openWorkspaceFile } = makeHarness()
+    it('无会话 Agent 时回退 Git 目标 Agent', async () => {
+      const { api, effectiveGitAgentId, agentList, openFileLink } = makeHarness()
       agentList.value = [makeAgent('a1', '/work/a')]
       effectiveGitAgentId.value = 'a1'
       await api.onOpenDiffFileFromMessage('src/x.py')
-      expect(openWorkspaceFile).toHaveBeenCalledWith('/work/a/src/x.py', 'a1')
+      expect(openFileLink).toHaveBeenCalledWith('src/x.py', 'a1')
     })
-    it('绝对路径直接打开', async () => {
-      const { api, openWorkspaceFile } = makeHarness()
+    it('绝对路径直接交给 openFileLink（由它校验存在性）', async () => {
+      const { api, openFileLink } = makeHarness()
       await api.onOpenDiffFileFromMessage('/abs/x.py')
-      expect(openWorkspaceFile).toHaveBeenCalledWith('/abs/x.py', null)
+      expect(openFileLink).toHaveBeenCalledWith('/abs/x.py', null)
+    })
+    it('文件不存在时提示错误、不打开', async () => {
+      const { api, openFileLink, showToast } = makeHarness()
+      openFileLink.mockResolvedValueOnce({ success: false, error: '文件不存在：/abs/x.py' })
+      await api.onOpenDiffFileFromMessage('/abs/x.py')
+      expect(showToast).toHaveBeenCalledWith('文件不存在：/abs/x.py', 'error')
     })
   })
 

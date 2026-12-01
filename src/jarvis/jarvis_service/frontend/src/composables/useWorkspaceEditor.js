@@ -1793,6 +1793,65 @@ async function openWorkspaceFile(path, agentId = null) {
   }
 }
 
+// ===== 会话消息中的文件路径点击（filePathLinks.js 生成 data-jarvis-file-path）=====
+// 把消息里出现的路径解析为「节点 + 绝对路径」：
+//   1) 绝对路径：按已打开的工作目录反查所属 Agent（resolveAgentForPath），
+//      找不到则退回当前 Agent / 编辑器目标节点；
+//   2) 相对路径：依次尝试消息所属 Agent、当前 Agent、编辑器目标 Agent 的工作目录。
+// 返回候选列表 [{ path, agentId }]，由 openFileLink 逐个校验存在性。
+function resolveFileLinkCandidates(rawPath, agentId = null) {
+  const raw = String(rawPath || '').trim()
+  if (!raw) return []
+  const candidates = []
+  const push = (path, id) => {
+    if (!path || !path.startsWith('/')) return
+    if (candidates.some(c => c.path === path)) return
+    candidates.push({ path, agentId: id || null })
+  }
+  if (raw.startsWith('/')) {
+    const resolved = resolveAgentForPath(raw)
+    push(raw, resolved?.agentId || agentId || null)
+    return candidates
+  }
+  const dirs = []
+  const addDir = (agent) => {
+    const dir = String(agent?.working_dir || '').trim()
+    if (dir && !dirs.some(d => d.dir === dir)) dirs.push({ dir, agentId: agent?.agent_id || null })
+  }
+  if (agentId) addDir(agentListGetter().value.find(a => a.agent_id === agentId))
+  addDir(getCurrentAgentOrNull())
+  const targetNodeId = getWorkspaceTargetNodeId()
+  const targetAgent = agentListGetter().value.find(
+    a => String(a.node_id || '').trim() === targetNodeId && a.working_dir
+  )
+  if (targetAgent) addDir(targetAgent)
+  for (const { dir, agentId: id } of dirs) {
+    push(`${dir.replace(/\/$/, '')}/${raw.replace(/^\.?\//, '')}`, id)
+  }
+  return candidates
+}
+
+// 点击消息中的文件路径：校验文件存在后在编辑器中打开（不存在则提示，不打开）。
+// 返回 { success, path?, agentId?, error? }，供调用方决定是否提示。
+async function openFileLink(rawPath, agentId = null) {
+  const candidates = resolveFileLinkCandidates(rawPath, agentId)
+  if (candidates.length === 0) {
+    return { success: false, error: `无法解析文件路径: ${rawPath}` }
+  }
+  let lastError = ''
+  for (const candidate of candidates) {
+    try {
+      await fetchFileStat(candidate.path, candidate.agentId)
+    } catch (error) {
+      lastError = error?.message || ''
+      continue
+    }
+    await openWorkspaceFile(candidate.path, candidate.agentId)
+    return { success: true, path: candidate.path, agentId: candidate.agentId }
+  }
+  return { success: false, error: `文件不存在: ${candidates[0].path}${lastError ? `（${lastError}）` : ''}` }
+}
+
 async function saveWorkspaceTab(path) {
   const tab = getWorkspaceTabByPath(path)
   if (!tab) return
@@ -2483,6 +2542,7 @@ function openWorkspaceGlobalSearch(mode = 'content') {
     lspBindings,
     openFileSearchResult,
     openGlobalSearchResult,
+    openFileLink,
     openTabContextMenu,
     openWorkspaceDir,
     openWorkspaceFile,

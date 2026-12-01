@@ -811,6 +811,8 @@ export function useTerminal({
     }
   }
 
+  // 记录上次已同步给后端的终端尺寸，避免 ResizeObserver 反复回调时重复发送 resize 消息。
+  const lastSentTerminalSize = new Map() // terminal_id -> `${rows}x${cols}`
   // 独立终端相关函数
   // 因容器尺寸为 0 而推迟创建的终端：记录 pending 的 hostEl，待容器可见后重试。
   // （避免 setTerminalHostRef 命中「hostEl 相同且 terminal 已存在」短路后永不创建）
@@ -936,8 +938,20 @@ export function useTerminal({
     }
   
     // 设置 ResizeObserver 监听尺寸变化
+    // 注意：fit() 会改动 xterm 内部 canvas 尺寸，进而再次触发 ResizeObserver。
+    // 这里只在容器尺寸真的变化（且非零）时才 fit，并跳过与上次相同的尺寸，
+    // 避免「fit → RO 回调 → fit」自激循环（刷新恢复终端时容器尺寸抖动会放大该问题）。
     if (typeof ResizeObserver !== 'undefined') {
-      const resizeObserver = new ResizeObserver(() => {
+      let lastW = 0
+      let lastH = 0
+      const resizeObserver = new ResizeObserver((entries) => {
+        const box = entries[entries.length - 1]?.contentRect
+        const w = Math.round(box?.width ?? el.clientWidth)
+        const h = Math.round(box?.height ?? el.clientHeight)
+        if (!w || !h) return
+        if (w === lastW && h === lastH) return
+        lastW = w
+        lastH = h
         if (session.fitAddon && session.terminal) {
           session.fitAddon.fit()
           // 发送 resize 消息到后端
@@ -1260,6 +1274,7 @@ export function useTerminal({
   
     // 清理 ref
     independentTerminalHosts.value.delete(terminalId)
+    lastSentTerminalSize.delete(terminalId)
   }
 
   const TERMINAL_PANEL_MIN_WIDTH = 400
@@ -1530,7 +1545,12 @@ export function useTerminal({
       console.warn('[independent-terminal] No socket connection')
       return
     }
-  
+    // 尺寸未变化则不重复下发（ResizeObserver 在 fit 后可能再次触发，形成消息风暴）
+    if (!rows || !cols) return
+    const key = `${rows}x${cols}`
+    if (lastSentTerminalSize.get(terminalId) === key) return
+    lastSentTerminalSize.set(terminalId, key)
+
     const session = terminalSessions.value.find(t => t.terminal_id === terminalId)
     const payload = { terminal_id: terminalId, rows, cols }
     if (session?.node_id) {

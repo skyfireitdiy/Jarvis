@@ -74,7 +74,7 @@ describe("TerminalPanel 恢复会话渲染", () => {
     expect(el.nodeType).toBe(1); // ELEMENT_NODE
   });
 
-  test("多个会话各触发一次 setHostRef，且 activeId 不匹配的会话 hostEl 也渲染（v-show 隐藏仍渲染）", () => {
+  test("多个会话只渲染激活终端的 host（非激活终端不挂载 host，避免零尺寸轮询）", () => {
     const wrapper = mountPanel({
       sessions: [session("t1"), session("t2")],
       activeId: "t1",
@@ -83,9 +83,25 @@ describe("TerminalPanel 恢复会话渲染", () => {
     expect(emitted).toBeTruthy();
     const ids = emitted.map((e) => e[0]);
     expect(ids).toContain("t1");
-    expect(ids).toContain("t2");
-    // 内容区 host 容器数量 = 会话数（v-show 仅隐藏不销毁）
-    expect(wrapper.findAll(".terminal-host").length).toBe(2);
+    expect(ids).not.toContain("t2");
+    // 内容区 host 容器数量 = 1（仅激活终端）
+    expect(wrapper.findAll(".terminal-host").length).toBe(1);
+    // 切换激活终端后 host 随 key 重建，指向新终端
+    wrapper.setProps({ activeId: "t2" });
+    return wrapper.vm.$nextTick().then(() => {
+      expect(wrapper.findAll(".terminal-host").length).toBe(1);
+      const latest = wrapper.emitted("setHostRef").map((e) => e[0]);
+      expect(latest).toContain("t2");
+    });
+  });
+  test("activeId 未命中任何会话时回退渲染第一个会话的 host", () => {
+    const wrapper = mountPanel({
+      sessions: [session("t1"), session("t2")],
+      activeId: "gone",
+    });
+    expect(wrapper.findAll(".terminal-host").length).toBe(1);
+    const ids = wrapper.emitted("setHostRef").map((e) => e[0]);
+    expect(ids).toContain("t1");
   });
 
   test("owner 会话显示分享与关闭按钮，read 会话显示只读徽标", () => {

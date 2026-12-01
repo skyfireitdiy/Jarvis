@@ -1,0 +1,129 @@
+// 会话消息中的「文件路径」识别与链接化。
+//
+// 目标：会话渲染出来的普通文本里若出现文件路径，点击时在编辑器中打开该文件
+// （diff 的文件路径此前已支持点击，这里把能力扩展到所有文件）。
+//
+// 实现要点：
+// - 只处理「纯文本」消息（output_type 非 DIFF、lang 非 markdown/代码语言），
+//   代码块与 Markdown 正文不做改写，避免误伤代码内容。
+// - 识别两类路径：
+//   1) 绝对路径：/a/b/c.py（可带 :行号 / :行号:列号 后缀）；
+//   2) 相对路径：src/a/b.py、./a/b.py、a/b/c.md（至少含一个 `/` 且带已知扩展名）。
+// - 识别结果包成 <span class="jarvis-file-link" data-jarvis-file-path="...">，
+//   点击由 SessionPanel 事件委托捕获（与 diff 的 data-diff-file-path 同一套机制）。
+// - 是否真实存在由点击时向后端 file-stat 校验（见 useWorkspaceEditor.openFileLink），
+//   不存在的路径不打开、只提示，避免误报。
+
+// 已知文件扩展名（小写，不含点）。用于降低「a/b」这类非路径文本的误判率。
+const KNOWN_EXTENSIONS = new Set([
+  // 代码
+  'py', 'pyi', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'vue', 'java', 'kt', 'kts',
+  'c', 'h', 'cc', 'cpp', 'cxx', 'hpp', 'hh', 'cs', 'go', 'rs', 'rb', 'php', 'swift',
+  'scala', 'lua', 'pl', 'r', 'dart', 'ex', 'exs', 'erl', 'hs', 'clj', 'groovy',
+  // 脚本 / 配置
+  'sh', 'bash', 'zsh', 'fish', 'ps1', 'bat', 'cmd',
+  'json', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'env', 'properties',
+  'xml', 'html', 'htm', 'css', 'scss', 'sass', 'less', 'sql', 'graphql', 'proto',
+  // 文档 / 数据
+  'md', 'markdown', 'rst', 'txt', 'log', 'csv', 'tsv', 'pdf',
+  // 构建 / 容器
+  'lock', 'gradle', 'cmake', 'mk', 'dockerfile', 'tf', 'tfvars',
+  // 其它
+  'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'ipynb', 'patch', 'diff',
+])
+
+// 路径前缀边界：行首或空白/引号/括号/等号/中英文标点，避免把 URL、单词内部当成路径
+const BOUNDARY = '(^|[\\s"\'`(\\[<{=,，:：、])'
+// 绝对路径：以 / 开头，至少两级（/a/b），允许常见路径字符；可选 :行号[:列号] 后缀。
+// 要求至少两级可避免把 HTML 结束标签（</script>）、正则片段（/g）等误判为文件路径。
+const ABS_PATH_RE = new RegExp(`${BOUNDARY}(\\/[\\w.@+\\-~%]+(?:\\/[\\w.@+\\-~%]+)+)(:\\d+(?::\\d+)?)?`, 'g')
+// 相对路径：至少一级目录 + 文件名，且带已知扩展名；可选 :行号[:列号] 后缀
+const REL_PATH_RE = new RegExp(
+  `${BOUNDARY}((?:\\.{1,2}\\/)?[\\w.@+\\-~%]+(?:\\/[\\w.@+\\-~%]+)+)(:\\d+(?::\\d+)?)?`,
+  'g',
+)
+
+// HTML 转义（与 diffRenderer.escapeHtml 行为一致，这里独立实现避免循环依赖）
+function escapeHtml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+// 取路径最后一段的扩展名（小写，不含点）；无扩展名返回空串
+function extOf(path) {
+  const base = String(path || '').split('/').pop() || ''
+  const idx = base.lastIndexOf('.')
+  if (idx <= 0 || idx === base.length - 1) return ''
+  return base.slice(idx + 1).toLowerCase()
+}
+
+// 判断相对路径是否像「真实文件路径」：必须有已知扩展名
+function looksLikeRelativeFilePath(path) {
+  return KNOWN_EXTENSIONS.has(extOf(path))
+}
+
+// 判断某个位置是否落在 URL（http://、https://、ws://、wss://、file://）内部，
+// 避免把 URL 的路径段当成可打开的文件路径。
+function isInsideUrl(source, pos) {
+  const head = source.slice(0, pos)
+  const match = head.match(/(?:https?|wss?|ftp|file):\/\/\S*$/)
+  return !!match
+}
+
+// 把一段纯文本转成带文件链接的 HTML（其余内容原样转义保留）。
+// 返回 { html, count }，count 为识别到的路径数量（0 表示无需改写）。
+export function linkifyFilePaths(text) {
+  const source = String(text ?? '')
+  if (!source) return { html: '', count: 0 }
+
+  // 收集所有候选匹配（绝对路径优先，相对路径不与其重叠）
+  const matches = []
+  const occupied = []
+  const overlaps = (start, end) => occupied.some(([s, e]) => start < e && end > s)
+
+  ABS_PATH_RE.lastIndex = 0
+  let m
+  while ((m = ABS_PATH_RE.exec(source)) !== null) {
+    const path = m[2]
+    // 排除纯目录（以 / 结尾已被正则排除）与明显不是文件的片段（如 //）
+    if (!path || path === '/' || path.length < 2) continue
+    // URL 中的路径段（如 http://host/api/x）不算文件路径
+    if (isInsideUrl(source, m.index + m[1].length)) continue
+    const start = m.index + m[1].length
+    const end = start + path.length
+    matches.push({ start, end, path })
+    occupied.push([start, end])
+  }
+
+  REL_PATH_RE.lastIndex = 0
+  while ((m = REL_PATH_RE.exec(source)) !== null) {
+    const path = m[2]
+    if (!looksLikeRelativeFilePath(path)) continue
+    if (isInsideUrl(source, m.index + m[1].length)) continue
+    const start = m.index + m[1].length
+    const end = start + path.length
+    if (overlaps(start, end)) continue
+    matches.push({ start, end, path })
+    occupied.push([start, end])
+  }
+
+  if (matches.length === 0) return { html: escapeHtml(source), count: 0 }
+
+  matches.sort((a, b) => a.start - b.start)
+  let html = ''
+  let cursor = 0
+  for (const item of matches) {
+    if (item.start < cursor) continue
+    html += escapeHtml(source.slice(cursor, item.start))
+    html +=
+      `<span class="jarvis-file-link" data-jarvis-file-path="${escapeHtml(item.path)}" ` +
+      `title="点击在编辑器中打开">${escapeHtml(item.path)}</span>`
+    cursor = item.end
+  }
+  html += escapeHtml(source.slice(cursor))
+  return { html, count: matches.length }
+}

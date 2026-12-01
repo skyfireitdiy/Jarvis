@@ -31,6 +31,19 @@
   color: var(--color-accent, #58a6ff);
   text-decoration: underline;
 }
+/* 普通文本消息中被识别出的文件路径（filePathLinks.js）：点击在编辑器中打开 */
+.jarvis-file-link {
+  color: var(--color-accent, #58a6ff);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+.jarvis-file-link:hover {
+  color: var(--color-accent-strong, #7ee7ff);
+  text-decoration-style: solid;
+}
 
 .diff-stats {
   color: var(--color-text-secondary);

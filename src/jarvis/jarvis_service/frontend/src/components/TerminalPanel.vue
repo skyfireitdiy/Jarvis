@@ -47,14 +47,16 @@
       <div v-if="sessions.length === 0" class="terminal-empty">
         暂无终端，点击 + 创建
       </div>
+      <!-- 只渲染激活终端的 host：非激活终端若也挂载 host，其 wrapper 尺寸为 0，
+           会落入 initIndependentTerminal 的「零尺寸推迟创建」轮询，刷新恢复多个终端时
+           反复创建/销毁 xterm 并触发尺寸抖动，是页面卡死的主要来源。
+           切回某终端时 host 重新挂载，由 setHostRef 按需初始化（会话状态保存在 terminalSessions）。 -->
       <div
-        v-else
-        v-for="session in sessions"
-        :key="session.terminal_id"
-        v-show="activeId === session.terminal_id"
+        v-else-if="activeSession"
+        :key="activeSession.terminal_id"
         class="terminal-host-wrapper"
       >
-        <div :ref="el => $emit('setHostRef', session.terminal_id, el)" class="terminal-host"></div>
+        <div :ref="el => $emit('setHostRef', activeSession.terminal_id, el)" class="terminal-host"></div>
       </div>
     </div>
     <div
@@ -67,7 +69,7 @@
 </template>
 
 <script setup>
-import { defineProps, defineEmits } from 'vue'
+import { computed, defineProps, defineEmits } from 'vue'
 
 const props = defineProps({
   visible: Boolean,
@@ -97,6 +99,13 @@ const emit = defineEmits([
   'setHostRef',
   'startResize'
 ])
+// 只渲染激活终端的 host（见模板注释）：activeId 未命中时回退到第一个会话，
+// 避免 activeId 短暂为空导致终端区域空白。
+const activeSession = computed(() => {
+  const list = props.sessions || []
+  if (list.length === 0) return null
+  return list.find(s => s.terminal_id === props.activeId) || list[0]
+})
 </script>
 
 <style scoped>

@@ -1,0 +1,80 @@
+import { describe, it, expect } from 'vitest'
+import { linkifyFilePaths } from './filePathLinks.js'
+
+// 从 html 中抽出所有被识别为文件链接的路径
+function links(html) {
+  const out = []
+  const re = /data-jarvis-file-path="([^"]*)"/g
+  let m
+  while ((m = re.exec(html)) !== null) out.push(m[1])
+  return out
+}
+
+describe('linkifyFilePaths', () => {
+  it('识别绝对路径', () => {
+    const { html, count } = linkifyFilePaths('见 /home/u/a/b.py 文件')
+    expect(count).toBe(1)
+    expect(links(html)).toEqual(['/home/u/a/b.py'])
+    expect(html).toContain('class="jarvis-file-link"')
+  })
+
+  it('识别相对路径（含已知扩展名）', () => {
+    const { html, count } = linkifyFilePaths('修改 src/jarvis/app.py 即可')
+    expect(count).toBe(1)
+    expect(links(html)).toEqual(['src/jarvis/app.py'])
+  })
+
+  it('识别 ./ 与 ../ 前缀', () => {
+    expect(links(linkifyFilePaths('./a/b.md').html)).toEqual(['./a/b.md'])
+    expect(links(linkifyFilePaths('../x/y.json').html)).toEqual(['../x/y.json'])
+  })
+
+  it('保留 :行号[:列号] 后缀在链接之外', () => {
+    const { html } = linkifyFilePaths('看 src/a/b.py:12:5 处')
+    expect(links(html)).toEqual(['src/a/b.py'])
+    expect(html).toContain('</span>:12:5')
+  })
+
+  it('不把 URL 内部路径当作文件', () => {
+    const { count } = linkifyFilePaths('访问 https://example.com/api/v1/users.json 看看')
+    expect(count).toBe(0)
+  })
+
+  it('无扩展名的相对路径不识别', () => {
+    const { count } = linkifyFilePaths('路径 a/b 不是文件')
+    expect(count).toBe(0)
+  })
+
+  it('未知扩展名的相对路径不识别', () => {
+    const { count } = linkifyFilePaths('a/b.unknownext 不识别')
+    expect(count).toBe(0)
+  })
+
+  it('HTML 特殊字符被转义', () => {
+    const { html } = linkifyFilePaths('<script>x</script> src/a.py')
+    expect(html).toContain('&lt;script&gt;')
+    expect(html).not.toContain('<script>')
+    expect(links(html)).toEqual(['src/a.py'])
+  })
+
+  it('无路径时返回纯转义文本且 count 为 0', () => {
+    const { html, count } = linkifyFilePaths('a < b && c > d')
+    expect(count).toBe(0)
+    expect(html).toBe('a &lt; b &amp;&amp; c &gt; d')
+  })
+
+  it('空输入安全', () => {
+    expect(linkifyFilePaths('')).toEqual({ html: '', count: 0 })
+    expect(linkifyFilePaths(null)).toEqual({ html: '', count: 0 })
+  })
+
+  it('一条消息内多个路径都被识别', () => {
+    const { count } = linkifyFilePaths('改 /a/b.py 和 src/c/d.js 两处')
+    expect(count).toBe(2)
+  })
+
+  it('行尾中文标点不被吞进路径', () => {
+    const { html } = linkifyFilePaths('参见 src/a/b.py，以及其它')
+    expect(links(html)).toEqual(['src/a/b.py'])
+  })
+})

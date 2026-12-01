@@ -23,7 +23,8 @@
 import { nextTick } from 'vue'
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.main.js'
 import { marked } from 'marked'
-import { renderSideBySideDiff, escapeHtml } from '../diffRenderer.js'
+import { renderSideBySideDiff } from '../diffRenderer.js'
+import { linkifyFilePaths } from '../filePathLinks.js'
 import historyStorage from '../historyStorage.js'
 /* global ElMessage */
 
@@ -92,6 +93,7 @@ export function useMessage({
   initIndependentTerminal,
   attachTerminalSession,
   closeTerminal,
+  closePaneForTerminal,
   finalizeStaleExecutionTerminals,
   connectErrorMessageGetter,
   ensureAgentEditorPane,
@@ -561,6 +563,10 @@ function handleMessage(message, agentId = null) {
       if (session) {
         closeTerminal(terminalId)
       }
+      // 进程已死：承载该终端的 pane 降级为空，避免 pane 停在 terminal 视图反复渲染空 XTerm
+      if (typeof closePaneForTerminal === 'function') {
+        closePaneForTerminal(terminalId)
+      }
     }
   } else if (type === 'error') {
     console.warn('[ws] error payload', payload)
@@ -786,7 +792,7 @@ function renderMessageHtml(payload) {
         return renderSideBySideDiff(diffData)
       }
     } catch (e) {
-      return escapeHtml(payload.text || '')
+      return linkifyFilePaths(payload.text || '').html
     }
   }
   if (payload?.lang === 'markdown') {
@@ -795,7 +801,8 @@ function renderMessageHtml(payload) {
     // 代码语言：包装在 markdown 代码块中，以便语法高亮
     return marked.parse(`\`\`\`${payload.lang}\n${payload.text || ''}\n\`\`\``)
   } else {
-    return escapeHtml(payload.text || '')
+    // 纯文本：识别其中的文件路径并链接化，点击可在编辑器中打开（diff 路径点击的扩展）
+    return linkifyFilePaths(payload.text || '').html
   }
 }
 
