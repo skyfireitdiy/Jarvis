@@ -2490,6 +2490,59 @@ try {
   /* ignore */
 }
 
+// 暴露「按名称向指定 Agent 发送提示词」的钩子给插件前端扩展（如 autoworker 右键「交给执行 Agent」）。
+// 与 __jarvisSendToActiveAgent 的区别：目标 Agent 由调用方按名称匹配得到，而非当前活跃 Agent。
+// 传 agentName 时按名称精确匹配（不存在则视为未找到，不兜底到当前 Agent）；不传时沿用活跃 Agent。
+// 发送前会把该 Agent 打开到编辑器会话区（openAgentInPanel），确保其 WebSocket 已连接，
+// 否则未打开的 Agent 无连接会发送失败。
+// 返回 { success, agentId, agentName } 或 { success: false, error }。
+try {
+  window.__jarvisSendToAgentByName = (text, agentName = '', options = {}) => {
+    const content = String(text || '').trim()
+    if (!content) return { success: false, error: '提示词为空' }
+    const name = String(agentName || '').trim()
+    let agent = null
+    if (name) {
+      agent = (agentList.value || []).find(a => a && (a.name || a.agent_id) === name) || null
+      if (!agent) return { success: false, error: `未找到名为「${name}」的 Agent` }
+    } else {
+      const agentId = effectiveGitAgentId.value
+      agent = agentId ? (agentList.value.find(a => a.agent_id === agentId) || null) : null
+      if (!agent) return { success: false, error: '当前没有活跃的 Agent' }
+    }
+    if (agent.status === 'stopped') {
+      return { success: false, error: `Agent「${agent.name || agent.agent_id}」已停止，无法发送` }
+    }
+    // 打开该 Agent 以确保 WebSocket 已连接（复用编辑器会话区承载）
+    try { openAgentInPanel(agent) } catch (e) { /* ignore */ }
+    // 连接建立是异步的：轮询等待 WebSocket OPEN 后再发送（最多约 3s）
+    const agentId = agent.agent_id
+    const agentLabel = agent.name || agent.agent_id
+    let attempts = 0
+    const trySend = () => {
+      const ws = sockets.value.get(agentId)
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        sendInputDirectly(content, 'multi', agentId)
+        return true
+      }
+      return false
+    }
+    if (trySend()) return { success: true, agentId, agentName: agentLabel }
+    const timer = setInterval(() => {
+      attempts += 1
+      if (trySend()) {
+        clearInterval(timer)
+      } else if (attempts >= 30) {
+        clearInterval(timer)
+        try { window.__jarvisShowToast(`Agent「${agentLabel}」连接超时，发送失败`, 'error') } catch (e) { /* ignore */ }
+      }
+    }, 100)
+    return { success: true, agentId, agentName: agentLabel, pending: true }
+  }
+} catch (e) {
+  /* ignore */
+}
+
 // 暴露「创建新普通 Agent 处理任务」的钩子给插件前端扩展（如 gh 插件的右键「创建新 Agent 处理」）。
 // 使用普通 Agent（agent_type='agent'）而非代码 Agent，避免同工作目录下代码 Agent 的互斥限制。
 // 以交互模式创建并把提示词作为初始任务，用户可随时干预；创建后自动打开该 Agent 面板。
