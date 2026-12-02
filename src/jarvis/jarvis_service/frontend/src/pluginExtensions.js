@@ -18,6 +18,8 @@ const componentCache = new Map();
 const DECLARATIVE_EXT_TYPES = new Set([
   "file_link_handlers",
   "file_link_menu_items",
+  // 消息渲染器：纯声明式（渲染由后端插件渲染器产出 HTML），无需前端 JS 入口。
+  "message_renderers",
 ]);
 
 /**
@@ -63,6 +65,10 @@ export async function fetchPluginExtensions({
         // 文件路径右键菜单条目：会话消息中右键文件路径时追加的菜单项。
         // 未注册任何条目时，右键仍弹出内置菜单（在编辑器中打开）。
         "file_link_menu_items",
+        // 消息渲染器（message_renderers 扩展点）：按消息类型接管渲染。
+        // 实际渲染由后端插件渲染器完成后随 payload.html 下发，前端仅用其
+        // 声明做展示（如能力清单/调试），不加载前端组件。
+        "message_renderers",
       ]) {
         const list = frontend[extType];
         if (!Array.isArray(list)) continue;

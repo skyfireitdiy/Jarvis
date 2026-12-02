@@ -22,6 +22,9 @@ class GatewayOutputEvent:
     traceback: bool = False
     section: Optional[str] = None
     context: Optional[Dict[str, Any]] = None
+    # 插件消息渲染器（message_renderers 扩展点，Issue #381）产出的 HTML。
+    # 为空表示未命中插件渲染器，前端走内置渲染（与引入前行为一致）。
+    html: Optional[str] = None
 
 
 @dataclass(frozen=True)

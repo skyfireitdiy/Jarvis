@@ -92,6 +92,12 @@ orchestration:
 # --- Prompt 片段扩展点（可选，接口版本 1.4，见「11. Prompt 片段」）---
 # prompt_segments:
 #   - "{% raw %}{{plugin_dir}}{% endraw %}/prompt_segments"
+# --- 上下文压缩策略扩展点（可选，接口版本 1.5，见「12. 上下文压缩器」）---
+# context_compressors:
+#   - "{% raw %}{{plugin_dir}}{% endraw %}/compressors"
+# --- 消息渲染器扩展点（可选，接口版本 1.6，见「13. 消息渲染器」）---
+# message_renderers:
+#   - "{% raw %}{{plugin_dir}}{% endraw %}/renderers"
 # --- 依赖声明（可选，三类：plugins/python/commands）---
 # dependencies:
 #   plugins:
@@ -430,6 +436,42 @@ def register_context_compressors():
 - **撤销可逆**：`revoke_plugin` 返回 `context_compressors` 撤销数量，只移除该插件的策略。
 **消费与重载**：`run_loop.check_and_compress_context` 在压缩触发时先调用 `_apply_plugin_compression()`，未命中再走内置 `_adaptive_compression()` / `_summarize_and_clear_history()`；网关启动时 `load_plugin_compressors()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_compressors()` 免重启生效。
 
+### 13. 消息渲染器（message_renderers/，可选，接口版本 1.6）
+插件可在 config.yaml 声明 `message_renderers`，以**声明式**方式按消息类型接管消息渲染，让插件不仅能「造消息」还能「管呈现」（Issue #381）。安装后自动注册进 `MessageRendererRegistry`，卸载后精确撤销。
+```yaml
+message_renderers:
+  - "{% raw %}{{plugin_dir}}{% endraw %}/renderers"
+```
+**渲染器文件约定**：目录内每个 `.py`（跳过 `__init__.py`）按以下两种形式之一注册：
+```python
+# 形式一：模块级 RENDERER + render(message, ctx)
+RENDERER = {
+    "id": "my_json_table",                                  # 渲染器 ID（缺省用文件名 stem）
+    "priority": 100,                                        # 尝试顺序，小的先试（缺省 100）
+    "match": {"message_type": ["my_plugin_query_result"]},  # 可选：消息类型匹配
+    "description": "把查询结果渲染成表格",                    # 可选
+}
+def render(message, ctx):
+    """返回渲染后的 HTML 字符串；返回 None 表示不处理，交给下一个渲染器。
+    ctx: {"message_type", "text", "lang", "context", "message"}
+    """
+    rows = (message.get("context") or {}).get("rows") or []
+    cells = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in rows)
+    return f"<table>{cells}</table>"
+# 形式二：工厂函数（单文件注册多个渲染器）
+def register_message_renderers():
+    return [("query_table", _render_table, 10, {"message_type": ["my_plugin_query_result"]}), ("query_chart", _render_chart, 20)]
+```
+**执行语义**：
+- **顺序**：按 `priority` 升序尝试（同优先级按 ID 升序）；`match.message_type` 支持字符串/列表，元素用 fnmatch 通配（如 `my_plugin_*`），缺省匹配全部。
+- **生效规则**：首个返回非空字符串的渲染器生效，结果作为该条消息的 HTML 下发；全部 `None` 时前端走内置渲染。
+- **异常隔离**：抛异常、返回非 `str` 或空字符串时记录告警并跳过，不影响后续渲染器与主流程。
+- **渲染位置**：渲染在**后端**执行——`jarvis_utils/output.py` 的 `emit_output()` 命中插件渲染器时把结果写入 `GatewayOutputEvent.html`，网关作为 `payload.html` 下发，前端 `renderMessageHtml()`（`useMessage.js`）优先采用。
+- **⚠ 流式输出（`STREAM_*`）不参与插件渲染**：chunk 只带增量文本，无法整体渲染。
+- **⚠ 安全边界**：结果由前端 `v-html` 注入，**插件被视为可信代码**，必须自行 `html.escape()` 转义外部数据，宿主不做额外清洗。
+- **向后兼容**：**未声明插件渲染器时行为与引入前完全一致**（payload 不含 `html`，前端走原渲染路径）。
+- **撤销可逆**：`revoke_plugin` 返回 `message_renderers` 撤销数量，只移除该插件的渲染器。
+**消费与重载**：网关启动时 `load_plugin_renderers()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_renderers()` 免重启生效。
 ## 开发流程
 
 1. **生成脚手架**：`jarvis --new-plugin <name>`（可加 `--plugin-output-dir <dir>`），生成符合加载约定的完整骨架（config.yaml/README/rules/tools/agents/orchestration/frontend）。
@@ -533,6 +575,7 @@ config.yaml 的 `dependencies` 字段支持三类（见 `_check_dependencies`）
 - 扩展点目录读取：`src/jarvis/jarvis_utils/config.py`（`get_tool_load_dirs`/`get_rules_load_dirs`/`get_agent_definition_dirs`/`get_plugin_orchestrations`/`get_plugin_tool_call_parser_dirs`）
 - 工具调用解析器注册表：`src/jarvis/jarvis_tools/tool_call_parsers.py`（`ToolCallParserRegistry`），消费点 `src/jarvis/jarvis_tools/registry.py`（`_extract_tool_calls`）
 - LSP 配置读取：`src/jarvis/jarvis_lsp/config.py`（`LSPConfigReader`，读取全局 `lsp.languages`）
+- 消息渲染器注册表：`src/jarvis/jarvis_agent/message_renderers.py`（`MessageRendererRegistry`），消费点 `src/jarvis/jarvis_utils/output.py`（`emit_output` / `_render_plugin_message_html`）
 - 上下文压缩策略注册表：`src/jarvis/jarvis_agent/context_compressors.py`（`ContextCompressorRegistry`），消费点 `src/jarvis/jarvis_agent/run_loop.py`（`_resolve_compressor_trigger_ratio` / `_apply_plugin_compression`）
 - Prompt 片段注册表：`src/jarvis/jarvis_agent/prompt_segments.py`（`PromptSegmentRegistry`），消费点 `src/jarvis/jarvis_agent/prompt_manager.py`（`build_system_prompt`）/`src/jarvis/jarvis_agent/__init__.py`（`_add_addon_prompt`）/`src/jarvis/jarvis_agent/run_loop.py`（`_augment_round_prompt`）
 - 前端扩展加载：`src/jarvis/jarvis_service/frontend/src/pluginExtensions.js`

@@ -1799,6 +1799,18 @@ def install_plugin(
                 f"⚠ 重载插件上下文压缩策略失败（不影响主流程）: {e}"
             )
 
+        # 免重启重载插件消息渲染器：使插件声明的 message_renderers 立即注册到
+        # MessageRendererRegistry。失败仅警告，不阻断主流程。
+        try:
+            from jarvis.jarvis_agent.message_renderers import (
+                MessageRendererRegistry,
+            )
+            MessageRendererRegistry.instance().reload_plugin_renderers()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件消息渲染器失败（不影响主流程）: {e}"
+            )
+
         # 免重启重载插件审计扩展：使插件声明的审计事件类型与 sink 立即注册到
         # AuditSinkRegistry。失败仅警告，不阻断安装。
         try:
@@ -2668,6 +2680,28 @@ def _build_plugin_capabilities(config: dict, plugin_dir=None) -> List[dict]:
                 else:
                     desc = f"文件路径右键菜单「{title}」：点击调用插件私有功能回调{scope}"
                 _append("frontend", f"路径右键菜单：{title}", desc)
+        # 消息渲染器（message_renderers 扩展点）：按消息类型接管渲染
+        message_renderers = frontend.get("message_renderers")
+        if isinstance(message_renderers, list):
+            for renderer in message_renderers:
+                if not isinstance(renderer, dict):
+                    continue
+                renderer_id = str(renderer.get("id") or "").strip()
+                if not renderer_id:
+                    continue
+                title = str(renderer.get("title") or renderer_id)
+                match = renderer.get("match")
+                types = []
+                if isinstance(match, dict) and isinstance(
+                    match.get("message_type"), list
+                ):
+                    types = [str(t) for t in match["message_type"] if t]
+                scope = f"（匹配 {'/'.join(types)}）" if types else "（匹配任意消息）"
+                _append(
+                    "frontend",
+                    f"消息渲染：{title}",
+                    f"按消息类型接管消息渲染{scope}",
+                )
     # 插件作者声明的自定义能力（事件钩子、@内置命令等）
     custom = config.get("capabilities")
     if isinstance(custom, list):
@@ -3049,6 +3083,17 @@ def uninstall_plugin(plugin_id: str) -> bool:
             PrettyOutput.auto_print(
                 f"⚠ 重载插件上下文压缩策略失败（不影响主流程）: {e}"
             )
+        # 免重启重载插件消息渲染器：使卸载插件的 message_renderers 从
+        # MessageRendererRegistry 移除。失败仅警告，不阻断卸载。
+        try:
+            from jarvis.jarvis_agent.message_renderers import (
+                MessageRendererRegistry,
+            )
+            MessageRendererRegistry.instance().reload_plugin_renderers()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件消息渲染器失败（不影响主流程）: {e}"
+            )
 
         # 免重启重载插件审计扩展：使卸载插件的审计事件类型与 sink 从
         # AuditSinkRegistry 移除。失败仅警告，不阻断卸载。
@@ -3278,6 +3323,17 @@ def _reload_plugin_runtime() -> None:
     except Exception as e:
         PrettyOutput.auto_print(
             f"⚠ 重载插件上下文压缩策略失败（不影响主流程）: {e}"
+        )
+    # 免重启重载插件消息渲染器：使插件变更后 message_renderers 立即生效。
+    # 失败仅警告，不阻断主流程。
+    try:
+        from jarvis.jarvis_agent.message_renderers import (
+            MessageRendererRegistry,
+        )
+        MessageRendererRegistry.instance().reload_plugin_renderers()
+    except Exception as e:
+        PrettyOutput.auto_print(
+            f"⚠ 重载插件消息渲染器失败（不影响主流程）: {e}"
         )
     try:
         from jarvis.jarvis_audit.audit_plugins import AuditSinkRegistry

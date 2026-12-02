@@ -596,6 +596,50 @@ _output_sinks: List[OutputSink] = [ConsoleOutputSink()]
 _output_lock = threading.Lock()
 
 
+# 流式输出类型：流式内容由前端累积（STREAM_CHUNK 只带增量文本），
+# 插件渲染器无法对增量片段做整体渲染，因此不参与流式事件渲染。
+_STREAM_OUTPUT_TYPES = frozenset(
+    {"STREAM_START", "STREAM_CHUNK", "STREAM_END", "STREAM"}
+)
+
+
+def _render_plugin_message_html(
+    event: OutputEvent, context: Optional[dict] = None
+) -> Optional[str]:
+    """用插件消息渲染器渲染输出事件，返回 HTML（未命中返回 None）。
+
+    仅在网关模式下调用（``emit_output`` 内部），渲染器注册表由网关进程加载。
+    任何异常都被隔离：渲染失败不影响消息本身，前端回退内置渲染。
+    """
+    try:
+        output_type = getattr(event.output_type, "value", event.output_type)
+        if not output_type or output_type in _STREAM_OUTPUT_TYPES:
+            return None
+        # 延迟导入，避免 jarvis_utils -> jarvis_agent 的循环导入
+        from jarvis.jarvis_agent.message_renderers import (
+            MessageRendererRegistry,
+        )
+
+        registry = MessageRendererRegistry.instance()
+        if not registry.has_renderers():
+            return None
+        ctx = dict(context or {})
+        ctx["message_type"] = output_type
+        message = {
+            "text": event.text,
+            "output_type": output_type,
+            "lang": event.lang,
+            "section": event.section,
+            "traceback": event.traceback,
+            "timestamp": event.timestamp,
+            "context": dict(context or {}),
+        }
+        return registry.render(message, ctx)
+    except Exception as e:
+        save_exception(e, module="jarvis_utils.output", function="emit_output")
+        return None
+
+
 def emit_output(event: OutputEvent) -> None:
     """向所有已注册的输出后端广播事件。"""
     # 先检查是否需要跳过控制台输出（避免向终端打印 Gateway 专用数据）
@@ -643,6 +687,13 @@ def emit_output(event: OutputEvent) -> None:
             save_exception(e, module="jarvis_utils.output", function="emit_output")
             pass
     gateway_context.pop("_gateway_skip", None)
+
+    # 插件消息渲染器（message_renderers 扩展点，Issue #381）：
+    # 命中插件渲染器的消息，渲染结果（HTML）随事件下发，前端优先采用。
+    # 渲染在网关侧进行（gateway 进程已加载插件渲染器，见 app.py 启动加载），
+    # 未声明任何插件渲染器时 rendered_html 恒为 None，行为与引入前一致。
+    rendered_html = _render_plugin_message_html(event, gateway_context)
+
     if not gateway_context:
         gateway_context = None
 
@@ -656,6 +707,7 @@ def emit_output(event: OutputEvent) -> None:
                 traceback=event.traceback,
                 section=event.section,
                 context=gateway_context,
+                html=rendered_html,
             )
         )
     except Exception as e:

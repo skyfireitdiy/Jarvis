@@ -1367,6 +1367,7 @@ def get_plugin_hook_dirs(plugin_name: str) -> Dict[str, Any]:
         "tool_result_renderers",
         "prompt_segments",
         "context_compressors",
+        "message_renderers",
     )
     for field in dir_fields:
         value = config.get(field)
@@ -1941,6 +1942,26 @@ def get_plugin_context_compressor_dirs() -> List[str]:
     return [
         os.path.expanduser(os.path.expandvars(str(p)))
         for p in GLOBAL_CONFIG_DATA.get("context_compressors", [])
+        if p
+    ]
+
+
+def get_plugin_message_renderer_dirs() -> List[str]:
+    """获取插件声明的消息渲染器目录（message_renderers 扩展点）。
+
+    插件 config.yaml 通过 ``message_renderers`` 字段声明自带的消息渲染器目录
+    （目录内 .py 文件导出 ``RENDERER`` 字典与 ``render(message, ctx)`` 函数，
+    或 ``register_message_renderers()`` 工厂，见
+    ``MessageRendererRegistry.load_plugin_renderers``）：
+        message_renderers:
+          - "{{plugin_dir}}/renderers"
+
+    返回:
+        List[str]: 插件消息渲染器目录绝对路径列表（已展开 ~ 与环境变量）
+    """
+    return [
+        os.path.expanduser(os.path.expandvars(str(p)))
+        for p in GLOBAL_CONFIG_DATA.get("message_renderers", [])
         if p
     ]
 

@@ -645,6 +645,10 @@ class WebGateway(BaseGateway):
             "section": event.section,
             "context": context,
         }
+        # 插件消息渲染器（message_renderers 扩展点，Issue #381）产出的 HTML：
+        # 仅在命中插件渲染器时下发，前端优先采用；否则前端走内置渲染。
+        if getattr(event, "html", None):
+            payload["html"] = event.html
         if context.get("agent_id"):
             payload["agent_id"] = context["agent_id"]
 
@@ -2640,6 +2644,25 @@ def create_app(
         context_compressor_registry.load_plugin_compressors()
         PluginRegistry.instance().set_context_compressor_revoker(
             context_compressor_registry.unregister_compressors_by_plugin
+        )
+    except Exception as e:
+        save_exception(
+            e,
+            module="jarvis_web_gateway.app",
+            function="_build_callback_from_metadata",
+        )
+        pass
+    # 加载插件声明的消息渲染器（message_renderers 扩展点，Issue #381）。
+    # 渲染器在 agent 进程内由 emit_output 消费，把渲染结果写入 payload.html。
+    try:
+        from jarvis.jarvis_agent.message_renderers import (
+            MessageRendererRegistry,
+        )
+        from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+        message_renderer_registry = MessageRendererRegistry.instance()
+        message_renderer_registry.load_plugin_renderers()
+        PluginRegistry.instance().set_message_renderer_revoker(
+            message_renderer_registry.unregister_renderers_by_plugin
         )
     except Exception as e:
         save_exception(

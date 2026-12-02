@@ -3664,6 +3664,7 @@ const {
   pluginExtensions, pluginAdminTabs, pluginSidebarViews, pluginToolPanels, pluginPaneViews, pluginContextMenuItems,
   pluginFileLinkHandlers,
   pluginFileLinkMenuItems,
+  pluginMessageRenderers,
   pluginSidebarTitle, pluginToolPanelTitle, pluginPaneTitle, WORKSPACE_SIDEBAR_TITLES, workspaceSidebarTitle,
   loadPluginExtensionsForUi, resolvePluginExtensionComponent, isPluginSidebarView,
   isPluginToolView, isPluginPaneView, pluginSidebarCompCache, activePluginSidebarComp,

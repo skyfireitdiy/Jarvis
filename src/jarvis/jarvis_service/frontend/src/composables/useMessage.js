@@ -789,6 +789,13 @@ const CODE_LANGS = new Set([
 marked.use(createFileLinkMarkedExtension())
 
 function renderMessageHtml(payload) {
+  // 插件消息渲染器（message_renderers 扩展点，Issue #381）：
+  // 命中插件渲染器的消息由后端渲染并随 payload.html 下发，此处直接采用，
+  // 不再走内置渲染。未声明任何插件渲染器时 payload.html 不存在，行为与引入前
+  // 逐字符一致。空字符串视为无效，回退内置渲染。
+  if (typeof payload?.html === 'string' && payload.html.trim()) {
+    return payload.html
+  }
   if (payload?.output_type === 'DIFF') {
     // 专门的 DIFF 类型：解析 side by side diff 数据
     try {
@@ -835,6 +842,12 @@ function appendOutput(payload, agentId = null) {
 
   const outputItem = {
     ...payload,
+    // 插件渲染器结果（payload.html）需随消息持久化到本地历史，否则刷新/切换
+    // Agent 后历史消息会退回内置渲染。未命中插件渲染器时该字段为 undefined，
+    // 不写入历史，行为与引入前一致。
+    ...(typeof payload?.html === 'string' && payload.html.trim()
+      ? { html: payload.html }
+      : {}),
     html,
     timestamp: now,
     agent_name: agentName,
@@ -915,6 +928,10 @@ function appendOutput(payload, agentId = null) {
         timestamp: outputItem.timestamp,
         context: outputItem.context,
         seq: outputItem.seq, // 保存 seq
+        // 插件渲染器产出的 HTML（仅命中插件渲染器时存在）
+        ...(typeof payload?.html === 'string' && payload.html.trim()
+          ? { html: payload.html }
+          : {}),
       }
       historyStorage.saveMessage(messageToSave)
     }

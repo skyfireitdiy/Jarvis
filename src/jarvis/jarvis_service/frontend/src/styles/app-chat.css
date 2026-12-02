@@ -224,6 +224,41 @@
   height: 12px;
 }
 
+/* ========== 插件消息渲染器（message_renderers 扩展点，Issue #381） ==========
+   插件渲染器返回的 HTML 由前端直接 v-html 注入，宿主提供基础排版样式，
+   避免插件自定义表格/列表在会话中「裸奔」。插件可用 class 覆盖。 */
+.message-body.markdown-content :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin: 10px 0;
+}
+
+.message-body.markdown-content :deep(th),
+.message-body.markdown-content :deep(td) {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 0.5px solid var(--color-border-subtle);
+}
+
+.message-body.markdown-content :deep(th) {
+  background: var(--color-bg-secondary);
+  color: #8ba3b8;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.message-body.markdown-content :deep(tr:hover td) {
+  background: var(--color-bg-secondary);
+}
+
+.message-body.markdown-content :deep(blockquote) {
+  margin: 10px 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--color-border-subtle);
+  color: #8ba3b8;
+}
+
 .message-body.markdown-content :deep(pre) {
   background: var(--color-bg-secondary);
   padding: 14px;
