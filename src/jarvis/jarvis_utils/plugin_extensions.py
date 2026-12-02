@@ -325,6 +325,15 @@ EXTENSIONS: Tuple[PluginExtension, ...] = (
         loader="PromptSegmentRegistry",
         description="Prompt 片段目录",
     ),
+    PluginExtension(
+        field="context_compressors",
+        api_version="1.5",
+        kind="dir",
+        registry="context_compressors",
+        revoker="context_compressor",
+        loader="ContextCompressorRegistry",
+        description="上下文压缩策略目录",
+    ),
     # ---------------- 纯配置合并型字段（不登记、不撤销） ----------------
     PluginExtension(
         field="ENV",

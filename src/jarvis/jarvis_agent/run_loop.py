@@ -330,6 +330,105 @@ class AgentRunLoop:
         except Exception:
             return ""
 
+    def _resolve_compressor_trigger_ratio(
+        self,
+        model_instance,
+        max_input_tokens: int,
+        remaining_tokens: int,
+    ) -> float:
+        """解析上下文压缩触发阈值（已用比例）。
+
+        插件可通过 ``context_compressors`` 声明 ``trigger_ratio`` 覆盖默认阈值；
+        未声明任何插件策略或未命中时返回内置默认值，保证行为与引入前一致。
+
+        Args:
+            model_instance: 平台模型实例
+            max_input_tokens: 上下文窗口大小
+            remaining_tokens: 当前剩余 token 数
+
+        Returns:
+            float: 触发阈值（已用比例），默认 0.90
+        """
+        default_ratio = 0.90
+        try:
+            if max_input_tokens <= 0:
+                return default_ratio
+            from jarvis.jarvis_agent.context_compressors import (
+                ContextCompressorRegistry,
+            )
+
+            registry = ContextCompressorRegistry.instance()
+            if not registry.has_compressors():
+                return default_ratio
+            used_ratio = 1.0 - (remaining_tokens / max_input_tokens)
+            model_name = str(getattr(model_instance, "model_name", "") or "")
+            override = registry.should_trigger(model_name, used_ratio)
+            if override is None:
+                return default_ratio
+            return float(override)
+        except Exception:
+            return default_ratio
+
+    def _apply_plugin_compression(
+        self,
+        model_instance,
+        max_input_tokens: int,
+        remaining_tokens: int,
+        trigger_reason: str,
+    ) -> bool:
+        """尝试用插件声明的上下文压缩策略压缩历史（context_compressors 扩展点）。
+
+        插件策略按优先级依次尝试，首个返回合法消息列表的策略生效并写回模型
+        历史；无插件策略、全部返回 None 或结果非法时返回 False，由调用方
+        降级到内置压缩流程（行为与引入本扩展点前一致）。
+
+        Args:
+            model_instance: 平台模型实例
+            max_input_tokens: 上下文窗口大小
+            remaining_tokens: 当前剩余 token 数
+            trigger_reason: 触发原因描述
+
+        Returns:
+            bool: 是否已由插件策略完成压缩
+        """
+        try:
+            from jarvis.jarvis_agent.context_compressors import (
+                ContextCompressorRegistry,
+            )
+
+            registry = ContextCompressorRegistry.instance()
+            if not registry.has_compressors():
+                return False
+            messages = model_instance.get_messages() or []
+            if not messages:
+                return False
+            used_ratio = (
+                1.0 - (remaining_tokens / max_input_tokens)
+                if max_input_tokens > 0
+                else 0.0
+            )
+            ctx = {
+                "agent": self.agent,
+                "model": model_instance,
+                "model_name": str(getattr(model_instance, "model_name", "") or ""),
+                "context_window": max_input_tokens,
+                "token_count": max(0, max_input_tokens - remaining_tokens),
+                "remaining_tokens": remaining_tokens,
+                "used_ratio": used_ratio,
+                "trigger_reason": trigger_reason,
+                "messages": messages,
+            }
+            compressed = registry.compress(messages, ctx)
+            if compressed is None:
+                return False
+            model_instance.set_messages(compressed)
+            return True
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠️ 插件上下文压缩策略执行失败，降级到内置压缩: {e}"
+            )
+            return False
+
     def check_and_compress_context(
         self,
         model_instance,
@@ -352,10 +451,16 @@ class AgentRunLoop:
             # 从剩余token中减去当前消息的token数
             remaining_tokens -= current_message_tokens
 
+            # 插件可声明 trigger_ratio 覆盖默认触发阈值（context_compressors
+            # 扩展点，Issue #380）。未声明时沿用内置 90% 阈值，行为不变。
+            trigger_ratio = self._resolve_compressor_trigger_ratio(
+                model_instance, max_input_tokens, remaining_tokens
+            )
+
             # 检查是否满足压缩触发条件
-            # 条件1：剩余token低于10%（即已使用超过90%）
+            # 条件1：剩余token低于 (1 - trigger_ratio)（默认即已使用超过 90%）
             token_limit_triggered = max_input_tokens > 0 and remaining_tokens <= int(
-                max_input_tokens * 0.10
+                max_input_tokens * (1.0 - trigger_ratio)
             )
 
             # 条件2：对话轮次超过阈值（检查当前轮次+1，因为本次调用会增加一轮）
@@ -439,7 +544,8 @@ class AgentRunLoop:
                         remaining_tokens -= current_message_tokens
                         token_limit_triggered = (
                             max_input_tokens > 0
-                            and remaining_tokens <= int(max_input_tokens * 0.10)
+                            and remaining_tokens
+                            <= int(max_input_tokens * (1.0 - trigger_ratio))
                         )
                         should_compress = token_limit_triggered or turn_limit_triggered
 
@@ -466,6 +572,20 @@ class AgentRunLoop:
                     )
 
                 try:
+                    # 优先交给插件声明的上下文压缩策略（context_compressors
+                    # 扩展点，Issue #380）：首个返回非 None 的策略生效；
+                    # 无插件策略或全部返回 None 时走内置压缩，行为不变。
+                    if self._apply_plugin_compression(
+                        model_instance,
+                        max_input_tokens,
+                        remaining_tokens,
+                        trigger_reason,
+                    ):
+                        PrettyOutput.auto_print(
+                            "✅ 插件上下文压缩策略完成，对话上下文已更新"
+                        )
+                        return
+
                     # 使用自适应压缩：根据任务类型动态选择压缩策略
                     compression_success = self.agent._adaptive_compression()
 

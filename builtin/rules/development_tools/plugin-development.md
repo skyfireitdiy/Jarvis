@@ -390,6 +390,46 @@ def register_prompt_segments():
 
 **消费与重载**：`ToolRegistry._extract_tool_calls` 解析入口最先调用 `ToolCallParserRegistry.instance().parse(content)`；网关启动时 `load_plugin_parsers()` 并注册撤销器，插件安装/卸载/启用/禁用时 `reload_plugin_parsers()` 免重启生效。
 
+### 12. 上下文压缩器（context_compressors/，可选，接口版本 1.5）
+插件可在 config.yaml 声明 `context_compressors`，以**声明式**方式提供上下文压缩策略，替换内置压缩流程而无需改内核（Issue #380）。安装后自动注册进 `ContextCompressorRegistry`，卸载后精确撤销。
+```yaml
+context_compressors:
+  - "{% raw %}{{plugin_dir}}{% endraw %}/compressors"
+```
+**策略文件约定**：目录内每个 `.py`（跳过 `__init__.py`）按以下两种形式之一注册：
+```python
+# 形式一：模块级 STRATEGY + compress(messages, ctx)
+STRATEGY = {
+    "id": "keep_recent",           # 策略 ID（缺省用文件名 stem）
+    "priority": 100,               # 尝试顺序，小的先试（缺省 100）
+    "match": {"model": "gpt-*"},   # 可选：模型名 fnmatch 通配，缺省匹配全部
+    "trigger_ratio": 0.75,         # 可选：覆盖默认触发阈值（已用比例）
+    "description": "说明",          # 可选
+}
+def compress(messages, ctx):
+    """返回压缩后的消息列表；返回 None 表示不处理，交给下一个策略。
+    ctx: {"agent", "model", "model_name", "context_window", "token_count",
+          "remaining_tokens", "used_ratio", "trigger_reason", "messages"}
+    """
+    system = [m for m in messages if m.get("role") == "system"]
+    kept = [m for m in messages if m.get("role") != "system"][-20:]
+    while kept and kept[0].get("role") == "tool":  # 不切断工具调用配对
+        kept.pop(0)
+    return system + kept
+# 形式二：工厂函数（单文件注册多个策略）
+def register_context_compressors():
+    return [("aggressive", _aggressive, 10, {"model": "deepseek*"}, 0.7), ("conservative", _conservative, 200)]
+```
+**执行语义**：
+- **顺序**：按 `priority` 升序尝试（同优先级按策略 ID 升序）；`match.model` 用 fnmatch 通配，缺省匹配全部。
+- **生效规则**：首个返回非 `None` 的策略生效（结果写回模型历史），全部 `None` 时走内置压缩。
+- **异常隔离**：抛异常、返回非 `list`、元素非 `dict` 或空列表时记录告警并跳过，不影响后续策略与主流程。
+- **触发阈值**：`trigger_ratio` 覆盖内置默认 0.90（已用比例），由 `run_loop._resolve_compressor_trigger_ratio` 在触发判定前查询。
+- **⚠ 压缩有损**：返回的消息列表必须合法，`tool_calls` 与工具结果消息必须成对保留，不能被打断。
+- **向后兼容**：**未声明插件策略时行为与引入前完全一致**。
+- **撤销可逆**：`revoke_plugin` 返回 `context_compressors` 撤销数量，只移除该插件的策略。
+**消费与重载**：`run_loop.check_and_compress_context` 在压缩触发时先调用 `_apply_plugin_compression()`，未命中再走内置 `_adaptive_compression()` / `_summarize_and_clear_history()`；网关启动时 `load_plugin_compressors()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_compressors()` 免重启生效。
+
 ## 开发流程
 
 1. **生成脚手架**：`jarvis --new-plugin <name>`（可加 `--plugin-output-dir <dir>`），生成符合加载约定的完整骨架（config.yaml/README/rules/tools/agents/orchestration/frontend）。
@@ -493,6 +533,7 @@ config.yaml 的 `dependencies` 字段支持三类（见 `_check_dependencies`）
 - 扩展点目录读取：`src/jarvis/jarvis_utils/config.py`（`get_tool_load_dirs`/`get_rules_load_dirs`/`get_agent_definition_dirs`/`get_plugin_orchestrations`/`get_plugin_tool_call_parser_dirs`）
 - 工具调用解析器注册表：`src/jarvis/jarvis_tools/tool_call_parsers.py`（`ToolCallParserRegistry`），消费点 `src/jarvis/jarvis_tools/registry.py`（`_extract_tool_calls`）
 - LSP 配置读取：`src/jarvis/jarvis_lsp/config.py`（`LSPConfigReader`，读取全局 `lsp.languages`）
+- 上下文压缩策略注册表：`src/jarvis/jarvis_agent/context_compressors.py`（`ContextCompressorRegistry`），消费点 `src/jarvis/jarvis_agent/run_loop.py`（`_resolve_compressor_trigger_ratio` / `_apply_plugin_compression`）
 - Prompt 片段注册表：`src/jarvis/jarvis_agent/prompt_segments.py`（`PromptSegmentRegistry`），消费点 `src/jarvis/jarvis_agent/prompt_manager.py`（`build_system_prompt`）/`src/jarvis/jarvis_agent/__init__.py`（`_add_addon_prompt`）/`src/jarvis/jarvis_agent/run_loop.py`（`_augment_round_prompt`）
 - 前端扩展加载：`src/jarvis/jarvis_service/frontend/src/pluginExtensions.js`
 - CLI 命令：`src/jarvis/jarvis_agent/jarvis.py`

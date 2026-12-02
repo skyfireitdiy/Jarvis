@@ -1366,6 +1366,7 @@ def get_plugin_hook_dirs(plugin_name: str) -> Dict[str, Any]:
         "tool_call_parsers",
         "tool_result_renderers",
         "prompt_segments",
+        "context_compressors",
     )
     for field in dir_fields:
         value = config.get(field)
@@ -1920,6 +1921,26 @@ def get_plugin_prompt_segment_dirs() -> List[str]:
     return [
         os.path.expanduser(os.path.expandvars(str(p)))
         for p in GLOBAL_CONFIG_DATA.get("prompt_segments", [])
+        if p
+    ]
+
+
+def get_plugin_context_compressor_dirs() -> List[str]:
+    """获取插件声明的上下文压缩策略目录（context_compressors 扩展点）。
+
+    插件 config.yaml 通过 ``context_compressors`` 字段声明自带的压缩策略目录
+    （目录内 .py 文件导出 ``STRATEGY`` 字典与 ``compress(messages, ctx)`` 函数，
+    或 ``register_context_compressors()`` 工厂，见
+    ``ContextCompressorRegistry.load_plugin_compressors``）：
+        context_compressors:
+          - "{{plugin_dir}}/compressors"
+
+    返回:
+        List[str]: 插件压缩策略目录绝对路径列表（已展开 ~ 与环境变量）
+    """
+    return [
+        os.path.expanduser(os.path.expandvars(str(p)))
+        for p in GLOBAL_CONFIG_DATA.get("context_compressors", [])
         if p
     ]
 
