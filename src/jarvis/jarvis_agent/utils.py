@@ -1753,6 +1753,19 @@ def install_plugin(
         except Exception as e:
             PrettyOutput.auto_print(f"⚠️ 重载插件定时动作失败（可稍后重启生效）: {e}")
 
+        # 免重启重载插件工具调用解析器：使插件声明的 tool_call_parsers 立即
+        # 注册到 ToolCallParserRegistry。失败仅警告，不阻断安装。
+        try:
+            from jarvis.jarvis_tools.tool_call_parsers import (
+                ToolCallParserRegistry,
+            )
+
+            ToolCallParserRegistry.instance().reload_plugin_parsers()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠️ 重载插件工具调用解析器失败（可稍后重启生效）: {e}"
+            )
+
         # 免重启重载插件审计扩展：使插件声明的审计事件类型与 sink 立即注册到
         # AuditSinkRegistry。失败仅警告，不阻断安装。
         try:
@@ -2958,6 +2971,19 @@ def uninstall_plugin(plugin_id: str) -> bool:
         except Exception as e:
             PrettyOutput.auto_print(f"⚠️ 重载插件定时动作失败（可稍后重启生效）: {e}")
 
+        # 免重启重载插件工具调用解析器：使卸载插件的 tool_call_parsers 从
+        # ToolCallParserRegistry 移除。失败仅警告，不阻断卸载。
+        try:
+            from jarvis.jarvis_tools.tool_call_parsers import (
+                ToolCallParserRegistry,
+            )
+
+            ToolCallParserRegistry.instance().reload_plugin_parsers()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠️ 重载插件工具调用解析器失败（可稍后重启生效）: {e}"
+            )
+
         # 免重启重载插件审计扩展：使卸载插件的审计事件类型与 sink 从
         # AuditSinkRegistry 移除。失败仅警告，不阻断卸载。
         try:
@@ -3146,6 +3172,14 @@ def _reload_plugin_runtime() -> None:
         TimerActionRegistry.instance().reload_plugin_actions()
     except Exception as e:
         PrettyOutput.auto_print(f"⚠️ 重载插件定时动作失败（可稍后重启生效）: {e}")
+    try:
+        from jarvis.jarvis_tools.tool_call_parsers import ToolCallParserRegistry
+
+        ToolCallParserRegistry.instance().reload_plugin_parsers()
+    except Exception as e:
+        PrettyOutput.auto_print(
+            f"⚠️ 重载插件工具调用解析器失败（可稍后重启生效）: {e}"
+        )
     try:
         from jarvis.jarvis_audit.audit_plugins import AuditSinkRegistry
 

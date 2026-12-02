@@ -83,6 +83,9 @@ orchestration:
 #   - dir: "{% raw %}{{plugin_dir}}{% endraw %}/callbacks"     # 字典：显式声明事件与注册目标
 #     events: ["task_started", "task_completed"]
 #     target: "event_bus"                 # event_bus（默认）/ hook / modifier
+# --- 工具调用解析器扩展点（可选，接口版本 1.2，见「9. 工具调用解析器」）---
+# tool_call_parsers:
+#   - "{% raw %}{{plugin_dir}}{% endraw %}/tool_call_parsers"
 # --- 依赖声明（可选，三类：plugins/python/commands）---
 # dependencies:
 #   plugins:
@@ -105,7 +108,7 @@ orchestration:
 - `orchestration` 每项含 `name`/`description`/`file`，file 路径含 `plugins/<name>/` 时自动反推来源插件名。
 - `capabilities` 顶层字段用于声明事件钩子、@内置命令等自定义能力，与自动推导的能力（rules/tools/agents/orchestration/frontend）合并展示。
 - 插件 config 会被 `_load_plugin_configs` 读取、渲染并 `_deep_merge` 进全局配置，因此 `rules_load_dirs`/`tool_load_dirs`/`replace_map`/`lsp` 等字段会被 `get_rules_load_dirs()`/`get_tool_load_dirs()`/`get_replace_map()`/`get_lsp_config()` 等消费。
-- **私有配置隔离**：插件 config.yaml 中**除扩展点字段**（`tool_load_dirs`/`rules_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`before_tool_call_cb_dirs`/`after_tool_call_cb_dirs`/`before_model_call_cb_dirs`/`after_model_call_cb_dirs`/`summary_cb_dirs`/`tool_output_sanitizer_dirs`/`builtin_input_handler_dirs`/`replace_map`/`mcp`/`lsp`/`event_callbacks`）外的其余字段（`name`/`description`/`version`/`builtin`/`license`/`dependencies`/`capabilities`/`frontend`/自定义业务字段）会被隔离到全局配置的 `plugin_configs.<plugin_name>` 单独配置项，**不污染全局配置顶层、多个插件同名私有字段互不覆盖**。插件可通过 `get_plugin_config(plugin_name)` / `get_all_plugin_configs()`（`jarvis.jarvis_utils.config`）读取自己的私有配置。
+- **私有配置隔离**：插件 config.yaml 中**除扩展点字段**（`tool_load_dirs`/`rules_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`before_tool_call_cb_dirs`/`after_tool_call_cb_dirs`/`before_model_call_cb_dirs`/`after_model_call_cb_dirs`/`summary_cb_dirs`/`tool_output_sanitizer_dirs`/`builtin_input_handler_dirs`/`replace_map`/`mcp`/`lsp`/`event_callbacks`/`tool_call_parsers`）外的其余字段（`name`/`description`/`version`/`builtin`/`license`/`dependencies`/`capabilities`/`frontend`/自定义业务字段）会被隔离到全局配置的 `plugin_configs.<plugin_name>` 单独配置项，**不污染全局配置顶层、多个插件同名私有字段互不覆盖**。插件可通过 `get_plugin_config(plugin_name)` / `get_all_plugin_configs()`（`jarvis.jarvis_utils.config`）读取自己的私有配置。
 - **`auto_load`（可选，默认 `true`）**：控制插件的全部扩展点是否随 Agent 启动自动加载。默认 `true` 行为与以往一致（向后兼容）；设为 `false` 时，该插件扩展点**不随 Agent 启动自动加载**，需在对话中输入 `'<plugin:插件名>'` 标记手动加载（插件名取 config.yaml 的 `name` 或目录名）。手动加载仅对 **Agent 会话**生效；**网关（gateway）进程始终加载全部插件的全部扩展点**，不受 `auto_load` 影响。同一插件不会重复加载。
 
 ## 扩展点开发规范
@@ -276,6 +279,41 @@ def task_started_cb(agent, **kwargs):
 
 > **与旧字段的关系**：`before_tool_call_cb_dirs` / `after_tool_call_cb_dirs` / `before_model_call_cb_dirs` / `summary_cb_dirs` 四个旧字段仍受支持（向后兼容），`event_callbacks` 是新增的统一入口，两者可共存。
 
+### 9. 工具调用解析器（tool_call_parsers/，可选，接口版本 1.2）
+
+插件可在 config.yaml 声明 `tool_call_parsers`，注册插件自带的**工具调用解析器**，让 Jarvis 识别新的 tool_call 文本格式而无需改内核（Issue #377）。安装后自动注册进 `ToolCallParserRegistry`，卸载后精确撤销。
+
+```yaml
+tool_call_parsers:
+  - "{% raw %}{{plugin_dir}}{% endraw %}/tool_call_parsers"
+```
+
+**解析器文件约定**：目录内每个 `.py`（跳过 `__init__.py`）按以下两种形式之一导出，任一命中即注册：
+
+```python
+# 形式一：模块级函数 + 模块级常量
+TOOL_CALL_PARSER_NAME = "my_fmt"              # 解析器名（缺省用文件名 stem）
+TOOL_CALL_PARSER_PRIORITY = 10                # 优先级（缺省 0，越大越先执行）
+TOOL_CALL_PARSER_DESCRIPTION = "自定义格式"    # 描述（可选）
+
+def parse_tool_calls(content):
+    """返回 [{"name": 工具名, "arguments": {...}}, ...]；未命中返回 []，不要抛异常。"""
+    return []
+
+# 形式二：工厂函数（单文件注册多个解析器）
+def register_tool_call_parsers():
+    return [("fmt_a", _parse_a, 20, "格式A"), ("fmt_b", _parse_b, 10)]
+```
+
+**执行语义**：
+
+- 插件解析器按 `priority` **降序**、同优先级按名字升序执行，结果与内置解析器合并后统一按「是否为已注册工具名」过滤。
+- **异常隔离**：单个解析器抛异常或返回非列表时记录告警并跳过，不影响其他解析器与内置解析器，不中断主流程。
+- **内置兜底不变**：`ToolRegistry._extract_tool_calls` 的内置解析器与模糊 JSON 兜底全部保留；**未声明插件解析器时行为与引入前完全一致**。
+- **撤销可逆**：`revoke_plugin` 返回 `tool_call_parsers` 撤销数量，只移除该插件的解析器，其他插件与非插件解析器保留。
+
+**消费与重载**：`ToolRegistry._extract_tool_calls` 解析入口最先调用 `ToolCallParserRegistry.instance().parse(content)`；网关启动时 `load_plugin_parsers()` 并注册撤销器，插件安装/卸载/启用/禁用时 `reload_plugin_parsers()` 免重启生效。
+
 ## 开发流程
 
 1. **生成脚手架**：`jarvis --new-plugin <name>`（可加 `--plugin-output-dir <dir>`），生成符合加载约定的完整骨架（config.yaml/README/rules/tools/agents/orchestration/frontend）。
@@ -376,7 +414,8 @@ config.yaml 的 `dependencies` 字段支持三类（见 `_check_dependencies`）
 - 插件脚手架/安装/卸载/列表：`src/jarvis/jarvis_agent/utils.py`（`scaffold_plugin`/`install_plugin`/`uninstall_plugin`/`list_plugins`/`list_plugins_info`）
 - 插件 config 合并：`src/jarvis/jarvis_utils/utils.py`（`_load_plugin_configs`）
 - 模板渲染：`src/jarvis/jarvis_utils/template_utils.py`（`render_plugin_config_template`）
-- 扩展点目录读取：`src/jarvis/jarvis_utils/config.py`（`get_tool_load_dirs`/`get_rules_load_dirs`/`get_agent_definition_dirs`/`get_plugin_orchestrations`）
+- 扩展点目录读取：`src/jarvis/jarvis_utils/config.py`（`get_tool_load_dirs`/`get_rules_load_dirs`/`get_agent_definition_dirs`/`get_plugin_orchestrations`/`get_plugin_tool_call_parser_dirs`）
+- 工具调用解析器注册表：`src/jarvis/jarvis_tools/tool_call_parsers.py`（`ToolCallParserRegistry`），消费点 `src/jarvis/jarvis_tools/registry.py`（`_extract_tool_calls`）
 - LSP 配置读取：`src/jarvis/jarvis_lsp/config.py`（`LSPConfigReader`，读取全局 `lsp.languages`）
 - 前端扩展加载：`src/jarvis/jarvis_service/frontend/src/pluginExtensions.js`
 - CLI 命令：`src/jarvis/jarvis_agent/jarvis.py`

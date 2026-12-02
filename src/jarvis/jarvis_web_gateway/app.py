@@ -2570,6 +2570,27 @@ def create_app(
         )
         pass
 
+    # 加载插件声明的工具调用解析器（tool_call_parsers 扩展点，Issue #377）。
+    # 解析器在 agent 进程内由 ToolRegistry._extract_tool_calls 消费；此处加载
+    # 保证网关进程内的解析器注册表与插件声明同步（撤销由 PluginRegistry 统一
+    # 清理登记，解析器注册表本身按插件名逐个撤销）。
+    try:
+        from jarvis.jarvis_tools.tool_call_parsers import ToolCallParserRegistry
+        from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+
+        tool_call_parser_registry = ToolCallParserRegistry.instance()
+        tool_call_parser_registry.load_plugin_parsers()
+        PluginRegistry.instance().set_tool_call_parser_revoker(
+            tool_call_parser_registry.unregister_parsers_by_plugin
+        )
+    except Exception as e:
+        save_exception(
+            e,
+            module="jarvis_web_gateway.app",
+            function="_build_callback_from_metadata",
+        )
+        pass
+
     # 注册插件审计扩展撤销器（可逆效应），供 PluginRegistry.revoke_plugin 调用；
     # 并加载插件声明的审计扩展（audit 扩展点）。
     try:

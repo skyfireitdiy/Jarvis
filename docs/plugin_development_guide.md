@@ -149,6 +149,9 @@ tool_load_dirs:
 #   middleware:                          # 插件网关中间件（name/handler）
 #     - name: "audit_middleware"
 #       handler: "{{plugin_dir}}/gateway_middleware"  # 实现目录（目录内 .py 导出 middleware_handler(request, call_next)）
+# --- 工具调用解析器扩展点（可选，声明插件自带的工具调用解析器目录，见「四.15 工具调用解析器（tool_call_parsers/）」）---
+# tool_call_parsers:
+#   - "{{plugin_dir}}/tool_call_parsers"
 # --- 编排流水线声明 ---
 orchestration:
   - name: "my-pipeline"
@@ -205,7 +208,7 @@ orchestration:
 
 **要点：**
 
-- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）。
+- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）。
 
 - `{{plugin_dir}}` 是 jinja2 模板变量，运行时渲染为插件目录绝对路径（见 `render_plugin_config_template`），**勿**写死绝对路径。
 - 除扩展点字段外的其余字段（`name`/`description`/`version`/`builtin`/`license`/`dependencies`/`capabilities`/`frontend`/自定义业务字段）会被隔离到全局配置的 `plugin_configs.<plugin_name>`，**不污染全局配置顶层、多个插件同名私有字段互不覆盖**。插件可通过 `get_plugin_config(plugin_name)` 读取自己的私有配置。
@@ -221,7 +224,7 @@ orchestration:
 - **与插件自身 `version` 区分**：`version` 是插件版本（安装时做版本比较），`api_version` 是接口协议版本（决定插件与 Jarvis 接口的兼容性）。
 - **兼容策略**：以主版本号（major）判断。插件声明的 major 不大于当前 Jarvis 支持的接口版本即兼容；声明更高 major 时 Jarvis **降级警告**（不拒绝加载），提示插件可能依赖未来接口能力。
 - **废弃流程**：废弃某扩展点字段时，Jarvis 在加载插件时打印 deprecation 警告，通知开发者迁移；字段本身仍保留（旧插件仍可加载），仅提示尽快迁移。
-- **覆盖范围**：config.yaml 扩展点（`tool_load_dirs`/`rules_load_dirs`/`orchestration`/`mcp`/`lsp`/`frontend` 等）、plugin/api.py 私有功能（`PUBLIC_FUNCTIONS` 白名单）、工具协议（`protocol_version`，见「工具（tools/）」）。`lsp` 扩展点由接口版本 `1.1` 引入（旧插件未声明 `api_version` 时按 `"1.0"` 处理，仍可正常加载，只是不识别 `lsp` 字段）。`event_callbacks` 扩展点同样由接口版本 `1.1` 引入。`platforms` 扩展点由接口版本 `1.1` 引入。`timer_actions` 扩展点同样由接口版本 `1.1` 引入。`audit` 扩展点同样由接口版本 `1.1` 引入。`message_types` 扩展点同样由接口版本 `1.1` 引入。`agent_types` 扩展点同样由接口版本 `1.1` 引入。`gateway` 扩展点同样由接口版本 `1.1` 引入。
+- **覆盖范围**：config.yaml 扩展点（`tool_load_dirs`/`rules_load_dirs`/`orchestration`/`mcp`/`lsp`/`frontend` 等）、plugin/api.py 私有功能（`PUBLIC_FUNCTIONS` 白名单）、工具协议（`protocol_version`，见「工具（tools/）」）。`lsp` 扩展点由接口版本 `1.1` 引入（旧插件未声明 `api_version` 时按 `"1.0"` 处理，仍可正常加载，只是不识别 `lsp` 字段）。`event_callbacks` 扩展点同样由接口版本 `1.1` 引入。`platforms` 扩展点由接口版本 `1.1` 引入。`timer_actions` 扩展点同样由接口版本 `1.1` 引入。`audit` 扩展点同样由接口版本 `1.1` 引入。`message_types` 扩展点同样由接口版本 `1.1` 引入。`agent_types` 扩展点同样由接口版本 `1.1` 引入。`gateway` 扩展点同样由接口版本 `1.1` 引入。`tool_call_parsers` 扩展点由接口版本 `1.2` 引入。
 
 ## 四、扩展点开发规范
 
@@ -818,7 +821,54 @@ gateway:
 
 **卸载撤销**：插件卸载时，其注册的网关路由/中间件会从 `GatewayExtensionRegistry` 精确移除并重挂载剩余扩展（可逆效应，见 `PluginRegistry`），已挂载的插件路由/中间件不再生效。
 
-### 15. secret-guard 内置插件（模型交互敏感信息脱敏）
+### 15. 工具调用解析器（tool_call_parsers/，可选）
+
+插件可在 `config.yaml` 声明 `tool_call_parsers`，注册插件自带的**工具调用解析器**，让 Jarvis 能识别新的 tool_call 文本格式，而无需修改内核代码（Issue #377）：
+
+```yaml
+tool_call_parsers:
+  - "{{plugin_dir}}/tool_call_parsers"
+```
+
+`tool_call_parsers` 声明的是**目录列表**（路径用 `{{plugin_dir}}` 占位），目录内每个 `.py` 文件（跳过 `__init__.py`）按以下两种形式之一导出解析器：
+
+**形式一：模块级 `parse_tool_calls(content)` 函数**（单个解析器）
+
+```python
+# tool_call_parsers/my_fmt.py
+TOOL_CALL_PARSER_NAME = "my_fmt"            # 解析器名（可选，缺省用文件名 stem）
+TOOL_CALL_PARSER_PRIORITY = 10              # 优先级（可选，缺省 0，越大越先执行）
+TOOL_CALL_PARSER_DESCRIPTION = "自定义格式"  # 描述（可选）
+
+def parse_tool_calls(content):
+    """解析模型原始响应，返回 [{"name": <工具名>, "arguments": <dict>}, ...]；
+    未命中返回空列表（不要抛异常）。"""
+    return []
+```
+
+**形式二：`register_tool_call_parsers()` 工厂**（返回 `(name, function[, priority[, description]])` 元组列表，可一次注册多个解析器）
+
+```python
+# tool_call_parsers/multi_fmt.py
+def register_tool_call_parsers():
+    return [
+        ("fmt_a", _parse_a, 20, "格式A"),
+        ("fmt_b", _parse_b, 10),
+    ]
+```
+
+**执行语义**：
+
+- 插件解析器按 `priority` **降序先于内置解析器执行**（同优先级按解析器名升序，保证确定性）；结果与内置解析器结果合并，最后统一按「是否为已注册工具名」过滤。
+- **异常隔离**：单个解析器抛异常或返回非列表时被记录告警并跳过，不影响其他解析器与内置解析器，也不会中断主流程。
+- **内置兜底不变**：Jarvis 内置的 9 个解析器（`<tool_call>` / `<|tool_call_begin|>` / `工具名(JSON)` / `工具名+JSON` / `arg_key-arg_value` / XML 标签 / XML 参数 / `<tool_calls>` / markdown 代码块）与最后的模糊 JSON 兜底全部保留。**未声明任何插件解析器时，行为与引入本扩展点前完全一致**。
+- **典型场景**：新模型输出专有 tool_call 标记、私有协议/网关转发的特殊格式、需要纠偏的畸形输出。
+
+**消费方式**：网关启动（`create_app`）时 `ToolCallParserRegistry.load_plugin_parsers()` 加载插件解析器并注册撤销器；`ToolRegistry._extract_tool_calls` 在解析入口最先调用 `ToolCallParserRegistry.parse(content)`。插件安装/卸载/启用/禁用时 `reload_plugin_parsers()` 免重启重载，使变更立即生效。
+
+**卸载撤销**：插件卸载时，其注册的解析器会从 `ToolCallParserRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件与非插件来源的解析器不受影响。
+
+### 16. secret-guard 内置插件（模型交互敏感信息脱敏）
 
 Jarvis 内置 `secret-guard` 插件（源码 `builtin/plugins/secret-guard/`），**默认开启、无需任何配置**，对 Agent 与模型之间的交互做敏感信息脱敏，防止 API 密钥、口令等凭据泄露给模型或写入会话历史：
 
