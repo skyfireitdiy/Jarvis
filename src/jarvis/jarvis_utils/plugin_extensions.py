@@ -305,6 +305,16 @@ EXTENSIONS: Tuple[PluginExtension, ...] = (
         loader="ToolCallParserRegistry",
         description="工具调用解析器目录",
     ),
+    # ---------------- 结构化扩展点（1.3） ----------------
+    PluginExtension(
+        field="tool_result_renderers",
+        api_version="1.3",
+        kind="dir",
+        registry="tool_result_renderers",
+        revoker="tool_result_renderer",
+        loader="ToolResultRendererRegistry",
+        description="工具结果渲染器目录",
+    ),
     # ---------------- 纯配置合并型字段（不登记、不撤销） ----------------
     PluginExtension(
         field="ENV",

@@ -731,6 +731,22 @@ def _do_load_plugin_manually(plugin_name: str, agent: Any) -> Tuple[bool, str]:
                 f"⚠ 加载插件 {plugin_name} 输出源扩展失败: {e}"
             )
 
+    # 2.6) 工具结果渲染器扩展点（tool_result_renderers，Issue #378）：
+    #      精确加载插件声明的渲染器目录并登记到 PluginRegistry。
+    if hooks.get("tool_result_renderers"):
+        try:
+            from jarvis.jarvis_tools.tool_result_renderers import (
+                ToolResultRendererRegistry,
+            )
+
+            # 配置已由上方 _deep_merge 合并进全局配置，此处按最新声明全量重载
+            # （重载时会先撤销旧的插件渲染器，避免重复注册）。
+            ToolResultRendererRegistry.instance().reload_plugin_renderers()
+            loaded_parts.append("tool_result_renderers")
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 加载插件 {plugin_name} 工具结果渲染器扩展失败: {e}"
+            )
     # 3) 规则：把插件的规则目录追加到 rules_manager，供 '<rule:xxx>' 按名加载
     rules_dirs = hooks.get("rules_load_dirs")
     if rules_dirs:

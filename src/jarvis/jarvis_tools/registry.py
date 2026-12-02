@@ -2217,11 +2217,13 @@ class ToolRegistry(OutputHandlerProtocol):
                 _stdout = result.get("stdout", "") or ""
                 _reason = _stderr or _stdout or "未知错误"
                 PrettyOutput.auto_print(f"❌ 执行工具调用 {name} 失败: {_reason}")
-                err_output = self._format_tool_output(_stdout, _stderr, platform)
+                err_output = self._render_tool_output(
+                    name, result, platform, agent_instance, elapsed_time
+                )
                 return err_output
 
-            output = self._format_tool_output(
-                result.get("stdout", ""), result.get("stderr", ""), platform
+            output = self._render_tool_output(
+                name, result, platform, agent_instance, elapsed_time
             )
             output = self._compress_output(output)
 
@@ -2239,6 +2241,64 @@ class ToolRegistry(OutputHandlerProtocol):
         except Exception as e:
             PrettyOutput.auto_print(f"❌ 执行工具调用 {name} 失败：{str(e)}")
             return f"工具 {name} 执行异常: {str(e)}"
+
+    def _render_tool_output(
+        self,
+        tool_name: str,
+        result: Dict[str, Any],
+        platform: Any = None,
+        agent: Any = None,
+        elapsed_time: float = 0.0,
+    ) -> str:
+        """渲染工具结果的呈现文本（tool_result_renderers 扩展点，Issue #378）。
+
+        先尝试插件声明的渲染器（精确匹配 → 通配），任一渲染器返回非空字符串
+        即采用；否则回退内置默认 ``_format_tool_output``。渲染器异常/返回非法
+        类型已在注册表内部隔离，此处再兜一层，确保工具调用本身不受影响。
+
+        注意：渲染结果随后仍会经过 ``_compress_output``、``<execution_time>``
+        追加与超长输出落盘；``tool_output_sanitizer`` 在渲染之后执行。
+
+        参数:
+            tool_name: 工具名
+            result: 工具返回结果 ``{success, stdout, stderr}``
+            platform: 当前模型平台（供内置格式化使用）
+            agent: 发起调用的 Agent 实例（供渲染器上下文使用）
+            elapsed_time: 工具执行耗时（秒）
+
+        返回:
+            str: 呈现给模型的文本
+        """
+        try:
+            from jarvis.jarvis_tools.tool_result_renderers import (
+                ToolResultRendererRegistry,
+            )
+
+            renderer_registry = ToolResultRendererRegistry.instance()
+            if renderer_registry.has_renderer_for(tool_name):
+                rendered = renderer_registry.render(
+                    tool_name,
+                    result,
+                    {
+                        "agent": agent,
+                        "arguments": result.get("arguments"),
+                        "elapsed_time": elapsed_time,
+                        "platform": platform,
+                    },
+                )
+                if rendered:
+                    return rendered
+        except Exception as e:
+            save_exception(
+                e,
+                module="jarvis_tools.registry",
+                function="_render_tool_output",
+            )
+        return self._format_tool_output(
+            result.get("stdout", "") or "",
+            result.get("stderr", "") or "",
+            platform,
+        )
 
     def _format_tool_output(
         self, stdout: str, stderr: str, platform: Any = None
@@ -2618,15 +2678,15 @@ class ToolRegistry(OutputHandlerProtocol):
                 except Exception:
                     usage_prompt = tool_call_help
                 platform = agent_instance.model if agent_instance.model else None
-                err_output = self._format_tool_output(
-                    result.get("stdout", ""), result.get("stderr", ""), platform
+                err_output = self._render_tool_output(
+                    name, result, platform, agent_instance, elapsed_time
                 )
                 return f"{err_output}\n\n{usage_prompt}"
 
             # 格式化输出
             platform = agent_instance.model if agent_instance.model else None
-            output = self._format_tool_output(
-                result["stdout"], result.get("stderr", ""), platform
+            output = self._render_tool_output(
+                name, result, platform, agent_instance, elapsed_time
             )
 
             # 对输出进行多层次压缩（空白行折叠/JSON压缩/重复行合并/行数安全边界）

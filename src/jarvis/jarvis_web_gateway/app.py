@@ -2590,6 +2590,26 @@ def create_app(
             function="_build_callback_from_metadata",
         )
         pass
+    # 加载插件声明的工具结果渲染器（tool_result_renderers 扩展点，Issue #378）。
+    # 渲染器在 agent 进程内由 ToolRegistry._render_tool_output 消费。
+    try:
+        from jarvis.jarvis_tools.tool_result_renderers import (
+            ToolResultRendererRegistry,
+        )
+        from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+
+        tool_result_renderer_registry = ToolResultRendererRegistry.instance()
+        tool_result_renderer_registry.load_plugin_renderers()
+        PluginRegistry.instance().set_tool_result_renderer_revoker(
+            tool_result_renderer_registry.unregister_renderers_by_plugin
+        )
+    except Exception as e:
+        save_exception(
+            e,
+            module="jarvis_web_gateway.app",
+            function="_build_callback_from_metadata",
+        )
+        pass
 
     # 插件扩展点声明表自检（Issue #384）：校验 EXTENSIONS 声明表与
     # PluginRegistry 的登记类别/撤销器标识是否一致。声明了 registry 却没有
