@@ -327,6 +327,37 @@ describe('useMessage', () => {
       expect(html).not.toContain('<h1')
       expect(html).toContain('# 不是标题')
     })
+    // 回归：用户多行输入回显必须原样保留换行，不能被当成 markdown 渲染
+    it('用户输入回显保留换行（lang=text）', () => {
+      const { api } = makeHarness()
+      const html = api.renderMessageHtml({
+        output_type: 'user_input',
+        text: '第一行\n第二行',
+        lang: 'text',
+      })
+      expect(html).toBe('第一行<br>第二行')
+    })
+    it('用户输入回显不被当作 markdown（即使 lang 被误置为 markdown）', () => {
+      const { api } = makeHarness()
+      const html = api.renderMessageHtml({
+        output_type: 'user_input',
+        text: '# 标题\n- 列表项',
+        lang: 'markdown',
+      })
+      expect(html).not.toContain('<h1')
+      expect(html).not.toContain('<li>')
+      expect(html).toBe('# 标题<br>- 列表项')
+    })
+    it('用户输入回显中的文件路径仍被链接化', () => {
+      const { api } = makeHarness()
+      const html = api.renderMessageHtml({
+        output_type: 'user_input',
+        text: '看下 src/a/b.py\n谢谢',
+        lang: 'text',
+      })
+      expect(html).toContain('data-jarvis-file-path="src/a/b.py"')
+      expect(html).toContain('<br>')
+    })
   })
 
   describe('appendOutput', () => {

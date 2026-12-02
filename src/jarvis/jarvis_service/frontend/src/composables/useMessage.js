@@ -796,6 +796,12 @@ function renderMessageHtml(payload) {
   if (typeof payload?.html === 'string' && payload.html.trim()) {
     return payload.html
   }
+  // 用户输入回显（output_type=user_input）永远是纯文本，必须先于 lang 判断：
+  // 用户输入原样就是用户敲下的内容，不能按 markdown 或代码语言渲染，
+  // 否则 `# 标题`、`- 列表`、`**加粗**` 之类会被当成排版语法而丢失原始换行。
+  if (payload?.output_type === 'user_input') {
+    return linkifyFilePaths(payload.text || '').html
+  }
   if (payload?.output_type === 'DIFF') {
     // 专门的 DIFF 类型：解析 side by side diff 数据
     try {
