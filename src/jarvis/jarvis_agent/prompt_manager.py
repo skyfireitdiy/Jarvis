@@ -94,6 +94,12 @@ class PromptManager:
 
         system_tools_info = self._get_system_tools_info()
 
+        # 插件 prompt 片段（prompt_segments 扩展点，Issue #379）：
+        # 无插件注册时为空串，拼接后与引入该扩展点前完全一致。
+        plugin_segments = self._render_plugin_segments("system_prompt")
+        if plugin_segments:
+            plugin_segments = "\n" + plugin_segments + "\n"
+
         return f"""
 {self.agent.system_prompt}
 
@@ -102,8 +108,39 @@ class PromptManager:
 {task_list_manager_note}
 
 {system_tools_info}
+{plugin_segments}"""
 
-"""
+    # ----------------------------
+    # 插件 prompt 片段
+    # ----------------------------
+    def _render_plugin_segments(self, anchor: str) -> str:
+        """渲染指定锚点下的插件 prompt 片段（prompt_segments 扩展点）。
+
+        未注册任何片段或渲染失败时返回空字符串，保证无插件时行为不变。
+
+        参数:
+            anchor: 插入锚点，取值见 ``jarvis_agent.prompt_segments.ANCHORS``
+
+        返回:
+            str: 拼接后的片段文本；无片段时为空字符串
+        """
+        try:
+            from jarvis.jarvis_agent.prompt_segments import PromptSegmentRegistry
+
+            registry = PromptSegmentRegistry.instance()
+            if not registry.has_segments():
+                return ""
+            return registry.render(
+                anchor,
+                {
+                    "agent": self.agent,
+                    "model": getattr(self.agent, "model", None),
+                    "messages": None,
+                    "tools": self.agent.get_tool_registry(),
+                },
+            )
+        except Exception:
+            return ""
 
     # ----------------------------
     # 系统工具信息

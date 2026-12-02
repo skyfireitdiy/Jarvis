@@ -1640,6 +1640,14 @@ class Agent:
                 message = join_prompts([message, addon_text])
                 should_add = True
 
+        # 插件 prompt 片段（prompt_segments 扩展点，Issue #379）：
+        # user_prefix / user_suffix 锚点分别插在本轮用户消息之前 / 之后。
+        # 无插件注册时两者均为空串，行为与引入该扩展点前完全一致。
+        user_prefix = self._render_plugin_segments("user_prefix", message)
+        user_suffix = self._render_plugin_segments("user_suffix", message)
+        if user_prefix or user_suffix:
+            message = join_prompts([user_prefix, message, user_suffix])
+
         # 更新计数器：如果添加了 addon_prompt，重置计数器；否则递增
         # 但如果 input_handler 已处理本轮（如执行 shell 命令），跳过计数
         if should_add:
@@ -1662,6 +1670,38 @@ class Agent:
             )
             pass
         return message
+
+    def _render_plugin_segments(
+        self, anchor: str, message: Union[str, List[ContentBlock]]
+    ) -> str:
+        """渲染指定锚点下的插件 prompt 片段（prompt_segments 扩展点）。
+
+        未注册任何片段或渲染失败时返回空字符串，保证无插件时行为不变。
+
+        参数:
+            anchor: 插入锚点，取值见 ``jarvis_agent.prompt_segments.ANCHORS``
+            message: 本轮用户消息（str 或多模态内容块列表）
+
+        返回:
+            str: 拼接后的片段文本；无片段时为空字符串
+        """
+        try:
+            from jarvis.jarvis_agent.prompt_segments import PromptSegmentRegistry
+
+            registry = PromptSegmentRegistry.instance()
+            if not registry.has_segments():
+                return ""
+            return registry.render(
+                anchor,
+                {
+                    "agent": self,
+                    "model": getattr(self, "model", None),
+                    "messages": message,
+                    "tools": self.get_tool_registry(),
+                },
+            )
+        except Exception:
+            return ""
 
     def _invoke_model(self, message: Union[str, List[ContentBlock]]) -> str:
         """实际调用模型获取响应"""

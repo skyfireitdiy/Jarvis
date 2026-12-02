@@ -747,6 +747,21 @@ def _do_load_plugin_manually(plugin_name: str, agent: Any) -> Tuple[bool, str]:
             PrettyOutput.auto_print(
                 f"⚠ 加载插件 {plugin_name} 工具结果渲染器扩展失败: {e}"
             )
+
+    # 2.7) Prompt 片段扩展点（prompt_segments，Issue #379）：
+    #      精确加载插件声明的 prompt 片段目录并登记到 PluginRegistry。
+    if hooks.get("prompt_segments"):
+        try:
+            from jarvis.jarvis_agent.prompt_segments import PromptSegmentRegistry
+
+            # 配置已由上方 _deep_merge 合并进全局配置，此处按最新声明全量重载
+            # （重载时会先撤销旧的插件片段，避免重复注册）。
+            PromptSegmentRegistry.instance().reload_plugin_segments()
+            loaded_parts.append("prompt_segments")
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 加载插件 {plugin_name} prompt 片段扩展失败: {e}"
+            )
     # 3) 规则：把插件的规则目录追加到 rules_manager，供 '<rule:xxx>' 按名加载
     rules_dirs = hooks.get("rules_load_dirs")
     if rules_dirs:

@@ -315,6 +315,16 @@ EXTENSIONS: Tuple[PluginExtension, ...] = (
         loader="ToolResultRendererRegistry",
         description="工具结果渲染器目录",
     ),
+    # ---------------- 目录类扩展点（1.4） ----------------
+    PluginExtension(
+        field="prompt_segments",
+        api_version="1.4",
+        kind="dir",
+        registry="prompt_segments",
+        revoker="prompt_segment",
+        loader="PromptSegmentRegistry",
+        description="Prompt 片段目录",
+    ),
     # ---------------- 纯配置合并型字段（不登记、不撤销） ----------------
     PluginExtension(
         field="ENV",

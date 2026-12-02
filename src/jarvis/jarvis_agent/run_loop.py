@@ -288,11 +288,47 @@ class AgentRunLoop:
         if has_prompt_content:
             current_time_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             time_prompt = f"[当前时间：{current_time_str}]\n\n"
+            # 插件 prompt 片段（prompt_segments 扩展点，Issue #379）：
+            # round_prefix 锚点插在本轮消息最前面（内置「当前时间」之后）。
+            # 无插件注册时为空串，行为与引入该扩展点前完全一致。
+            plugin_prefix = self._render_plugin_segments("round_prefix", prompt)
+            if plugin_prefix:
+                time_prompt = f"[当前时间：{current_time_str}]\n\n{plugin_prefix}\n\n"
             if isinstance(prompt, str):
                 prompt = time_prompt + prompt
             else:
                 prompt = [{"type": "text", "text": time_prompt}] + prompt
         return prompt
+
+    def _render_plugin_segments(self, anchor: str, prompt) -> str:
+        """渲染指定锚点下的插件 prompt 片段（prompt_segments 扩展点）。
+
+        未注册任何片段或渲染失败时返回空字符串，保证无插件时行为不变。
+
+        参数:
+            anchor: 插入锚点，取值见 ``jarvis_agent.prompt_segments.ANCHORS``
+            prompt: 本轮待发送的消息（str 或多模态内容块列表）
+
+        返回:
+            str: 拼接后的片段文本；无片段时为空字符串
+        """
+        try:
+            from jarvis.jarvis_agent.prompt_segments import PromptSegmentRegistry
+
+            registry = PromptSegmentRegistry.instance()
+            if not registry.has_segments():
+                return ""
+            return registry.render(
+                anchor,
+                {
+                    "agent": self.agent,
+                    "model": getattr(self.agent, "model", None),
+                    "messages": prompt,
+                    "tools": self.agent.get_tool_registry(),
+                },
+            )
+        except Exception:
+            return ""
 
     def check_and_compress_context(
         self,
