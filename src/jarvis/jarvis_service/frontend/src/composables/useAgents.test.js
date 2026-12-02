@@ -322,6 +322,7 @@ function makeHarness(overrides = {}) {
   })
   return {
     api,
+    sortCompletionItems,
     agentList,
     currentAgentId,
     agentStatuses,
@@ -1591,5 +1592,43 @@ describe('useAgents', () => {
     const { api, getNodeDisplayName } = makeHarness()
     getNodeDisplayName.mockReturnValue('显示名')
     expect(api.getAgentNodeDisplayLabel({ node_id: 'n1' })).toBe('显示名')
+  })
+  it('filteredCompletions：搜索时指令类排在文件类之前（文件不挤占列表头部）', () => {
+    const { api, completions, completionSearch, fileCompletions } = makeHarness()
+    completions.value = [
+      { type: 'command', value: "'@help'", display: '@help', description: '帮助' },
+      { type: 'rule', value: "'<rule:help>'", display: 'help', description: '规则' },
+    ]
+    fileCompletions.value = [
+      { type: 'file', value: 'src/help.js', display: 'src/help.js', description: 'File' },
+      { type: 'file', value: 'docs/help.md', display: 'docs/help.md', description: 'File' },
+    ]
+    completionSearch.value = 'help'
+    const ordered = api.filteredCompletions.value
+    expect(ordered.map((item) => item.type)).toEqual(['command', 'rule', 'file', 'file'])
+    expect(ordered[0].display).toBe('@help')
+  })
+  it('filteredCompletions：组内保持 sortCompletionItems 的排序结果（不破坏使用频率排序）', () => {
+    const { api, completions, completionSearch, fileCompletions, sortCompletionItems } = makeHarness()
+    // 模拟真实排序：按使用频率降序（这里直接反转输入顺序）
+    sortCompletionItems.mockImplementation((items) => [...items].reverse())
+    completions.value = [
+      { type: 'command', value: "'@a'", display: '@a', description: 'A' },
+      { type: 'replace', value: "'xa'", display: 'xa', description: 'XA' },
+    ]
+    fileCompletions.value = [
+      { type: 'file', value: 'a.txt', display: 'a.txt', description: 'File' },
+    ]
+    completionSearch.value = 'a'
+    const ordered = api.filteredCompletions.value
+    // 反转后：file, replace, command → 分组后指令类在前，组内保持反转顺序
+    expect(ordered.map((item) => item.type)).toEqual(['replace', 'command', 'file'])
+  })
+  it('filteredCompletions：无搜索词时不混入文件补全', () => {
+    const { api, completions, completionSearch, fileCompletions } = makeHarness()
+    completions.value = [{ type: 'command', value: "'@help'", display: '@help', description: '帮助' }]
+    fileCompletions.value = [{ type: 'file', value: 'a.txt', display: 'a.txt', description: 'File' }]
+    completionSearch.value = ''
+    expect(api.filteredCompletions.value.map((item) => item.type)).toEqual(['command'])
   })
 })

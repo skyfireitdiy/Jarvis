@@ -1262,6 +1262,29 @@ export function useAgents({
     }
   }
 
+  // 补全项类别优先级：指令类（内置命令/替换/规则）排在文件类之前。
+  // 用户使用指令的概率远高于使用文件，文件补全只作为兜底，不应挤占列表头部。
+  function getCompletionTypeRank(item) {
+    const type = typeof item?.type === 'string' ? item.type.trim() : ''
+    if (!type || type === 'file') {
+      return 1
+    }
+    return 0
+  }
+
+  // 稳定分组：先按类别（指令类在前、文件类在后），组内保持既有排序结果
+  function groupCompletionsByType(items = []) {
+    return items
+      .map((item, index) => ({ item, index, rank: getCompletionTypeRank(item) }))
+      .sort((left, right) => {
+        if (left.rank !== right.rank) {
+          return left.rank - right.rank
+        }
+        return left.index - right.index
+      })
+      .map(({ item }) => item)
+  }
+
   // 过滤补全列表
   const filteredCompletions = computed(() => {
     if (!completionSearch.value) {
@@ -1277,9 +1300,11 @@ export function useAgents({
       return displayText.includes(search) || descriptionText.includes(search) || valueText.includes(search)
     })
 
-    // 合并文件补全结果（如果有搜索内容）
+    // 合并文件补全结果（如果有搜索内容）：指令类始终排在文件类之前
     if (fileCompletions.value.length > 0) {
-      return sortCompletionItems([...filteredOriginal, ...fileCompletions.value])
+      return groupCompletionsByType(
+        sortCompletionItems([...filteredOriginal, ...fileCompletions.value])
+      )
     }
 
     return sortCompletionItems(filteredOriginal)
