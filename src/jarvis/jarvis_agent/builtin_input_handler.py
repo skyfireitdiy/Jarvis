@@ -807,6 +807,22 @@ def _do_load_plugin_manually(plugin_name: str, agent: Any) -> Tuple[bool, str]:
             PrettyOutput.auto_print(
                 f"⚠ 加载插件 {plugin_name} 审批策略扩展失败: {e}"
             )
+    # 2.11) 会话存储后端扩展点（session_stores，Issue #383）：
+    #       精确加载插件声明的会话存储后端目录并登记到 PluginRegistry。
+    if hooks.get("session_stores"):
+        try:
+            from jarvis.jarvis_agent.session_stores import (
+                SessionStoreRegistry,
+            )
+
+            # 配置已由上方 _deep_merge 合并进全局配置，此处按最新声明全量重载
+            # （重载时会先撤销旧的插件后端，避免重复注册）。
+            SessionStoreRegistry.instance().reload_plugin_stores()
+            loaded_parts.append("session_stores")
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 加载插件 {plugin_name} 会话存储后端扩展失败: {e}"
+            )
     # 3) 规则：把插件的规则目录追加到 rules_manager，供 '<rule:xxx>' 按名加载
     rules_dirs = hooks.get("rules_load_dirs")
     if rules_dirs:

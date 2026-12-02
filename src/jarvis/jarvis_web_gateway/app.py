@@ -2701,6 +2701,26 @@ def create_app(
             function="_build_callback_from_metadata",
         )
         pass
+    # 加载插件声明的会话存储后端（session_stores 扩展点，Issue #383）。
+    # 会话持久化在 Agent 进程内消费（SessionManager），此处登记撤销器，
+    # 使插件卸载/升级时后端能被精确撤销。
+    try:
+        from jarvis.jarvis_agent.session_stores import (
+            SessionStoreRegistry,
+        )
+        from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+        session_store_registry = SessionStoreRegistry.instance()
+        session_store_registry.load_plugin_stores()
+        PluginRegistry.instance().set_session_store_revoker(
+            session_store_registry.unregister_stores_by_plugin
+        )
+    except Exception as e:
+        save_exception(
+            e,
+            module="jarvis_web_gateway.app",
+            function="_build_callback_from_metadata",
+        )
+        pass
 
     # 插件扩展点声明表自检（Issue #384）：校验 EXTENSIONS 声明表与
     # PluginRegistry 的登记类别/撤销器标识是否一致。声明了 registry 却没有

@@ -1822,6 +1822,17 @@ def install_plugin(
             PrettyOutput.auto_print(
                 f"⚠ 重载插件审批策略失败（不影响主流程）: {e}"
             )
+        # 免重启重载插件会话存储后端：使插件声明的 session_stores 立即注册到
+        # SessionStoreRegistry。失败仅警告，不阻断安装。
+        try:
+            from jarvis.jarvis_agent.session_stores import (
+                SessionStoreRegistry,
+            )
+            SessionStoreRegistry.instance().reload_plugin_stores()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件会话存储后端失败（不影响主流程）: {e}"
+            )
 
         # 免重启重载插件审计扩展：使插件声明的审计事件类型与 sink 立即注册到
         # AuditSinkRegistry。失败仅警告，不阻断安装。
@@ -2737,6 +2748,27 @@ def _build_plugin_capabilities(config: dict, plugin_dir=None) -> List[dict]:
                 f"提供 {len(approval_policies)} 个审批策略目录，"
                 f"在工具执行前分级审批",
             )
+    # 会话存储后端（session_stores 扩展点）：插件声明可插拔的会话存储后端
+    session_stores = config.get("session_stores")
+    if isinstance(session_stores, list):
+        store_files = _collect_plugin_files(session_stores, plugin_dir, (".py",))
+        if store_files:
+            for store_file in store_files:
+                if store_file.name == "__init__.py":
+                    continue
+                _append(
+                    "session_stores",
+                    f"会话存储：{store_file.stem}",
+                    f"存储后端模块 {store_file.name}，提供 "
+                    f"save/load/list_sessions/delete",
+                )
+        else:
+            _append(
+                "session_stores",
+                "会话存储后端",
+                f"提供 {len(session_stores)} 个会话存储后端目录，"
+                f"接管会话持久化",
+            )
     # 插件作者声明的自定义能力（事件钩子、@内置命令等）
     custom = config.get("capabilities")
     if isinstance(custom, list):
@@ -3140,6 +3172,17 @@ def uninstall_plugin(plugin_id: str) -> bool:
             PrettyOutput.auto_print(
                 f"⚠ 重载插件审批策略失败（不影响主流程）: {e}"
             )
+        # 免重启重载插件会话存储后端：使卸载插件的 session_stores 从
+        # SessionStoreRegistry 移除。失败仅警告，不阻断卸载。
+        try:
+            from jarvis.jarvis_agent.session_stores import (
+                SessionStoreRegistry,
+            )
+            SessionStoreRegistry.instance().reload_plugin_stores()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件会话存储后端失败（不影响主流程）: {e}"
+            )
 
         # 免重启重载插件审计扩展：使卸载插件的审计事件类型与 sink 从
         # AuditSinkRegistry 移除。失败仅警告，不阻断卸载。
@@ -3391,6 +3434,17 @@ def _reload_plugin_runtime() -> None:
     except Exception as e:
         PrettyOutput.auto_print(
             f"⚠ 重载插件审批策略失败（不影响主流程）: {e}"
+        )
+    # 免重启重载插件会话存储后端：使插件变更后 session_stores 立即生效。
+    # 失败仅警告，不阻断主流程。
+    try:
+        from jarvis.jarvis_agent.session_stores import (
+            SessionStoreRegistry,
+        )
+        SessionStoreRegistry.instance().reload_plugin_stores()
+    except Exception as e:
+        PrettyOutput.auto_print(
+            f"⚠ 重载插件会话存储后端失败（不影响主流程）: {e}"
         )
     try:
         from jarvis.jarvis_audit.audit_plugins import AuditSinkRegistry

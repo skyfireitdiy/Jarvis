@@ -113,7 +113,7 @@ tool_load_dirs:
 #   - dir: "{{plugin_dir}}/callbacks"     # 字典：显式声明事件与注册目标
 #     events: ["task_started", "task_completed"]
 #     target: "event_bus"                 # event_bus（默认）/ hook / modifier
-# --- 模型调用脱敏扩展点（可选，见「四.21 secret-guard 内置插件」）---
+# --- 模型调用脱敏扩展点（可选，见「四.22 secret-guard 内置插件」）---
 # before_model_call_cb_dirs:              # 模型调用前脱敏（modifier：修改 message）
 #   - "{{plugin_dir}}/callbacks"
 # after_model_call_cb_dirs:               # 模型调用后还原（modifier：修改 response）
@@ -163,11 +163,14 @@ tool_load_dirs:
 # context_compressors:
 #   - "{{plugin_dir}}/compressors"
 # --- 消息渲染器扩展点（可选，声明插件自带的消息渲染器目录，见「四.19 消息渲染器（message_renderers/）」）---
+# message_renderers:
+#   - "{{plugin_dir}}/renderers"
 # --- 工具审批策略扩展点（可选，声明插件自带的审批策略目录，见「四.20 工具审批策略（approval_policies/）」）---
 # approval_policies:
 #   - "{{plugin_dir}}/policies"
-# message_renderers:
-#   - "{{plugin_dir}}/renderers"
+# --- 会话存储扩展点（可选，声明插件自带的会话存储后端目录，见「四.21 会话存储（session_stores/）」）---
+# session_stores:
+#   - "{{plugin_dir}}/session_stores"
 # --- 编排流水线声明 ---
 orchestration:
   - name: "my-pipeline"
@@ -224,7 +227,7 @@ orchestration:
 
 **要点：**
 
-- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）；`tool_result_renderers` 声明的工具结果渲染器目录会在插件安装后自动注册到 `ToolResultRendererRegistry`（见「四.16 工具结果渲染器」）；`prompt_segments` 声明的 prompt 片段目录会在插件安装后自动注册到 `PromptSegmentRegistry`（见「四.17 Prompt 片段」）；`context_compressors` 声明的上下文压缩策略目录会在插件安装后自动注册到 `ContextCompressorRegistry`（见「四.18 上下文压缩器」）；`message_renderers` 声明的消息渲染器目录会在插件安装后自动注册到 `MessageRendererRegistry`（见「四.19 消息渲染器」）；`approval_policies` 声明的工具审批策略目录会在插件安装后自动注册到 `ApprovalPolicyRegistry`（见「四.20 工具审批策略」）。
+- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）；`tool_result_renderers` 声明的工具结果渲染器目录会在插件安装后自动注册到 `ToolResultRendererRegistry`（见「四.16 工具结果渲染器」）；`prompt_segments` 声明的 prompt 片段目录会在插件安装后自动注册到 `PromptSegmentRegistry`（见「四.17 Prompt 片段」）；`context_compressors` 声明的上下文压缩策略目录会在插件安装后自动注册到 `ContextCompressorRegistry`（见「四.18 上下文压缩器」）；`message_renderers` 声明的消息渲染器目录会在插件安装后自动注册到 `MessageRendererRegistry`（见「四.19 消息渲染器」）；`approval_policies` 声明的工具审批策略目录会在插件安装后自动注册到 `ApprovalPolicyRegistry`（见「四.20 工具审批策略」）；`session_stores` 声明的会话存储后端目录会在插件安装后自动注册到 `SessionStoreRegistry`（见「四.21 会话存储」）。
 
 - `{{plugin_dir}}` 是 jinja2 模板变量，运行时渲染为插件目录绝对路径（见 `render_plugin_config_template`），**勿**写死绝对路径。
 - 除扩展点字段外的其余字段（`name`/`description`/`version`/`builtin`/`license`/`dependencies`/`capabilities`/`frontend`/自定义业务字段）会被隔离到全局配置的 `plugin_configs.<plugin_name>`，**不污染全局配置顶层、多个插件同名私有字段互不覆盖**。插件可通过 `get_plugin_config(plugin_name)` 读取自己的私有配置。
@@ -1220,7 +1223,77 @@ def register_approval_policies():
 
 **卸载撤销**：插件卸载时，其注册的策略会从 `ApprovalPolicyRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件的策略不受影响。
 
-### 21. secret-guard 内置插件（模型交互敏感信息脱敏）
+### 21. 会话存储（session_stores/，可选，接口版本 1.8）
+插件可在 `config.yaml` 声明 `session_stores`，把会话的**保存 / 读取 / 列举 / 删除**交给自定义后端（PostgreSQL、Redis、对象存储、远端会话服务等），实现**可插拔的会话存储后端**（Issue #383）。
+```yaml
+session_stores:
+  - "{{plugin_dir}}/session_stores"
+```
+**为什么需要它**：会话此前只能落本地 `.jarvis/sessions/*.json`，多机协作、团队共享会话、集中备份都无从谈起。`session_stores` 让插件声明自己的存储后端，由宿主统一在会话生命周期处调用，**内置 JSON 后端始终保留**。
+
+`session_stores` 声明的是**目录列表**（路径用 `{{plugin_dir}}` 占位），目录内每个 `.py` 文件（跳过 `__init__.py`）按以下两种形式之一注册后端：
+
+**形式一：模块级 `STORE` + 能力函数**（单个后端）
+```python
+# session_stores/pg_store.py
+STORE = {
+    "id": "pg",                 # 后端 ID（可选，缺省用文件名 stem）
+    "priority": 100,            # 优先级，小的优先（缺省 100）
+    "is_default": True,         # 是否声明为默认后端（缺省 False）
+    "description": "PostgreSQL 会话存储",  # 可选
+}
+
+def save(session_id, data, ctx):
+    """保存会话，返回 True/False。session_id 为会话文件路径。"""
+    ...
+
+def load(session_id, ctx):
+    """读取会话，返回 {"messages": [...], "platform_type": ..., "session_meta": {...}} 或 None。"""
+
+def list_sessions(ctx):
+    """列出会话，返回 [{"id","name","timestamp","commit_status","auto_save"}, ...] 或 None。"""
+
+def delete(session_id, ctx):
+    """删除会话，返回 True/False。"""
+```
+四个能力函数**均可选**，只实现需要的即可（未实现的能力自动回落内置 JSON 行为）。
+
+**形式二：`register_session_stores()` 工厂**（返回 `(id, handlers[, priority[, is_default[, description]]])` 列表，可一次注册多个后端）
+```python
+# session_stores/multi.py
+def register_session_stores():
+    return [
+        ("pg", {"save": _pg_save, "load": _pg_load, "list_sessions": _pg_list}, 10, True, "PG"),
+        ("s3", {"save": _s3_save}, 50, False, "S3 备份"),
+    ]
+```
+
+**执行语义**：
+- **内置后端始终存在**：无插件默认后端时，所有行为与引入前**逐字符一致**（零开销，直接走原 `SessionManager` 逻辑）。
+- **默认后端选择**：`is_default: True` 的后端成为默认；多个默认时按 `priority` 升序、同优先级按 ID 升序取第一个并告警。
+- **默认后端接管**：默认后端实现了某能力时，该能力由它处理，内置逻辑不再执行。
+- **双写（best-effort）**：非默认后端实现 `save`/`delete` 时同样会被调用（备份/镜像用途），失败仅告警，不影响主流程。
+- **fail-open 降级**：默认后端 `save`/`load`/`list_sessions`/`delete` 抛异常、返回 `False` 或非法类型（`load` 非 `dict`、`list_sessions` 非 `list`）时，自动回落内置 JSON 行为并告警——**插件后端故障不会导致会话丢失**。
+- **异常隔离**：模块加载/工厂执行抛异常时仅告警跳过，不影响其它后端与主流程。
+
+**`ctx` 字段**（能力函数的最后一个参数）：
+| 键 | 说明 |
+| --- | --- |
+| `agent` | 当前 Agent 实例（可能为 `None`） |
+| `agent_name` | Agent 名 |
+| `cwd` | 当前工作目录 |
+| `session_id` | 会话 ID（同样为会话文件路径，便于插件自行映射） |
+| `session_dir` | 会话目录路径 |
+
+**已知边界**：
+- `session_id` 使用**会话文件路径**，插件后端需自行映射为自己的主键。
+- `session_daemon` 的实时落盘（意外退出兜底）仍只写本地 JSON，插件后端不参与该兜底路径。
+- 内置 JSON 后端未抽成独立类，仍保留在 `SessionManager` 原路径中作为「内置回退」。
+
+**消费与重载**：网关启动时 `SessionStoreRegistry.instance().load_plugin_stores()` 加载插件后端并注册撤销器；插件安装/卸载/启用/禁用时 `reload_plugin_stores()` 免重启重载（按后端来源插件精确撤销旧后端，含来源未知的目录）；agent 会话内 `<plugin:插件名>` 手动加载同样生效。
+**卸载撤销**：插件卸载时，其注册的后端会从 `SessionStoreRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件的后端不受影响。
+
+### 22. secret-guard 内置插件（模型交互敏感信息脱敏）
 
 Jarvis 内置 `secret-guard` 插件（源码 `builtin/plugins/secret-guard/`），**默认开启、无需任何配置**，对 Agent 与模型之间的交互做敏感信息脱敏，防止 API 密钥、口令等凭据泄露给模型或写入会话历史：
 

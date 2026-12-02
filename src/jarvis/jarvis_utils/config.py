@@ -1369,6 +1369,7 @@ def get_plugin_hook_dirs(plugin_name: str) -> Dict[str, Any]:
         "context_compressors",
         "message_renderers",
         "approval_policies",
+        "session_stores",
     )
     for field in dir_fields:
         value = config.get(field)
@@ -1984,6 +1985,27 @@ def get_plugin_approval_policy_dirs() -> List[str]:
     return [
         os.path.expanduser(os.path.expandvars(str(p)))
         for p in GLOBAL_CONFIG_DATA.get("approval_policies", [])
+        if p
+    ]
+
+
+def get_plugin_session_store_dirs() -> List[str]:
+    """获取插件声明的会话存储后端目录（session_stores 扩展点）。
+
+    插件 config.yaml 通过 ``session_stores`` 字段声明自带的会话存储后端目录
+    （目录内 .py 文件导出 ``STORE`` 字典与
+    ``save`` / ``load`` / ``list_sessions`` / ``delete`` 函数，或
+    ``register_session_stores()`` 工厂，见
+    ``SessionStoreRegistry.load_plugin_stores``）：
+        session_stores:
+          - "{{plugin_dir}}/stores"
+
+    返回:
+        List[str]: 插件会话存储后端目录绝对路径列表（已展开 ~ 与环境变量）
+    """
+    return [
+        os.path.expanduser(os.path.expandvars(str(p)))
+        for p in GLOBAL_CONFIG_DATA.get("session_stores", [])
         if p
     ]
 
