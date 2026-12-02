@@ -1368,6 +1368,7 @@ def get_plugin_hook_dirs(plugin_name: str) -> Dict[str, Any]:
         "prompt_segments",
         "context_compressors",
         "message_renderers",
+        "approval_policies",
     )
     for field in dir_fields:
         value = config.get(field)
@@ -1962,6 +1963,27 @@ def get_plugin_message_renderer_dirs() -> List[str]:
     return [
         os.path.expanduser(os.path.expandvars(str(p)))
         for p in GLOBAL_CONFIG_DATA.get("message_renderers", [])
+        if p
+    ]
+
+
+def get_plugin_approval_policy_dirs() -> List[str]:
+    """获取插件声明的工具审批策略目录（approval_policies 扩展点）。
+
+    插件 config.yaml 通过 ``approval_policies`` 字段声明自带的审批策略目录
+    （目录内 .py 文件导出 ``POLICY`` 字典与
+    ``evaluate(tool_name, arguments, ctx)`` 函数，或
+    ``register_approval_policies()`` 工厂，见
+    ``ApprovalPolicyRegistry.load_plugin_policies``）：
+        approval_policies:
+          - "{{plugin_dir}}/policies"
+
+    返回:
+        List[str]: 插件审批策略目录绝对路径列表（已展开 ~ 与环境变量）
+    """
+    return [
+        os.path.expanduser(os.path.expandvars(str(p)))
+        for p in GLOBAL_CONFIG_DATA.get("approval_policies", [])
         if p
     ]
 

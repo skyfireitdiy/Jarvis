@@ -50,6 +50,8 @@ tool_load_dirs:
   - "{% raw %}{{plugin_dir}}{% endraw %}/tools"
 # agent_definition_dirs:
 #   - "{% raw %}{{plugin_dir}}{% endraw %}/agents"
+# approval_policies: # 可选：工具审批策略目录（见「扩展点开发规范 14」）
+#   - "{% raw %}{{plugin_dir}}{% endraw %}/policies"
 # --- 编排流水线声明（配合 OrganizeAgents + --task-file 消费）---
 orchestration:
   - name: "my-pipeline"
@@ -472,6 +474,46 @@ def register_message_renderers():
 - **向后兼容**：**未声明插件渲染器时行为与引入前完全一致**（payload 不含 `html`，前端走原渲染路径）。
 - **撤销可逆**：`revoke_plugin` 返回 `message_renderers` 撤销数量，只移除该插件的渲染器。
 **消费与重载**：网关启动时 `load_plugin_renderers()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_renderers()` 免重启生效。
+### 14. 工具审批策略（approval_policies/，可选，接口版本 1.7）
+插件可在 config.yaml 声明 `approval_policies`，以**声明式**方式提供工具执行的**分级审批**策略（Issue #382）。安装后自动注册进 `ApprovalPolicyRegistry`，卸载后精确撤销。
+```yaml
+approval_policies:
+  - "{% raw %}{{plugin_dir}}{% endraw %}/policies"
+```
+**策略文件约定**：目录内每个 `.py`（跳过 `__init__.py`）按以下两种形式之一注册：
+```python
+# 形式一：模块级 POLICY + evaluate(tool_name, arguments, ctx)
+POLICY = {
+    "id": "dangerous_shell",              # 策略 ID（缺省用文件名 stem）
+    "priority": 100,                      # 求值顺序，小的先求值（缺省 100）
+    "match": {"tool": "execute_script"},  # 可选：工具名匹配（fnmatch 通配，缺省匹配全部）
+    "description": "危险命令每次确认",     # 可选
+}
+def evaluate(tool_name, arguments, ctx):
+    """返回决策字典；返回 None 表示不处理，交给下一个策略。
+    ctx: {"agent", "agent_name", "tool_name", "arguments", "cwd", "session_id", "non_interactive"}
+    """
+    script = str((arguments or {}).get("content") or "")
+    if "rm -rf" in script:
+        return {"decision": "ask", "reason": "命令包含 rm -rf", "timeout": 60, "escalate_sandbox": False}
+    return None
+
+# 形式二：工厂函数（单文件注册多个策略）
+def register_approval_policies():
+    return [("allow_read", _allow_read, 10, {"tool": "read_*"}), ("log_curl", _log_curl, 20, {"tool": "curl"})]
+```
+**决策取值**：`allow`（放行）/ `deny`（拒绝，不执行）/ `ask`（用户确认，**超时或拒绝按 deny**）/ `log_only`（放行并写审计）。
+**执行语义**：
+- **顺序**：按 `priority` 升序求值（同优先级按 ID 升序）；`match.tool` 支持字符串/列表，元素用 fnmatch 通配（如 `mcp_*`），缺省匹配全部。
+- **fail-closed 汇总**：按强度 `deny > ask > allow > log_only` 取最强决策，遇 `deny` 提前结束；全部 `None` 时**不干预**（沿用原有 `execute_tool_confirm` 行为）。
+- **异常隔离**：抛异常、返回非 `dict` 或 `decision` 非法时记录告警并跳过，不影响后续策略与主流程。
+- **两条交互路径**：`ask` 统一经 `user_confirm(tip, False, timeout=...)` —— 网关模式经 `GatewayConfirmRequest.metadata.timeout` 透传等待秒数，超时按 **deny**；终端模式用户不确认即拒绝；非交互模式默认拒绝。
+- **执行点**：文本协议（`tool_executor.execute_tool_call`）与原生协议（`Agent._exec_native_one`）在原有确认门控**之前**求值；存在任何已注册策略时原生协议的并行批次自动降级为串行。
+- **向后兼容**：**未声明插件策略时行为与引入前完全一致**（求值零开销直接返回 `None`）。
+- **⚠ `escalate_sandbox` 当前仅记录**（写入审计），宿主尚无沙箱执行设施，不做实际沙箱切换。
+- **撤销可逆**：`revoke_plugin` 返回 `approval_policies` 撤销数量，只移除该插件的策略。
+**消费与重载**：网关启动时 `load_plugin_policies()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_policies()` 免重启生效。
+
 ## 开发流程
 
 1. **生成脚手架**：`jarvis --new-plugin <name>`（可加 `--plugin-output-dir <dir>`），生成符合加载约定的完整骨架（config.yaml/README/rules/tools/agents/orchestration/frontend）。

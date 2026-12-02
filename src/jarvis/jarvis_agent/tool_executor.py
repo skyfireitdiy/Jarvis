@@ -8,6 +8,9 @@ from typing import Optional
 from typing import Tuple
 from typing import Union
 
+from jarvis.jarvis_agent.approval_policies import DECISION_ASK
+from jarvis.jarvis_agent.approval_policies import DECISION_DENY
+from jarvis.jarvis_agent.approval_policies import resolve_ask_decision
 from jarvis.jarvis_utils.input import user_confirm
 from jarvis.jarvis_utils.output import PrettyOutput
 
@@ -56,6 +59,33 @@ def _normalize_tool_result(tool_result: Any) -> Any:
     return tool_result
 
 
+def _evaluate_approval_for_text_call(
+    response: str, tool_name: str, agent: "Agent"
+) -> Optional[Dict[str, Any]]:
+    """文本协议下求值插件审批策略（无策略时返回 None）。
+
+    文本协议一次响应可能包含多个工具调用，此处取与 ``tool_name`` 同名（或
+    首个）调用的参数作为审批输入；参数解析失败时退化为空字典，策略仍可
+    依据工具名与上下文决策。
+    """
+    try:
+        from jarvis.jarvis_agent.approval_policies import evaluate_tool_approval
+
+        arguments: Dict[str, Any] = {}
+        for call in _parse_tool_call_args(response):
+            if call.get("name") == tool_name:
+                arguments = call.get("arguments") or {}
+                break
+        else:
+            calls = _parse_tool_call_args(response)
+            if calls:
+                arguments = calls[0].get("arguments") or {}
+        return evaluate_tool_approval(agent, tool_name, arguments, phase="text")
+    except Exception:
+        # 审批求值异常不得阻断工具执行（与 before_tool_call hook 语义一致）
+        return None
+
+
 def execute_tool_call(response: str, agent: "Agent") -> Tuple[bool, Any]:
     """
     Parses the model's response, identifies the appropriate tool, and executes it.
@@ -91,6 +121,27 @@ def execute_tool_call(response: str, agent: "Agent") -> Tuple[bool, Any]:
 
     # 始终打印工具调用详情（人类友好格式），便于用户了解正在执行什么
     _print_tool_calls(response, tool_to_execute.name())
+
+    # 插件审批策略（approval_policies 扩展点）：无策略时零开销直接返回 None，
+    # 行为与引入前完全一致。文本协议下工具名取自 handler 名称，参数取自
+    # 响应中解析出的工具调用参数（解析失败时为空字典）。
+    approval_decision = _evaluate_approval_for_text_call(
+        response, tool_to_execute.name(), agent
+    )
+    if approval_decision is not None:
+        decision = approval_decision.get("decision")
+        if decision == DECISION_DENY:
+            return False, (
+                f"操作被审批策略拒绝（策略 {approval_decision.get('policy')}）："
+                f"{approval_decision.get('reason') or '未说明原因'}"
+            )
+        if decision == DECISION_ASK and not resolve_ask_decision(
+            agent, tool_to_execute.name(), approval_decision
+        ):
+            return False, (
+                f"审批未通过（策略 {approval_decision.get('policy')}），"
+                f"已跳过执行 {tool_to_execute.name()}"
+            )
 
     if not agent.execute_tool_confirm or user_confirm(
         f"需要执行{tool_to_execute.name()}确认执行？", True

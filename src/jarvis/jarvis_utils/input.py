@@ -1434,8 +1434,19 @@ def _get_non_interactive_response(auto_complete: bool) -> str:
         )
 
 
-def user_confirm(tip: str, default: bool = True) -> bool:
-    """提示用户确认是/否问题（按当前Agent优先判断非交互）"""
+def user_confirm(
+    tip: str, default: bool = True, timeout: Optional[float] = None
+) -> bool:
+    """提示用户确认是/否问题（按当前Agent优先判断非交互）。
+
+    Args:
+        tip: 提示语
+        default: 默认值（非交互模式/超时/直接回车时返回）
+        timeout: 可选等待秒数。仅 Gateway 模式下生效：超时抛出的
+            ``InputProviderTimeoutError`` 不再按 ``default`` 返回，而是原样
+            向上抛出，由调用方按 fail-closed 处理（如审批策略 ask 超时按
+            deny）。CLI 模式忽略该参数（本地输入无超时语义）。
+    """
     try:
         if _is_non_interactive_for_current_agent():
             return default
@@ -1475,10 +1486,17 @@ def user_confirm(tip: str, default: bool = True) -> bool:
 
             while True:
                 try:
-                    request = GatewayConfirmRequest(message=message, default=default)
+                    metadata = {"timeout": timeout} if timeout is not None else None
+                    request = GatewayConfirmRequest(
+                        message=message, default=default, metadata=metadata
+                    )
                     result = gateway.request_confirm(request)
                     return result.confirmed if result is not None else default
                 except InputProviderTimeoutError:
+                    if timeout is not None:
+                        # 调用方声明了超时并要求自行处理（如审批策略 ask 超时
+                        # 按 deny）：原样抛出，交由调用方 fail-closed。
+                        raise
                     PrettyOutput.auto_print("⚠ 确认超时，使用默认值\n")
                     return default
                 except InputProviderDisconnectedError:

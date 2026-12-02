@@ -802,7 +802,18 @@ class WebGateway(BaseGateway):
         _update_status("waiting_confirm")
 
         session = self._input_registry.get_or_create_confirm_session(session_id)
-        confirmed = session.wait_for_confirm()
+        # 调用方可经 metadata.timeout 声明等待秒数（如审批策略 ask 超时按 deny）。
+        # 未声明时保持既有语义：无限等待。
+        confirm_timeout: Optional[float] = None
+        raw_timeout = metadata.get("timeout")
+        if raw_timeout is not None:
+            try:
+                confirm_timeout = float(raw_timeout)
+            except (TypeError, ValueError):
+                confirm_timeout = None
+            if confirm_timeout is not None and confirm_timeout <= 0:
+                confirm_timeout = None
+        confirmed = session.wait_for_confirm(timeout=confirm_timeout)
 
         # 确认完成，恢复为运行状态
         _update_status("running")
@@ -2663,6 +2674,25 @@ def create_app(
         message_renderer_registry.load_plugin_renderers()
         PluginRegistry.instance().set_message_renderer_revoker(
             message_renderer_registry.unregister_renderers_by_plugin
+        )
+    except Exception as e:
+        save_exception(
+            e,
+            module="jarvis_web_gateway.app",
+            function="_build_callback_from_metadata",
+        )
+        pass
+    # 加载插件声明的工具审批策略（approval_policies 扩展点，Issue #382）。
+    # 策略在工具执行前由 ToolRegistry / Agent 消费，产出 allow/deny/ask/log_only。
+    try:
+        from jarvis.jarvis_agent.approval_policies import (
+            ApprovalPolicyRegistry,
+        )
+        from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+        approval_policy_registry = ApprovalPolicyRegistry.instance()
+        approval_policy_registry.load_plugin_policies()
+        PluginRegistry.instance().set_approval_policy_revoker(
+            approval_policy_registry.unregister_policies_by_plugin
         )
     except Exception as e:
         save_exception(

@@ -1390,6 +1390,35 @@ class Agent:
             PrettyOutput.auto_print(format_tool_call(name, call.get("arguments") or {}))
         except Exception:
             pass
+        # 插件审批策略（approval_policies 扩展点）：无策略时零开销直接返回 None，
+        # 行为与引入前完全一致；有策略时按 deny/ask/allow/log_only 分流。
+        approval_decision = None
+        try:
+            from jarvis.jarvis_agent.approval_policies import (
+                DECISION_ASK,
+                DECISION_DENY,
+                evaluate_tool_approval,
+                resolve_ask_decision,
+            )
+
+            approval_decision = evaluate_tool_approval(
+                self, name, call.get("arguments") or {}, phase="native"
+            )
+            if approval_decision is not None:
+                decision = approval_decision.get("decision")
+                if decision == DECISION_DENY:
+                    return (
+                        f"工具 {name} 被审批策略拒绝"
+                        f"（策略 {approval_decision.get('policy')}）："
+                        f"{approval_decision.get('reason') or '未说明原因'}"
+                    )
+                if decision == DECISION_ASK and not resolve_ask_decision(
+                    self, name, approval_decision
+                ):
+                    return f"工具 {name} 审批未通过，已跳过执行。"
+        except Exception:
+            # 审批求值异常不得阻断工具执行
+            approval_decision = None
         if getattr(self, "execute_tool_confirm", False):
             try:
                 ok = self.confirm_callback(f"执行原生工具 {name} ？", False)
@@ -1441,8 +1470,20 @@ class Agent:
 
         names = [c.get("name", "") for c in calls]
         any_serial = any(_is_serial(n) for n in names if n)
+        # 插件审批策略可能对任一调用给出 ask（需串行交互确认）或依赖求值顺序，
+        # 因此存在任何已注册策略时禁用并行，统一走串行分支。
+        approval_policies_active = False
+        try:
+            from jarvis.jarvis_agent.approval_policies import (
+                ApprovalPolicyRegistry,
+            )
+
+            approval_policies_active = ApprovalPolicyRegistry.instance().has_policies()
+        except Exception:
+            approval_policies_active = False
         parallel_ok = (
             not getattr(self, "execute_tool_confirm", False)
+            and not approval_policies_active
             and len(calls) > 1
             and bool(names)
             and not any_serial
