@@ -1363,6 +1363,8 @@ def get_plugin_hook_dirs(plugin_name: str) -> Dict[str, Any]:
         "agent_definition_dirs",
         "input_sources",
         "output_sources",
+        "tool_call_parsers",
+        "tool_result_renderers",
     )
     for field in dir_fields:
         value = config.get(field)
@@ -1877,6 +1879,25 @@ def get_plugin_tool_call_parser_dirs() -> List[str]:
     return [
         os.path.expanduser(os.path.expandvars(str(p)))
         for p in GLOBAL_CONFIG_DATA.get("tool_call_parsers", [])
+        if p
+    ]
+
+
+def get_plugin_tool_result_renderer_dirs() -> List[str]:
+    """获取插件声明的工具结果渲染器实现目录（tool_result_renderers 扩展点）。
+
+    插件 config.yaml 通过 ``tool_result_renderers`` 字段声明自带的渲染器实现目录
+    （目录内 .py 文件导出 ``TOOL_NAMES`` 列表与 ``render(tool_name, result, context)``
+    函数，见 ``ToolResultRendererRegistry.load_plugin_renderers``）：
+        tool_result_renderers:
+          - "{{plugin_dir}}/tool_result_renderers"
+
+    返回:
+        List[str]: 插件渲染器目录绝对路径列表（已展开 ~ 与环境变量）
+    """
+    return [
+        os.path.expanduser(os.path.expandvars(str(p)))
+        for p in GLOBAL_CONFIG_DATA.get("tool_result_renderers", [])
         if p
     ]
 

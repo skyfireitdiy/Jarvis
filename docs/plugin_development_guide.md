@@ -152,6 +152,9 @@ tool_load_dirs:
 # --- 工具调用解析器扩展点（可选，声明插件自带的工具调用解析器目录，见「四.15 工具调用解析器（tool_call_parsers/）」）---
 # tool_call_parsers:
 #   - "{{plugin_dir}}/tool_call_parsers"
+# --- 工具结果渲染器扩展点（可选，声明插件自带的工具结果渲染器目录，见「四.16 工具结果渲染器（tool_result_renderers/）」）---
+# tool_result_renderers:
+#   - "{{plugin_dir}}/tool_result_renderers"
 # --- 编排流水线声明 ---
 orchestration:
   - name: "my-pipeline"
@@ -208,7 +211,7 @@ orchestration:
 
 **要点：**
 
-- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）。
+- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）；`tool_result_renderers` 声明的工具结果渲染器目录会在插件安装后自动注册到 `ToolResultRendererRegistry`（见「四.16 工具结果渲染器」）。
 
 - `{{plugin_dir}}` 是 jinja2 模板变量，运行时渲染为插件目录绝对路径（见 `render_plugin_config_template`），**勿**写死绝对路径。
 - 除扩展点字段外的其余字段（`name`/`description`/`version`/`builtin`/`license`/`dependencies`/`capabilities`/`frontend`/自定义业务字段）会被隔离到全局配置的 `plugin_configs.<plugin_name>`，**不污染全局配置顶层、多个插件同名私有字段互不覆盖**。插件可通过 `get_plugin_config(plugin_name)` 读取自己的私有配置。
@@ -224,7 +227,7 @@ orchestration:
 - **与插件自身 `version` 区分**：`version` 是插件版本（安装时做版本比较），`api_version` 是接口协议版本（决定插件与 Jarvis 接口的兼容性）。
 - **兼容策略**：以主版本号（major）判断。插件声明的 major 不大于当前 Jarvis 支持的接口版本即兼容；声明更高 major 时 Jarvis **降级警告**（不拒绝加载），提示插件可能依赖未来接口能力。
 - **废弃流程**：废弃某扩展点字段时，Jarvis 在加载插件时打印 deprecation 警告，通知开发者迁移；字段本身仍保留（旧插件仍可加载），仅提示尽快迁移。
-- **覆盖范围**：config.yaml 扩展点（`tool_load_dirs`/`rules_load_dirs`/`orchestration`/`mcp`/`lsp`/`frontend` 等）、plugin/api.py 私有功能（`PUBLIC_FUNCTIONS` 白名单）、工具协议（`protocol_version`，见「工具（tools/）」）。`lsp` 扩展点由接口版本 `1.1` 引入（旧插件未声明 `api_version` 时按 `"1.0"` 处理，仍可正常加载，只是不识别 `lsp` 字段）。`event_callbacks` 扩展点同样由接口版本 `1.1` 引入。`platforms` 扩展点由接口版本 `1.1` 引入。`timer_actions` 扩展点同样由接口版本 `1.1` 引入。`audit` 扩展点同样由接口版本 `1.1` 引入。`message_types` 扩展点同样由接口版本 `1.1` 引入。`agent_types` 扩展点同样由接口版本 `1.1` 引入。`gateway` 扩展点同样由接口版本 `1.1` 引入。`tool_call_parsers` 扩展点由接口版本 `1.2` 引入。
+- **覆盖范围**：config.yaml 扩展点（`tool_load_dirs`/`rules_load_dirs`/`orchestration`/`mcp`/`lsp`/`frontend` 等）、plugin/api.py 私有功能（`PUBLIC_FUNCTIONS` 白名单）、工具协议（`protocol_version`，见「工具（tools/）」）。`lsp` 扩展点由接口版本 `1.1` 引入（旧插件未声明 `api_version` 时按 `"1.0"` 处理，仍可正常加载，只是不识别 `lsp` 字段）。`event_callbacks` 扩展点同样由接口版本 `1.1` 引入。`platforms` 扩展点由接口版本 `1.1` 引入。`timer_actions` 扩展点同样由接口版本 `1.1` 引入。`audit` 扩展点同样由接口版本 `1.1` 引入。`message_types` 扩展点同样由接口版本 `1.1` 引入。`agent_types` 扩展点同样由接口版本 `1.1` 引入。`gateway` 扩展点同样由接口版本 `1.1` 引入。`tool_call_parsers` 扩展点由接口版本 `1.2` 引入。`tool_result_renderers` 扩展点由接口版本 `1.3` 引入。
 
 ### 扩展点声明表（Jarvis 内部开发者）
 > 本节面向**修改 Jarvis 本体**的开发者。写插件不需要读本节——插件作者只需在 `config.yaml` 声明字段。
@@ -889,7 +892,60 @@ def register_tool_call_parsers():
 
 **卸载撤销**：插件卸载时，其注册的解析器会从 `ToolCallParserRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件与非插件来源的解析器不受影响。
 
-### 16. secret-guard 内置插件（模型交互敏感信息脱敏）
+### 16. 工具结果渲染器（tool_result_renderers/，可选，接口版本 1.3）
+
+插件可在 `config.yaml` 声明 `tool_result_renderers`，注册插件自带的**工具结果渲染器**，接管工具结果的呈现方式，而无需修改内核代码（Issue #378）。
+
+```yaml
+tool_result_renderers:
+  - "{{plugin_dir}}/tool_result_renderers"
+```
+
+`tool_result_renderers` 声明的是**目录列表**（路径用 `{{plugin_dir}}` 占位），目录内每个 `.py` 文件（跳过 `__init__.py`）按以下两种形式之一导出渲染器：
+
+**形式一：模块级 `render(tool_name, result, context)` 函数**（单个渲染器）
+
+```python
+# tool_result_renderers/my_renderer.py
+TOOL_NAMES = ["web_search", "fetch_url"]        # 负责的工具名；空列表或不声明表示匹配所有工具，支持 "*" 通配
+TOOL_RESULT_RENDERER_NAME = "my_renderer"       # 渲染器名（可选，缺省用文件名 stem）
+TOOL_RESULT_RENDERER_PRIORITY = 10              # 优先级（可选，缺省 0，越大越先执行）
+TOOL_RESULT_RENDERER_DESCRIPTION = "搜索结果摘要"  # 描述（可选）
+
+
+def render(tool_name, result, context):
+    """返回渲染后的文本；返回 None 表示不处理，交给下一个渲染器/内置默认。
+
+    result:  {"success": bool, "stdout": str, "stderr": str}
+    context: {"agent": Agent, "arguments": dict, "elapsed_time": float, "platform": ...}
+    """
+    return None
+```
+
+**形式二：`register_tool_result_renderers()` 工厂**（返回 `(name, function[, tool_names[, priority[, description]]])` 元组列表，可一次注册多个渲染器）
+
+```python
+# tool_result_renderers/multi.py
+def register_tool_result_renderers():
+    return [
+        ("render_a", _render_a, ["tool_a"], 20, "工具A渲染器"),
+        ("render_b", _render_b, ["*"], 10),
+    ]
+```
+
+**执行语义**：
+
+- **匹配顺序**：`TOOL_NAMES` 精确匹配的渲染器 → 通配渲染器（`*` 或空列表）→ 内置默认。同一档内按 `priority` 降序（同优先级按渲染器名升序，保证确定性）。
+- **链式降级**：渲染器返回 `None` 时交给下一个渲染器；全部返回 `None` 时回退内置默认呈现（`<stdout>`/`<stderr>` 包裹），**未声明任何插件渲染器时行为与引入本扩展点前完全一致**。
+- **异常隔离**：单个渲染器抛异常或返回非 `str` 且非 `None` 时被记录告警并跳过，不影响其他渲染器，也不会中断工具调用本身。
+- **与 `tool_output_sanitizer` 的关系**：渲染器**替换** `_format_tool_output` 的输出，之后仍会走 `_compress_output`（空白折叠/JSON 压缩/重复行合并）、追加 `<execution_time>`、超长输出落盘；`tool_output_sanitizer` 在**渲染之后**执行，清洗最终文本。
+- **典型场景**：把 JSON 结果渲染成精简表格/摘要、把长日志折叠成关键片段、按工具定制更省 token 的呈现格式。
+
+**消费方式**：网关启动（`create_app`）时 `ToolResultRendererRegistry.load_plugin_renderers()` 加载插件渲染器并注册撤销器；`ToolRegistry._render_tool_output` 在原生协议（`execute_native_tool_call`）与文本协议（`handle_tool_calls`）两条结果呈现链路中统一调用。插件安装/卸载/启用/禁用时 `reload_plugin_renderers()` 免重启重载；agent 会话内 `<plugin:插件名>` 手动加载同样生效。
+
+**卸载撤销**：插件卸载时，其注册的渲染器会从 `ToolResultRendererRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件与非插件来源的渲染器不受影响。
+
+### 17. secret-guard 内置插件（模型交互敏感信息脱敏）
 
 Jarvis 内置 `secret-guard` 插件（源码 `builtin/plugins/secret-guard/`），**默认开启、无需任何配置**，对 Agent 与模型之间的交互做敏感信息脱敏，防止 API 密钥、口令等凭据泄露给模型或写入会话历史：
 
@@ -1095,6 +1151,7 @@ plugin_market_repos:
 
 - 插件注册追踪：`src/jarvis/jarvis_tools/plugin_registry.py`（PluginRegistry，可逆效应事实来源）
 - 工具加载：`src/jarvis/jarvis_tools/registry.py`（`register_tool_by_file` / `_infer_source_plugin`）
+- 工具调用解析器 / 工具结果渲染器：`src/jarvis/jarvis_tools/tool_call_parsers.py` / `src/jarvis/jarvis_tools/tool_result_renderers.py`（结果呈现入口 `ToolRegistry._render_tool_output`）
 - 插件脚手架/安装/卸载/列表/升级：`src/jarvis/jarvis_agent/utils.py`（`scaffold_plugin` / `install_plugin` / `uninstall_plugin` / `list_plugins` / `upgrade_plugin`）
 - 插件 config 合并：`src/jarvis/jarvis_utils/utils.py`（`_load_plugin_configs`）
 - 模板渲染：`src/jarvis/jarvis_utils/template_utils.py`（`render_plugin_config_template`）

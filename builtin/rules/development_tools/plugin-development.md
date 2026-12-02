@@ -86,6 +86,9 @@ orchestration:
 # --- 工具调用解析器扩展点（可选，接口版本 1.2，见「9. 工具调用解析器」）---
 # tool_call_parsers:
 #   - "{% raw %}{{plugin_dir}}{% endraw %}/tool_call_parsers"
+# --- 工具结果渲染器扩展点（可选，接口版本 1.3，见「10. 工具结果渲染器」）---
+# tool_result_renderers:
+#   - "{% raw %}{{plugin_dir}}{% endraw %}/tool_result_renderers"
 # --- 依赖声明（可选，三类：plugins/python/commands）---
 # dependencies:
 #   plugins:
@@ -109,7 +112,7 @@ orchestration:
 - `capabilities` 顶层字段用于声明事件钩子、@内置命令等自定义能力，与自动推导的能力（rules/tools/agents/orchestration/frontend）合并展示。
 - 插件 config 会被 `_load_plugin_configs` 读取、渲染并 `_deep_merge` 进全局配置，因此 `rules_load_dirs`/`tool_load_dirs`/`replace_map`/`lsp` 等字段会被 `get_rules_load_dirs()`/`get_tool_load_dirs()`/`get_replace_map()`/`get_lsp_config()` 等消费。
 - **扩展点声明表（改 Jarvis 本体时看）**：全部扩展点定义收敛在 `src/jarvis/jarvis_utils/plugin_extensions.py` 的 `EXTENSIONS`（`PluginExtension` frozen dataclass 列表），是唯一事实来源。`_PLUGIN_EXTENSION_FIELDS`（字段白名单）与 `_PLUGIN_EXTENSION_FIELD_API_VERSION`（字段→引入版本）由它派生，`PluginRegistry` 的登记类别与撤销器标识也按表驱动。字段含义：`field`（config.yaml 键）/`api_version`（引入版本）/`kind`（`dir` 或 `structured`）/`registry`（PluginRegistry 登记类别，`None` 表示不登记）/`revoker`（撤销器标识，对应 `set_<revoker>_revoker`）/`loader`/`description`/`revoke_note`（非空表示由调用方显式撤销、不走撤销器，如 `input_sources`/`output_sources`）。**新增扩展点只需在 `EXTENSIONS` 追加一条**；若需卸载撤销，同时在 `PluginRegistry` 加登记容器与 `set_<revoker>_revoker` 并在注册方注册撤销器。网关启动时 `validate_extensions()` 自检一致性（kind 非法 / registry 未知 / revoker 未知 / 登记了却既无 revoker 又无 revoke_note），失败经 `save_exception` 记录。
-- **私有配置隔离**：插件 config.yaml 中**除扩展点字段**（`tool_load_dirs`/`rules_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`before_tool_call_cb_dirs`/`after_tool_call_cb_dirs`/`before_model_call_cb_dirs`/`after_model_call_cb_dirs`/`summary_cb_dirs`/`tool_output_sanitizer_dirs`/`builtin_input_handler_dirs`/`replace_map`/`mcp`/`lsp`/`event_callbacks`/`tool_call_parsers`）外的其余字段（`name`/`description`/`version`/`builtin`/`license`/`dependencies`/`capabilities`/`frontend`/自定义业务字段）会被隔离到全局配置的 `plugin_configs.<plugin_name>` 单独配置项，**不污染全局配置顶层、多个插件同名私有字段互不覆盖**。插件可通过 `get_plugin_config(plugin_name)` / `get_all_plugin_configs()`（`jarvis.jarvis_utils.config`）读取自己的私有配置。
+- **私有配置隔离**：插件 config.yaml 中**除扩展点字段**（`tool_load_dirs`/`rules_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`before_tool_call_cb_dirs`/`after_tool_call_cb_dirs`/`before_model_call_cb_dirs`/`after_model_call_cb_dirs`/`summary_cb_dirs`/`tool_output_sanitizer_dirs`/`builtin_input_handler_dirs`/`replace_map`/`mcp`/`lsp`/`event_callbacks`/`tool_call_parsers`/`tool_result_renderers`）外的其余字段（`name`/`description`/`version`/`builtin`/`license`/`dependencies`/`capabilities`/`frontend`/自定义业务字段）会被隔离到全局配置的 `plugin_configs.<plugin_name>` 单独配置项，**不污染全局配置顶层、多个插件同名私有字段互不覆盖**。插件可通过 `get_plugin_config(plugin_name)` / `get_all_plugin_configs()`（`jarvis.jarvis_utils.config`）读取自己的私有配置。
 - **`auto_load`（可选，默认 `true`）**：控制插件的全部扩展点是否随 Agent 启动自动加载。默认 `true` 行为与以往一致（向后兼容）；设为 `false` 时，该插件扩展点**不随 Agent 启动自动加载**，需在对话中输入 `'<plugin:插件名>'` 标记手动加载（插件名取 config.yaml 的 `name` 或目录名）。手动加载仅对 **Agent 会话**生效；**网关（gateway）进程始终加载全部插件的全部扩展点**，不受 `auto_load` 影响。同一插件不会重复加载。
 
 ## 扩展点开发规范
@@ -312,6 +315,41 @@ def register_tool_call_parsers():
 - **异常隔离**：单个解析器抛异常或返回非列表时记录告警并跳过，不影响其他解析器与内置解析器，不中断主流程。
 - **内置兜底不变**：`ToolRegistry._extract_tool_calls` 的内置解析器与模糊 JSON 兜底全部保留；**未声明插件解析器时行为与引入前完全一致**。
 - **撤销可逆**：`revoke_plugin` 返回 `tool_call_parsers` 撤销数量，只移除该插件的解析器，其他插件与非插件解析器保留。
+
+
+**消费与重载**：`ToolRegistry._extract_tool_calls` 解析入口最先调用 `ToolCallParserRegistry.instance().parse(content)`；网关启动时 `load_plugin_parsers()` 并注册撤销器，插件安装/卸载/启用/禁用时 `reload_plugin_parsers()` 免重启生效。
+
+### 10. 工具结果渲染器（tool_result_renderers/，可选，接口版本 1.3）
+插件可在 config.yaml 声明 `tool_result_renderers`，注册插件自带的**工具结果渲染器**，接管工具结果的呈现方式而无需改内核（Issue #378）。安装后自动注册进 `ToolResultRendererRegistry`，卸载后精确撤销。
+```yaml
+tool_result_renderers:
+  - "{% raw %}{{plugin_dir}}{% endraw %}/tool_result_renderers"
+```
+**渲染器文件约定**：目录内每个 `.py`（跳过 `__init__.py`）按以下两种形式之一导出，任一命中即注册：
+```python
+# 形式一：模块级函数 + 模块级常量
+TOOL_NAMES = ["web_search"]                  # 负责的工具名；空/不声明表示匹配所有工具，支持 "*" 通配
+TOOL_RESULT_RENDERER_NAME = "my_renderer"    # 渲染器名（缺省用文件名 stem）
+TOOL_RESULT_RENDERER_PRIORITY = 10           # 优先级（缺省 0，越大越先执行）
+TOOL_RESULT_RENDERER_DESCRIPTION = "摘要"     # 描述（可选）
+def render(tool_name, result, context):
+    """返回渲染后的文本；返回 None 表示不处理，交给下一个渲染器/内置默认。
+
+    result:  {"success": bool, "stdout": str, "stderr": str}
+    context: {"agent": Agent, "arguments": dict, "elapsed_time": float, "platform": ...}
+    """
+    return None
+# 形式二：工厂函数（单文件注册多个渲染器）
+def register_tool_result_renderers():
+    return [("r_a", _render_a, ["tool_a"], 20, "工具A"), ("r_b", _render_b, ["*"], 10)]
+```
+**执行语义**：
+- **匹配顺序**：`TOOL_NAMES` 精确匹配 → 通配（`*`/空列表）→ 内置默认；同档内按 `priority` 降序、名字升序。
+- **链式降级**：返回 `None` 交给下一个渲染器；全部返回 `None` 回退内置默认呈现，**未声明插件渲染器时行为与引入前完全一致**。
+- **异常隔离**：单个渲染器抛异常或返回非 `str` 且非 `None` 时记录告警并跳过，不中断工具调用。
+- **与 sanitizer 的关系**：渲染结果仍走 `_compress_output`、追加 `<execution_time>`、超长输出落盘；`tool_output_sanitizer` 在**渲染之后**执行，清洗最终文本。
+- **撤销可逆**：`revoke_plugin` 返回 `tool_result_renderers` 撤销数量，只移除该插件的渲染器。
+**消费与重载**：原生协议（`execute_native_tool_call`）与文本协议（`handle_tool_calls`）统一经 `ToolRegistry._render_tool_output` 调用；网关启动时 `load_plugin_renderers()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_renderers()` 免重启生效。
 
 **消费与重载**：`ToolRegistry._extract_tool_calls` 解析入口最先调用 `ToolCallParserRegistry.instance().parse(content)`；网关启动时 `load_plugin_parsers()` 并注册撤销器，插件安装/卸载/启用/禁用时 `reload_plugin_parsers()` 免重启生效。
 

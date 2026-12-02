@@ -102,6 +102,7 @@ class TestPluginRegistry:
             "input_sources": 0,
             "output_sources": 0,
             "tool_call_parsers": 0,
+            "tool_result_renderers": 0,
         }
         assert not pr.has_plugin("p1")
 
@@ -186,6 +187,7 @@ class TestPluginRegistry:
             "input_sources": 0,
             "output_sources": 0,
             "tool_call_parsers": 0,
+            "tool_result_renderers": 0,
         }
         assert revoked["tools"] == ["p1"]
         assert revoked["rules"] == ["p1"]
