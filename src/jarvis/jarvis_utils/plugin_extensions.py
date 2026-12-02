@@ -354,6 +354,16 @@ EXTENSIONS: Tuple[PluginExtension, ...] = (
         loader="ApprovalPolicyRegistry",
         description="工具审批策略目录",
     ),
+    # ---------------- 目录类扩展点（1.8） ----------------
+    PluginExtension(
+        field="session_stores",
+        api_version="1.8",
+        kind="dir",
+        registry="session_stores",
+        revoker="session_store",
+        loader="SessionStoreRegistry",
+        description="会话存储后端目录",
+    ),
     # ---------------- 纯配置合并型字段（不登记、不撤销） ----------------
     PluginExtension(
         field="ENV",

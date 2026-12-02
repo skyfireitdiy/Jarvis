@@ -52,6 +52,8 @@ tool_load_dirs:
 #   - "{% raw %}{{plugin_dir}}{% endraw %}/agents"
 # approval_policies: # 可选：工具审批策略目录（见「扩展点开发规范 14」）
 #   - "{% raw %}{{plugin_dir}}{% endraw %}/policies"
+# session_stores: # 可选：会话存储后端目录（见「扩展点开发规范 15」）
+#   - "{% raw %}{{plugin_dir}}{% endraw %}/session_stores"
 # --- 编排流水线声明（配合 OrganizeAgents + --task-file 消费）---
 orchestration:
   - name: "my-pipeline"
@@ -513,6 +515,45 @@ def register_approval_policies():
 - **⚠ `escalate_sandbox` 当前仅记录**（写入审计），宿主尚无沙箱执行设施，不做实际沙箱切换。
 - **撤销可逆**：`revoke_plugin` 返回 `approval_policies` 撤销数量，只移除该插件的策略。
 **消费与重载**：网关启动时 `load_plugin_policies()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_policies()` 免重启生效。
+
+### 15. 会话存储（session_stores/，可选，接口版本 1.8）
+插件可在 config.yaml 声明 `session_stores`，把会话的**保存 / 读取 / 列举 / 删除**交给自定义后端（PostgreSQL、Redis、对象存储、远端会话服务等），实现**可插拔的会话存储后端**（Issue #383）。安装后自动注册进 `SessionStoreRegistry`，卸载后精确撤销。
+```yaml
+session_stores:
+  - "{% raw %}{{plugin_dir}}{% endraw %}/session_stores"
+```
+**后端文件约定**：目录内每个 `.py`（跳过 `__init__.py`）按以下两种形式之一注册：
+```python
+# 形式一：模块级 STORE + 能力函数（四个能力均可选，只实现需要的）
+STORE = {
+    "id": "pg",                # 后端 ID（缺省用文件名 stem）
+    "priority": 100,           # 优先级，小的优先（缺省 100）
+    "is_default": True,        # 是否声明为默认后端（缺省 False）
+    "description": "PG 会话存储",  # 可选
+}
+def save(session_id, data, ctx):
+    """保存会话，返回 True/False。session_id 为会话文件路径。"""
+def load(session_id, ctx):
+    """返回 {"messages": [...], "platform_type": ..., "session_meta": {...}} 或 None。"""
+def list_sessions(ctx):
+    """返回 [{"id","name","timestamp","commit_status","auto_save"}, ...] 或 None。"""
+def delete(session_id, ctx):
+    """删除会话，返回 True/False。"""
+# 形式二：工厂函数（单文件注册多个后端）
+def register_session_stores():
+    return [("pg", {"save": _pg_save, "load": _pg_load}, 10, True, "PG"), ("s3", {"save": _s3_save}, 50, False, "S3 备份")]
+```
+**执行语义**：
+- **内置后端始终存在**：无插件默认后端时行为与引入前**逐字符一致**（零开销直接走原 `SessionManager` 逻辑）。
+- **默认后端选择**：`is_default: True` 的后端成为默认；多个默认时按 `priority` 升序、同优先级按 ID 升序取第一个并告警。
+- **默认后端接管**：默认后端实现了某能力时该能力由它处理，内置逻辑不再执行。
+- **双写（best-effort）**：非默认后端实现 `save`/`delete` 时同样被调用（备份/镜像），失败仅告警。
+- **fail-open 降级**：默认后端 `save`/`load`/`list_sessions`/`delete` 抛异常、返回 `False` 或非法类型（`load` 非 `dict`、`list_sessions` 非 `list`）时自动回落内置 JSON 并告警——**插件后端故障不会导致会话丢失**。
+- **异常隔离**：模块加载/工厂执行抛异常仅告警跳过，不影响其它后端与主流程。
+- **`ctx` 字段**：`{"agent", "agent_name", "cwd", "session_id", "session_dir"}`。
+- **已知边界**：`session_id` 使用会话文件路径（插件需自行映射主键）；`session_daemon` 的实时落盘兜底仍只写本地 JSON；内置 JSON 后端保留在 `SessionManager` 原路径中作为回退，未抽成独立类。
+**消费与重载**：网关启动时 `load_plugin_stores()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_stores()` 免重启生效（按后端来源插件精确撤销旧后端，含来源未知目录）。
+**撤销可逆**：`revoke_plugin` 返回 `session_stores` 撤销数量，只移除该插件的后端。
 
 ## 开发流程
 

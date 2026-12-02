@@ -241,8 +241,7 @@ class SessionManager:
             session_meta 字典（可能为空）。
         """
         try:
-            with open(session_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            data = self.load_session_data(session_file)
             meta = data.get("session_meta", {})
             if isinstance(meta, dict):
                 return meta
@@ -303,6 +302,12 @@ class SessionManager:
             如果文件没有时间戳，时间戳为 None；如果没有会话名称，会话名称为 None。
             commit状态可能的值："consistent"（一致）、"inconsistent"（不一致）、"no_commit"（无commit信息）
         """
+        # 插件会话存储后端（session_stores 扩展点）：若插件声明了默认后端且
+        # 实现了 list_sessions，则由后端列举；否则回落到内置 JSON 扫描。
+        plugin_sessions = self._list_sessions_from_plugin_stores()
+        if plugin_sessions is not None:
+            return plugin_sessions
+
         files = self._list_session_files()
 
         sessions = []
@@ -319,6 +324,62 @@ class SessionManager:
         sessions.sort(key=lambda x: (x[1] is None, x[1] or ""), reverse=True)
 
         return sessions
+
+    def _list_sessions_from_plugin_stores(
+        self,
+    ) -> Optional[List[Tuple[str, Optional[str], Optional[str], str, bool]]]:
+        """从插件默认会话存储后端列举会话（session_stores 扩展点）。
+
+        返回:
+            Optional[List[Tuple[...]]]: 与 ``_parse_session_files`` 同构的列表；
+            无插件默认后端或后端未实现 ``list_sessions`` 时返回 ``None``，
+            由调用方回落到内置 JSON 扫描（行为与引入前一致）。
+        """
+        try:
+            from jarvis.jarvis_agent.session_stores import (
+                SessionStoreRegistry,
+                build_store_context,
+            )
+
+            registry = SessionStoreRegistry.instance()
+            store = registry.default_store()
+            if store is None or not store.supports("list_sessions"):
+                return None
+            session_dir = os.path.join(os.getcwd(), ".jarvis", "sessions")
+            ctx = build_store_context(self.agent, session_dir)
+            ctx["agent_name"] = self.agent_name
+            items = registry.list_sessions(ctx)
+            sessions: List[Tuple[str, Optional[str], Optional[str], str, bool]] = []
+            for item in items:
+                session_id = str(item.get("id") or item.get("file") or "")
+                if not session_id:
+                    continue
+                raw_timestamp = item.get("timestamp")
+                timestamp = (
+                    str(raw_timestamp)
+                    if raw_timestamp
+                    else self._extract_timestamp(session_id)
+                )
+                raw_name = item.get("name")
+                session_name = str(raw_name) if raw_name else None
+                commit_status = str(item.get("commit_status") or "no_commit")
+                auto_save = bool(item.get("auto_save", False))
+                sessions.append(
+                    (
+                        session_id,
+                        timestamp,
+                        session_name,
+                        commit_status,
+                        auto_save,
+                    )
+                )
+            sessions.sort(key=lambda x: (x[1] is None, x[1] or ""), reverse=True)
+            return sessions
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 从插件会话存储后端列举会话失败（回落到内置 JSON）: {e}"
+            )
+            return None
 
     def _check_commit_status(self, session_file: str) -> str:
         """
@@ -561,7 +622,12 @@ class SessionManager:
         return session_file, files
 
     def save_session(self) -> bool:
-        """Saves the current session state to a file."""
+        """Saves the current session state to a file.
+
+        默认写入内置 JSON 文件后端（行为与引入 session_stores 扩展点前一致）；
+        若插件声明了默认会话存储后端（``is_default: True``），则改由该后端
+        持久化，失败时自动降级回内置 JSON 后端，绝不阻断对话。
+        """
         session_dir = os.path.join(os.getcwd(), ".jarvis", "sessions")
         os.makedirs(session_dir, exist_ok=True)
 
@@ -587,14 +653,86 @@ class SessionManager:
                 )
             except Exception as e:
                 result = False
-                PrettyOutput.auto_print(f"⚠️  保存会话文件失败: {file_path}: {e}")
+                PrettyOutput.auto_print(f"⚠ 会话落盘失败: {e}")
         if result:
             # 清理旧会话文件（最多保留10个）
             self._cleanup_old_sessions(session_dir)
             # 更新最后保存的会话文件路径
             self.last_restored_session = session_file
 
+        # 插件会话存储后端（session_stores 扩展点）：把同一份会话数据同步到
+        # 插件声明的后端（默认后端 + 双写）。无插件后端时零开销直接返回。
+        self._save_to_plugin_stores(session_file, files, session_dir)
+
         return result
+
+    def _save_to_plugin_stores(
+        self,
+        session_file: str,
+        files: List[Tuple[str, Any, Optional[Any]]],
+        session_dir: str,
+    ) -> None:
+        """把会话数据同步到插件声明的会话存储后端（best-effort）。
+
+        参数:
+            session_file: 主会话文件路径（作为 session_id）
+            files: ``build_session_snapshot`` 返回的落盘计划
+            session_dir: 会话目录（写入后端上下文）
+
+        说明:
+            内置 JSON 后端已在上方完成落盘，这里只负责插件后端。任何异常
+            都被吞掉并告警，不影响 ``save_session`` 的返回值。
+        """
+        try:
+            from jarvis.jarvis_agent.session_stores import (
+                SessionStoreRegistry,
+                build_store_context,
+            )
+
+            registry = SessionStoreRegistry.instance()
+            if not registry.has_stores():
+                return
+            main_data: Dict[str, Any] = {}
+            for _path, data, _encoder in files:
+                if isinstance(data, dict):
+                    main_data = data
+                    break
+            ctx = build_store_context(self.agent, session_dir)
+            ctx["session_name"] = self.current_session_name or ""
+            registry.save(session_file, main_data, ctx)
+        except Exception as e:
+            PrettyOutput.auto_print(f"⚠ 同步会话到插件存储后端失败: {e}")
+
+    def load_session_data(self, session_file: str) -> Dict[str, Any]:
+        """读取完整会话数据（优先走插件默认存储后端，失败回落内置 JSON）。
+
+        参数:
+            session_file: 会话文件路径（作为 session_id）
+        返回:
+            Dict[str, Any]: 会话数据字典；读取失败返回空字典。
+        """
+        try:
+            from jarvis.jarvis_agent.session_stores import (
+                SessionStoreRegistry,
+                build_store_context,
+            )
+
+            registry = SessionStoreRegistry.instance()
+            if registry.has_stores():
+                ctx = build_store_context(
+                    self.agent, os.path.dirname(session_file) or ""
+                )
+                data = registry.load(session_file, ctx, builtin_load=None)
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+        try:
+            with open(session_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
 
     def _build_commit_info(
         self, session_file: str, auto_save: bool = False
@@ -664,7 +802,7 @@ class SessionManager:
 
         except Exception as e:
             # 构造 commit 信息失败不影响主流程
-            PrettyOutput.auto_print(f"⚠️  保存 commit 信息失败: {e}")
+            PrettyOutput.auto_print(f"⚠ 构造 commit 信息失败: {e}")
             return None
 
     def _cleanup_old_sessions(self, session_dir: str) -> None:
@@ -726,12 +864,36 @@ class SessionManager:
                             auxiliary_file = base_path + suffix
                             if os.path.exists(auxiliary_file):
                                 os.remove(auxiliary_file)
+
+                        # 同步删除插件会话存储后端中的同一会话（best-effort）
+                        self._delete_from_plugin_stores(session_file, session_dir)
                     except Exception as e:
                         # 删除失败不影响其他文件的清理
-                        PrettyOutput.auto_print(f"⚠️  删除旧会话文件失败: {e}")
+                        PrettyOutput.auto_print(f"⚠ 删除会话文件失败: {e}")
         except Exception as e:
             # 清理过程出错不应影响保存功能
-            PrettyOutput.auto_print(f"⚠️  清理旧会话文件时出错: {e}")
+            PrettyOutput.auto_print(f"⚠ 清理旧会话失败: {e}")
+
+    def _delete_from_plugin_stores(self, session_file: str, session_dir: str) -> None:
+        """从插件会话存储后端删除会话（best-effort，异常一律忽略）。
+
+        参数:
+            session_file: 会话文件路径（作为 session_id）
+            session_dir: 会话目录（写入后端上下文）
+        """
+        try:
+            from jarvis.jarvis_agent.session_stores import (
+                SessionStoreRegistry,
+                build_store_context,
+            )
+
+            registry = SessionStoreRegistry.instance()
+            if not registry.has_stores():
+                return
+            ctx = build_store_context(self.agent, session_dir)
+            registry.delete(session_file, ctx)
+        except Exception:
+            pass
 
     def _check_commit_consistency(self, session_file: str) -> bool:
         """
@@ -857,12 +1019,11 @@ class SessionManager:
         Returns:
             bool: 是否重新创建了平台实例
         """
-        import json
+
         from jarvis.jarvis_platform.registry import PlatformRegistry
 
         try:
-            with open(session_file, "r", encoding="utf-8") as f:
-                state = json.load(f)
+            state: Dict[str, Any] = self.load_session_data(session_file)
 
             platform_type = state.get("platform_type")
             if not platform_type:
@@ -899,6 +1060,40 @@ class SessionManager:
             PrettyOutput.auto_print(f"⚠️ 重新创建平台实例失败: {e}，使用现有实例")
             return False
 
+    def _restore_messages_into_model(self, session_file: str) -> bool:
+        """把会话消息恢复到当前模型。
+
+        默认沿用 ``model.restore(session_file)``（内置 JSON 文件后端，行为与
+        引入 session_stores 扩展点前一致）；当插件声明了默认会话存储后端时，
+        先经后端 ``load`` 取出会话数据，再直接 ``set_messages`` 写回模型，
+        避免后端不是本地文件时 ``restore`` 读不到数据。
+
+        参数:
+            session_file: 会话文件路径（作为 session_id）
+
+        返回:
+            bool: 是否恢复成功
+        """
+        try:
+            from jarvis.jarvis_agent.session_stores import (
+                SessionStoreRegistry,
+                build_store_context,
+            )
+
+            registry = SessionStoreRegistry.instance()
+            store = registry.default_store()
+            if store is not None and store.supports("load"):
+                ctx = build_store_context(
+                    self.agent, os.path.dirname(session_file) or ""
+                )
+                data = registry.load(session_file, ctx, builtin_load=None)
+                if isinstance(data, dict):
+                    self.model.set_messages(data.get("messages", []))
+                    return True
+        except Exception as e:
+            PrettyOutput.auto_print(f"⚠️  从插件会话存储后端读取会话失败，回落内置: {e}")
+        return self.model.restore(session_file)
+
     def restore_session_from_file(
         self, session_file: str, session_name: Optional[str] = None
     ) -> bool:
@@ -933,7 +1128,7 @@ class SessionManager:
             return False
 
         # 恢复会话消息到模型
-        if not self.model.restore(session_file):
+        if not self._restore_messages_into_model(session_file):
             PrettyOutput.auto_print("❌ 会话恢复失败。")
             return False
 
@@ -967,8 +1162,7 @@ class SessionManager:
             count: 要打印的最近对话消息条数
         """
         try:
-            with open(session_file, "r", encoding="utf-8") as f:
-                state = json.load(f)
+            state: Dict[str, Any] = self.load_session_data(session_file)
             messages = state.get("messages", [])
 
             # 筛选出真正的对话消息（用户提问与助手文本回复），
@@ -1016,15 +1210,14 @@ class SessionManager:
             bool: 如果token数量满足要求返回True，否则返回False
         """
         try:
-            import json
+
             from jarvis.jarvis_utils.embedding import get_context_token_count
 
             # 获取当前模型的最大输入token数量
             max_input_tokens = self.model._get_platform_max_input_token_count()
 
-            # 从会话文件读取消息
-            with open(session_file, "r", encoding="utf-8") as f:
-                state = json.load(f)
+            # 从会话文件读取消息（优先走插件默认存储后端，失败回落内置 JSON）
+            state: Dict[str, Any] = self.load_session_data(session_file)
 
             messages = state.get("messages", [])
 
@@ -1093,7 +1286,7 @@ class SessionManager:
                 )
                 return False
 
-            if self.model.restore(session_file):
+            if self._restore_messages_into_model(session_file):
                 self.last_restored_session = session_file  # 记录恢复的会话文件
                 self.current_session_name = session_name  # 记录会话名称
                 # 恢复Agent运行时状态
@@ -1136,7 +1329,7 @@ class SessionManager:
                 )
                 return False
 
-            if self.model.restore(session_file):
+            if self._restore_messages_into_model(session_file):
                 self.last_restored_session = session_file  # 记录恢复的会话文件
                 self.current_session_name = session_name  # 记录会话名称
                 # 恢复Agent运行时状态
@@ -1230,7 +1423,7 @@ class SessionManager:
                 )
                 return False
 
-            if self.model.restore(session_file):
+            if self._restore_messages_into_model(session_file):
                 self.last_restored_session = session_file  # 记录恢复的会话文件
                 self.current_session_name = session_name  # 记录会话名称
                 # 恢复Agent运行时状态
