@@ -2629,6 +2629,25 @@ def create_app(
             function="_build_callback_from_metadata",
         )
         pass
+    # 加载插件声明的上下文压缩策略（context_compressors 扩展点，Issue #380）。
+    # 策略在 agent 进程内由 run_loop 在上下文压缩触发时消费。
+    try:
+        from jarvis.jarvis_agent.context_compressors import (
+            ContextCompressorRegistry,
+        )
+        from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+        context_compressor_registry = ContextCompressorRegistry.instance()
+        context_compressor_registry.load_plugin_compressors()
+        PluginRegistry.instance().set_context_compressor_revoker(
+            context_compressor_registry.unregister_compressors_by_plugin
+        )
+    except Exception as e:
+        save_exception(
+            e,
+            module="jarvis_web_gateway.app",
+            function="_build_callback_from_metadata",
+        )
+        pass
 
     # 插件扩展点声明表自检（Issue #384）：校验 EXTENSIONS 声明表与
     # PluginRegistry 的登记类别/撤销器标识是否一致。声明了 registry 却没有

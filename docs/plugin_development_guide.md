@@ -158,6 +158,10 @@ tool_load_dirs:
 # --- Prompt 片段扩展点（可选，声明插件自带的 prompt 片段目录，见「四.17 Prompt 片段（prompt_segments/）」）---
 # prompt_segments:
 #   - "{{plugin_dir}}/prompt_segments"
+
+# --- 上下文压缩策略扩展点（可选，声明插件自带的压缩策略目录，见「四.18 上下文压缩器（context_compressors/）」）---
+# context_compressors:
+#   - "{{plugin_dir}}/compressors"
 # --- 编排流水线声明 ---
 orchestration:
   - name: "my-pipeline"
@@ -214,7 +218,7 @@ orchestration:
 
 **要点：**
 
-- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）；`tool_result_renderers` 声明的工具结果渲染器目录会在插件安装后自动注册到 `ToolResultRendererRegistry`（见「四.16 工具结果渲染器」）；`prompt_segments` 声明的 prompt 片段目录会在插件安装后自动注册到 `PromptSegmentRegistry`（见「四.17 Prompt 片段」）。
+- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）；`tool_result_renderers` 声明的工具结果渲染器目录会在插件安装后自动注册到 `ToolResultRendererRegistry`（见「四.16 工具结果渲染器」）；`prompt_segments` 声明的 prompt 片段目录会在插件安装后自动注册到 `PromptSegmentRegistry`（见「四.17 Prompt 片段」）；`context_compressors` 声明的上下文压缩策略目录会在插件安装后自动注册到 `ContextCompressorRegistry`（见「四.18 上下文压缩器」）。
 
 - `{{plugin_dir}}` 是 jinja2 模板变量，运行时渲染为插件目录绝对路径（见 `render_plugin_config_template`），**勿**写死绝对路径。
 - 除扩展点字段外的其余字段（`name`/`description`/`version`/`builtin`/`license`/`dependencies`/`capabilities`/`frontend`/自定义业务字段）会被隔离到全局配置的 `plugin_configs.<plugin_name>`，**不污染全局配置顶层、多个插件同名私有字段互不覆盖**。插件可通过 `get_plugin_config(plugin_name)` 读取自己的私有配置。
@@ -230,7 +234,7 @@ orchestration:
 - **与插件自身 `version` 区分**：`version` 是插件版本（安装时做版本比较），`api_version` 是接口协议版本（决定插件与 Jarvis 接口的兼容性）。
 - **兼容策略**：以主版本号（major）判断。插件声明的 major 不大于当前 Jarvis 支持的接口版本即兼容；声明更高 major 时 Jarvis **降级警告**（不拒绝加载），提示插件可能依赖未来接口能力。
 - **废弃流程**：废弃某扩展点字段时，Jarvis 在加载插件时打印 deprecation 警告，通知开发者迁移；字段本身仍保留（旧插件仍可加载），仅提示尽快迁移。
-- **覆盖范围**：config.yaml 扩展点（`tool_load_dirs`/`rules_load_dirs`/`orchestration`/`mcp`/`lsp`/`frontend` 等）、plugin/api.py 私有功能（`PUBLIC_FUNCTIONS` 白名单）、工具协议（`protocol_version`，见「工具（tools/）」）。`lsp` 扩展点由接口版本 `1.1` 引入（旧插件未声明 `api_version` 时按 `"1.0"` 处理，仍可正常加载，只是不识别 `lsp` 字段）。`event_callbacks` 扩展点同样由接口版本 `1.1` 引入。`platforms` 扩展点由接口版本 `1.1` 引入。`timer_actions` 扩展点同样由接口版本 `1.1` 引入。`audit` 扩展点同样由接口版本 `1.1` 引入。`message_types` 扩展点同样由接口版本 `1.1` 引入。`agent_types` 扩展点同样由接口版本 `1.1` 引入。`gateway` 扩展点同样由接口版本 `1.1` 引入。`tool_call_parsers` 扩展点由接口版本 `1.2` 引入。`tool_result_renderers` 扩展点由接口版本 `1.3` 引入。`prompt_segments` 扩展点由接口版本 `1.4` 引入。
+- **覆盖范围**：config.yaml 扩展点（`tool_load_dirs`/`rules_load_dirs`/`orchestration`/`mcp`/`lsp`/`frontend` 等）、plugin/api.py 私有功能（`PUBLIC_FUNCTIONS` 白名单）、工具协议（`protocol_version`，见「工具（tools/）」）。`lsp` 扩展点由接口版本 `1.1` 引入（旧插件未声明 `api_version` 时按 `"1.0"` 处理，仍可正常加载，只是不识别 `lsp` 字段）。`event_callbacks` 扩展点同样由接口版本 `1.1` 引入。`platforms` 扩展点由接口版本 `1.1` 引入。`timer_actions` 扩展点同样由接口版本 `1.1` 引入。`audit` 扩展点同样由接口版本 `1.1` 引入。`message_types` 扩展点同样由接口版本 `1.1` 引入。`agent_types` 扩展点同样由接口版本 `1.1` 引入。`gateway` 扩展点同样由接口版本 `1.1` 引入。`tool_call_parsers` 扩展点由接口版本 `1.2` 引入。`tool_result_renderers` 扩展点由接口版本 `1.3` 引入。`prompt_segments` 扩展点由接口版本 `1.4` 引入。`context_compressors` 扩展点由接口版本 `1.5` 引入。
 
 ### 扩展点声明表（Jarvis 内部开发者）
 > 本节面向**修改 Jarvis 本体**的开发者。写插件不需要读本节——插件作者只需在 `config.yaml` 声明字段。
@@ -997,7 +1001,78 @@ def register_prompt_segments():
 - **典型场景**：给 system prompt 追加插件专属能力说明、按当前工作目录注入项目约定、把插件维护的动态上下文拼到本轮消息前。
 **消费方式**：网关启动（`create_app`）时 `PromptSegmentRegistry.instance().load_plugin_segments()` 加载插件片段并注册撤销器；`PromptManager.build_system_prompt`（`system_prompt` 锚点）、`Agent._add_addon_prompt`（`user_prefix` / `user_suffix`）、`run_loop._augment_round_prompt`（`round_prefix`）在组装时调用 `_render_plugin_segments(anchor, ...)`。插件安装/卸载/启用/禁用时 `reload_plugin_segments()` 免重启重载；agent 会话内 `<plugin:插件名>` 手动加载同样生效。
 **卸载撤销**：插件卸载时，其注册的片段与自定义变量会从 `PromptSegmentRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件与非插件来源的片段不受影响。
-### 18. secret-guard 内置插件（模型交互敏感信息脱敏）
+### 18. 上下文压缩器（context_compressors/，可选，接口版本 1.5）
+插件可在 `config.yaml` 声明 `context_compressors`，以**声明式**方式提供上下文压缩策略，替换内置的压缩流程而无需修改内核代码（Issue #380）。
+```yaml
+context_compressors:
+  - "{{plugin_dir}}/compressors"
+```
+**为什么需要它**：内置压缩策略（`history_compressor.py`）把触发阈值、摘要 prompt、「先无模型修剪再摘要」的顺序都写死在代码里。不同模型上下文窗口差异巨大（32K / 128K / 200K / 1M），不同任务对「保留什么」的诉求也不同（代码任务要保留代码片段，对话任务要保留结论），插件此前只能整体接管 `before_model_call`，代价高且易与内置流程冲突。
+
+`context_compressors` 声明的是**目录列表**（路径用 `{{plugin_dir}}` 占位），目录内每个 `.py` 文件（跳过 `__init__.py`）按以下两种形式之一注册策略：
+
+**形式一：模块级 `STRATEGY` + `compress(messages, ctx)`**（单个策略）
+```python
+# compressors/keep_recent.py
+STRATEGY = {
+    "id": "keep_recent",             # 策略 ID（可选，缺省用文件名 stem）
+    "priority": 100,                 # 尝试顺序，小的先试（缺省 100）
+    "match": {"model": "gpt-*"},     # 可选：模型名 fnmatch 通配，缺省匹配全部
+    "trigger_ratio": 0.75,           # 可选：覆盖默认触发阈值（已用比例）
+    "description": "保留 system 与最近若干条消息",  # 可选
+}
+
+
+def compress(messages, ctx):
+    """返回压缩后的消息列表；返回 None 表示本策略不处理，交给下一个策略。"""
+    system = [m for m in messages if m.get("role") == "system"]
+    rest = [m for m in messages if m.get("role") != "system"]
+    kept = rest[-20:]
+    # 关键：不能切断工具调用与工具结果的配对
+    while kept and kept[0].get("role") == "tool":
+        kept.pop(0)
+    return system + kept
+```
+
+**形式二：`register_context_compressors()` 工厂**（返回 `(id, compress[, priority[, match[, trigger_ratio[, description]]]])` 元组列表，可一次注册多个策略）
+```python
+# compressors/multi.py
+def register_context_compressors():
+    return [
+        ("aggressive", _aggressive, 10, {"model": "deepseek*"}, 0.7, "激进修剪"),
+        ("conservative", _conservative, 200),
+    ]
+```
+
+**执行语义**：
+- **顺序**：策略按 `priority` **升序**依次尝试（同优先级按策略 ID 升序，保证确定性）。
+- **模型匹配**：`match.model` 用 `fnmatch` 通配（如 `deepseek*`、`gpt-*`），缺省/空表示匹配全部模型。
+- **生效规则**：**首个返回非 `None` 的策略生效**，其结果经 `model_instance.set_messages()` 写回历史，随后跳过内置压缩；全部返回 `None` 时走内置压缩流程。
+- **异常隔离**：策略抛异常、返回非 `list`、元素非 `dict` 或返回空列表时被隔离跳过（记录告警），不影响后续策略与主流程。
+- **向后兼容**：**未声明任何插件策略时，行为与引入本扩展点前完全一致**（触发阈值、压缩流程逐字符不变）。
+
+**`ctx` 字段**（`compress(messages, ctx)` 的第二个参数）：
+| 键 | 说明 |
+| --- | --- |
+| `agent` | 当前 Agent 实例 |
+| `model` | 平台模型实例 |
+| `model_name` | 当前模型名（字符串） |
+| `context_window` | 上下文窗口 token 数 |
+| `token_count` | 已用 token 数 |
+| `remaining_tokens` | 剩余 token 数 |
+| `used_ratio` | 已用比例（0~1） |
+| `trigger_reason` | 触发原因描述（如「Token限制触发」） |
+| `messages` | 当前消息列表（与第一个参数相同） |
+
+**触发阈值覆盖**：策略可声明 `trigger_ratio`（0 < ratio ≤ 1）覆盖内置默认的 **0.90**（已用比例达到该值即触发压缩）。`run_loop._resolve_compressor_trigger_ratio` 在计算触发条件前查询 `ContextCompressorRegistry.should_trigger(model_name, used_ratio)`，命中则用声明的阈值，否则沿用 0.90。
+
+**⚠ 重要约束**：压缩是**有损**操作，策略返回的消息列表必须合法——**工具调用（`tool_calls`）与对应的工具结果消息必须成对保留，不能被打断**，否则模型会因消息结构非法而报错。
+
+**消费方式**：网关启动（`create_app`）时 `ContextCompressorRegistry.instance().load_plugin_compressors()` 加载插件策略并注册撤销器；`run_loop.check_and_compress_context` 在压缩触发时先调用 `_apply_plugin_compression()` 尝试插件策略，未命中再走 `_adaptive_compression()` / `_summarize_and_clear_history()`。插件安装/卸载/启用/禁用时 `reload_plugin_compressors()` 免重启重载；agent 会话内 `<plugin:插件名>` 手动加载同样生效。
+
+**卸载撤销**：插件卸载时，其注册的策略会从 `ContextCompressorRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件的策略不受影响。
+
+### 19. secret-guard 内置插件（模型交互敏感信息脱敏）
 
 Jarvis 内置 `secret-guard` 插件（源码 `builtin/plugins/secret-guard/`），**默认开启、无需任何配置**，对 Agent 与模型之间的交互做敏感信息脱敏，防止 API 密钥、口令等凭据泄露给模型或写入会话历史：
 
