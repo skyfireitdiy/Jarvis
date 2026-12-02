@@ -169,7 +169,11 @@ function linkifyPlainTextSegment(text) {
 export function createFileLinkMarkedExtension() {
   return {
     renderer: {
-      // 行内代码：整体是文件路径时输出链接，否则维持原样
+      // 行内代码：整体是文件路径时输出链接，否则维持原样。
+      // 注意：返回 false 让 marked 走默认 codespan 渲染（由 marked 统一转义），
+      // 不能自己拼 `<code>${escapeHtml(raw)}</code>`——marked 会对返回的 HTML
+      // 再做一次实体转义，导致 `<wxid>` 变成 `&amp;lt;wxid&amp;gt;`（双重转义）。
+      // 返回 true 表示「已处理」，此时返回值不再被转义，因此链接 span 需自行转义。
       codespan(token) {
         const raw = String(token ?? '')
         const path = raw.trim()
@@ -179,7 +183,7 @@ export function createFileLinkMarkedExtension() {
             `title="点击在编辑器中打开">${escapeHtml(path)}</span>`
           )
         }
-        return `<code>${escapeHtml(raw)}</code>`
+        return false
       },
       // 纯文本 token：识别其中的路径并链接化（不改变其余文本）。
       // 注意：marked 会对 text token 的输出再做一次实体转义（escape），

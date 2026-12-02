@@ -186,4 +186,26 @@ describe('createFileLinkMarkedExtension', () => {
     expect(html).toContain('&lt;')
     expect(html).toContain('&amp;&amp;')
   })
+
+  // 回归：行内代码里的尖括号曾被双重转义（&amp;lt;），页面上直接看到字面 &lt;
+  it('行内代码中的尖括号只转义一次（不出现 &amp;lt;）', () => {
+    const html = render('影子库只有一个：`decrypted/<wxid>/shadow.db`（含 `messages` 等）。')
+    expect(html).toContain('<code>decrypted/&lt;wxid&gt;/shadow.db</code>')
+    expect(html).not.toContain('&amp;lt;')
+    expect(html).not.toContain('&amp;gt;')
+  })
+
+  it('行内代码中的 & 也只转义一次', () => {
+    const html = render('`a < b && c > d`')
+    expect(html).toContain('<code>a &lt; b &amp;&amp; c &gt; d</code>')
+    expect(html).not.toContain('&amp;lt;')
+    expect(html).not.toContain('&amp;amp;')
+  })
+
+  it('行内代码中的脚本标签仍被转义，不产生 XSS', () => {
+    const html = render('`<script>alert(1)</script>`')
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('&lt;script&gt;')
+    expect(html).not.toContain('&amp;lt;')
+  })
 })
