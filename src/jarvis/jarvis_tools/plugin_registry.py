@@ -48,6 +48,8 @@ class PluginRegistry:
         # 插件名 -> 输入源/输出源名集合（io_sources 扩展点）
         self._plugin_input_sources: Dict[str, Set[str]] = {}
         self._plugin_output_sources: Dict[str, Set[str]] = {}
+        # 插件名 -> 工具调用解析器名集合（tool_call_parsers 扩展点）
+        self._plugin_tool_call_parsers: Dict[str, Set[str]] = {}
         self._tool_revoker: Optional[Callable[[str], int]] = None
         self._rules_revoker: Optional[Callable[[str], int]] = None
         self._platform_revoker: Optional[Callable[[str], int]] = None
@@ -56,6 +58,7 @@ class PluginRegistry:
         self._message_type_revoker: Optional[Callable[[str], int]] = None
         self._agent_type_revoker: Optional[Callable[[str], int]] = None
         self._gateway_revoker: Optional[Callable[[str], int]] = None
+        self._tool_call_parser_revoker: Optional[Callable[[str], int]] = None
 
     @classmethod
     def instance(cls) -> "PluginRegistry":
@@ -130,6 +133,15 @@ class PluginRegistry:
         撤销器签名：revoker(plugin_name) -> 被撤销的路由+中间件数量。
         """
         self._gateway_revoker = revoker
+
+    def set_tool_call_parser_revoker(
+        self, revoker: Optional[Callable[[str], int]]
+    ) -> None:
+        """注册/清除全局工具调用解析器撤销器（由 ToolCallParserRegistry 注册）。
+
+        撤销器签名：revoker(plugin_name) -> 被撤销的解析器数量。
+        """
+        self._tool_call_parser_revoker = revoker
 
     # ------------------------------------------------------------------
     # 登记
@@ -373,6 +385,20 @@ class PluginRegistry:
             return
         self._plugin_output_sources.setdefault(plugin_name, set()).update(source_names)
 
+    def register_tool_call_parser(self, plugin_name: str, parser_name: str) -> None:
+        """登记插件注册的单个工具调用解析器（tool_call_parsers 扩展点）。"""
+        self._plugin_tool_call_parsers.setdefault(plugin_name, set()).add(parser_name)
+
+    def register_tool_call_parsers(
+        self, plugin_name: str, parser_names: List[str]
+    ) -> None:
+        """登记插件注册的一批工具调用解析器。"""
+        if not parser_names:
+            return
+        self._plugin_tool_call_parsers.setdefault(plugin_name, set()).update(
+            parser_names
+        )
+
     # ------------------------------------------------------------------
     # 查询
     # ------------------------------------------------------------------
@@ -460,6 +486,10 @@ class PluginRegistry:
         """返回插件登记的输出源名列表。"""
         return sorted(self._plugin_output_sources.get(plugin_name, set()))
 
+    def get_plugin_tool_call_parsers(self, plugin_name: str) -> List[str]:
+        """返回插件登记的工具调用解析器名列表（tool_call_parsers 扩展点）。"""
+        return sorted(self._plugin_tool_call_parsers.get(plugin_name, set()))
+
     def registered_plugins(self) -> List[str]:
         """返回已登记资源的插件名列表。"""
         return sorted(
@@ -475,6 +505,7 @@ class PluginRegistry:
             | set(self._plugin_gateway_middleware.keys())
             | set(self._plugin_input_sources.keys())
             | set(self._plugin_output_sources.keys())
+            | set(self._plugin_tool_call_parsers.keys())
         )
 
     # ------------------------------------------------------------------
@@ -529,6 +560,9 @@ class PluginRegistry:
         )
         input_sources = list(self._plugin_input_sources.pop(plugin_name, set()))
         output_sources = list(self._plugin_output_sources.pop(plugin_name, set()))
+        tool_call_parsers = list(
+            self._plugin_tool_call_parsers.pop(plugin_name, set())
+        )
         return {
             "tools": tools,
             "rules": rules,
@@ -542,6 +576,7 @@ class PluginRegistry:
             "gateway_middleware": gateway_middleware,
             "input_sources": input_sources,
             "output_sources": output_sources,
+            "tool_call_parsers": tool_call_parsers,
         }
 
     def clear_tools(self, plugin_name: str) -> None:
@@ -592,6 +627,10 @@ class PluginRegistry:
         """仅清理指定插件的输出源登记（不影响其它登记）。"""
         self._plugin_output_sources.pop(plugin_name, None)
 
+    def clear_tool_call_parsers(self, plugin_name: str) -> None:
+        """仅清理指定插件的工具调用解析器登记（不影响其它登记）。"""
+        self._plugin_tool_call_parsers.pop(plugin_name, None)
+
     def revoke_plugin(self, plugin_name: str) -> Dict[str, int]:
         """撤销指定插件注册的全部资源并实际执行卸载。
 
@@ -622,6 +661,7 @@ class PluginRegistry:
         gateway_middleware = self.get_plugin_gateway_middleware(plugin_name)
         input_sources = self.get_plugin_input_sources(plugin_name)
         output_sources = self.get_plugin_output_sources(plugin_name)
+        tool_call_parsers = self.get_plugin_tool_call_parsers(plugin_name)
         revoked_tools = 0
         revoked_rules = 0
         revoked_platforms = 0
@@ -672,6 +712,14 @@ class PluginRegistry:
                 revoked_gateway_routes = int(self._gateway_revoker(plugin_name))
             except Exception:
                 revoked_gateway_routes = 0
+        revoked_tool_call_parsers = 0
+        if tool_call_parsers and self._tool_call_parser_revoker is not None:
+            try:
+                revoked_tool_call_parsers = int(
+                    self._tool_call_parser_revoker(plugin_name)
+                )
+            except Exception:
+                revoked_tool_call_parsers = 0
         # 清理登记（撤销器内部也会清理，这里兜底）
         self.unregister_plugin(plugin_name)
         return {
@@ -687,6 +735,7 @@ class PluginRegistry:
             "gateway_middleware": revoked_gateway_middleware,
             "input_sources": len(input_sources),
             "output_sources": len(output_sources),
+            "tool_call_parsers": revoked_tool_call_parsers,
         }
 
     def has_plugin(self, plugin_name: str) -> bool:
@@ -704,6 +753,7 @@ class PluginRegistry:
             or plugin_name in self._plugin_gateway_middleware
             or plugin_name in self._plugin_input_sources
             or plugin_name in self._plugin_output_sources
+            or plugin_name in self._plugin_tool_call_parsers
         )
 
     def clear(self) -> None:
@@ -721,6 +771,7 @@ class PluginRegistry:
         self._plugin_gateway_middleware.clear()
         self._plugin_input_sources.clear()
         self._plugin_output_sources.clear()
+        self._plugin_tool_call_parsers.clear()
         self._tool_revoker = None
         self._rules_revoker = None
         self._platform_revoker = None
@@ -729,6 +780,7 @@ class PluginRegistry:
         self._message_type_revoker = None
         self._agent_type_revoker = None
         self._gateway_revoker = None
+        self._tool_call_parser_revoker = None
 
 
 __all__ = ["PluginRegistry"]

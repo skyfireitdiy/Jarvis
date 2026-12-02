@@ -1804,6 +1804,23 @@ class ToolRegistry(OutputHandlerProtocol):
         auto_completed = False
         ret: list = []
 
+        # 0. 插件工具调用解析器（tool_call_parsers 扩展点，Issue #377）
+        # 按优先级降序先于内置解析器执行；单个解析器异常已在注册表内隔离，
+        # 此处再兜一层，确保任何异常都不影响内置解析器与主流程。
+        # 未注册任何插件解析器时该步骤为 no-op，行为与引入扩展点前一致。
+        try:
+            from jarvis.jarvis_tools.tool_call_parsers import (
+                ToolCallParserRegistry,
+            )
+
+            ret.extend(ToolCallParserRegistry.instance().parse(content))
+        except Exception as e:
+            save_exception(
+                e,
+                module="jarvis_tools.registry",
+                function="_extract_tool_calls",
+            )
+
         # 1. 解析 <tool_call>工具名称 参数JSON 格式
         ret.extend(ToolRegistry._parse_tool_call_format(content))
 

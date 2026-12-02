@@ -1498,6 +1498,7 @@ _PLUGIN_EXTENSION_FIELDS = frozenset(
         "gateway",
         "input_sources",
         "output_sources",
+        "tool_call_parsers",
         "ENV",
     }
 )
@@ -1557,6 +1558,7 @@ _PLUGIN_EXTENSION_FIELD_API_VERSION = {
     "gateway": "1.1",
     "input_sources": "1.1",
     "output_sources": "1.1",
+    "tool_call_parsers": "1.2",
 }
 
 

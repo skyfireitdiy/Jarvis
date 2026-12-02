@@ -1860,6 +1860,27 @@ def get_plugin_timer_action_dirs() -> List[str]:
     ]
 
 
+def get_plugin_tool_call_parser_dirs() -> List[str]:
+    """获取插件声明的工具调用解析器实现目录（tool_call_parsers 扩展点）。
+
+    插件 config.yaml 通过 ``tool_call_parsers`` 字段声明自带的解析器实现目录
+    （目录内 .py 文件导出 ``parse_tool_calls(content) -> list[dict]`` 函数或
+    ``register_tool_call_parsers()`` 工厂，见
+    ``ToolCallParserRegistry.load_plugin_parsers``）：
+
+        tool_call_parsers:
+          - "{{plugin_dir}}/tool_call_parsers"
+
+    返回:
+        List[str]: 插件解析器目录绝对路径列表（已展开 ~ 与环境变量）
+    """
+    return [
+        os.path.expanduser(os.path.expandvars(str(p)))
+        for p in GLOBAL_CONFIG_DATA.get("tool_call_parsers", [])
+        if p
+    ]
+
+
 def get_plugin_audit_sink_dirs() -> List[str]:
     """获取插件声明的审计 sink 实现目录（audit 扩展点）。
 
