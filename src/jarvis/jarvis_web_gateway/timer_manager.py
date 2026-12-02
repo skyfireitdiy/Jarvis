@@ -6,6 +6,8 @@ from __future__ import annotations
 import heapq
 import json
 import logging
+import os
+import tempfile
 import threading
 import time
 import uuid
@@ -437,15 +439,37 @@ class TimerManager:
             logger.exception("Failed to load timer persistence file")
 
     def _persist_tasks_locked(self) -> None:
-        """将当前任务集合写入持久化文件。调用方需持有锁。"""
+        """将当前任务集合原子写入持久化文件。调用方需持有锁。
+
+        必须**原子写**：先写同目录临时文件，fsync 后用 ``os.replace`` 原子
+        替换目标文件。若直接 ``open(..., "w")`` 截断再 ``json.dump`` 分多次
+        写，读方（另一个进程 / 主线程）可能读到空文件或半截 JSON——后台工作
+        线程在任务到期时也会调用本方法，与读取方并发时该问题必然偶发。
+        """
         if not self._persist_enabled:
             return
+        tmp_path: Optional[str] = None
         try:
-            self.PERSISTENCE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            persist_file = self.PERSISTENCE_FILE
+            persist_file.parent.mkdir(parents=True, exist_ok=True)
             data = [
                 task.to_dict() for task in self._tasks.values() if not task.cancelled
             ]
-            with open(self.PERSISTENCE_FILE, "w", encoding="utf-8") as f:
+            # 临时文件必须与目标同目录，否则 os.replace 可能跨文件系统失败。
+            fd, tmp_path = tempfile.mkstemp(
+                prefix=persist_file.name + ".", suffix=".tmp", dir=str(persist_file.parent)
+            )
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, persist_file)
+            tmp_path = None
         except Exception:
             logger.exception("Failed to persist timer tasks")
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass

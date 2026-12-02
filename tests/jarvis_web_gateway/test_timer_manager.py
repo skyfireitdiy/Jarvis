@@ -397,3 +397,51 @@ def test_load_tasks_drops_unrestorable_task_from_file(
     finally:
         manager.shutdown()
 
+
+
+def test_persist_is_atomic_under_concurrent_reads(tmp_path, monkeypatch) -> None:
+    """持久化必须原子写：并发读取方永远不应读到空文件或半截 JSON。
+
+    回归背景：旧实现用 ``open(..., "w")`` 截断后分多次 ``json.dump``，
+    后台工作线程在任务到期时重写文件，与读取方并发时会偶发读到空字符串
+    （``JSONDecodeError: Expecting value: line 1 column 1``）。
+    """
+    persist_file = tmp_path / ".jarvis_timers.json"
+    manager = TimerManager(persist_enabled=True)
+    monkeypatch.setattr(type(manager), "PERSISTENCE_FILE", persist_file)
+    try:
+        # 先落一个初始文件，保证读取方有内容可读
+        manager.schedule_every(3600, lambda: None, metadata={"action": {}})
+        assert persist_file.exists()
+
+        stop = threading.Event()
+        errors: list = []
+
+        def reader() -> None:
+            while not stop.is_set():
+                try:
+                    content = persist_file.read_text(encoding="utf-8")
+                    json.loads(content)
+                except Exception as exc:  # noqa: BLE001 - 收集所有读失败
+                    errors.append(repr(exc))
+                    return
+
+        def writer() -> None:
+            while not stop.is_set():
+                with manager._condition:
+                    manager._persist_tasks_locked()
+
+        reader_thread = threading.Thread(target=reader, daemon=True)
+        writer_thread = threading.Thread(target=writer, daemon=True)
+        reader_thread.start()
+        writer_thread.start()
+        time.sleep(0.5)
+        stop.set()
+        reader_thread.join(timeout=2.0)
+        writer_thread.join(timeout=2.0)
+
+        assert errors == [], f"并发读取遇到非原子写入: {errors[:3]}"
+        # 最终文件必须是合法 JSON
+        json.loads(persist_file.read_text(encoding="utf-8"))
+    finally:
+        manager.shutdown()
