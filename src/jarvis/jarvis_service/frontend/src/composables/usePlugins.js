@@ -2,7 +2,7 @@
 //
 // 从 App.vue 的 <script setup> 中拆出（Issue #118 Step 8），保持行为完全一致：
 // - 状态：pluginExtensions / pluginAdminTabs / pluginSidebarViews / pluginToolPanels / pluginPaneViews
-//   / pluginContextMenuItems / pluginFileLinkHandlers
+//   / pluginContextMenuItems / pluginFileLinkHandlers / pluginMessageRenderers
 // - 标题映射：pluginSidebarTitle / pluginToolPanelTitle / pluginPaneTitle / WORKSPACE_SIDEBAR_TITLES / workspaceSidebarTitle
 // - 加载：loadPluginExtensionsForUi / resolvePluginExtensionComponent
 // - 判断：isPluginSidebarView / isPluginToolView / isPluginPaneView
@@ -37,6 +37,9 @@ export function usePlugins({
   // 文件路径右键菜单条目（file_link_menu_items 扩展点）：会话消息中右键文件路径时，
   // 按 match 条件（如扩展名）追加到右键菜单；点击后调用插件回调。
   const pluginFileLinkMenuItems = computed(() => pluginExtensions.value.filter(e => e.extType === 'file_link_menu_items'))
+  // 消息渲染器（message_renderers 扩展点）：按消息类型接管渲染。渲染结果由后端
+  // 插件渲染器生成并随消息 payload.html 下发，前端无需再调用；此处仅暴露声明清单。
+  const pluginMessageRenderers = computed(() => pluginExtensions.value.filter(e => e.extType === 'message_renderers'))
   // 动态侧边栏 view 的标题映射：view 名 = `plugin:${id}`
   function pluginSidebarTitle(view) {
     const ext = pluginSidebarViews.value.find(e => `plugin:${e.id}` === view)
@@ -184,6 +187,7 @@ export function usePlugins({
     pluginContextMenuItems,
     pluginFileLinkHandlers,
     pluginFileLinkMenuItems,
+    pluginMessageRenderers,
     pluginSidebarTitle,
     pluginToolPanelTitle,
     pluginPaneTitle,

@@ -334,6 +334,16 @@ EXTENSIONS: Tuple[PluginExtension, ...] = (
         loader="ContextCompressorRegistry",
         description="上下文压缩策略目录",
     ),
+    # ---------------- 目录类扩展点（1.6） ----------------
+    PluginExtension(
+        field="message_renderers",
+        api_version="1.6",
+        kind="dir",
+        registry="message_renderers",
+        revoker="message_renderer",
+        loader="MessageRendererRegistry",
+        description="消息渲染器目录",
+    ),
     # ---------------- 纯配置合并型字段（不登记、不撤销） ----------------
     PluginExtension(
         field="ENV",

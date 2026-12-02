@@ -306,6 +306,20 @@ describe('useMessage', () => {
       expect(html).toContain('language-python')
       expect(html).toContain('<pre')
     })
+    it('插件渲染器产出的 html 优先于内置渲染（message_renderers 扩展点）', () => {
+      const { api } = makeHarness()
+      const html = api.renderMessageHtml({
+        text: 'raw',
+        lang: 'markdown',
+        html: '<table><tr><td>插件表格</td></tr></table>',
+      })
+      expect(html).toBe('<table><tr><td>插件表格</td></tr></table>')
+    })
+    it('空 html 视为无效，回退内置渲染', () => {
+      const { api } = makeHarness()
+      const html = api.renderMessageHtml({ text: '# 标题', lang: 'markdown', html: '   ' })
+      expect(html).toContain('<h1')
+    })
     it('未知语言保持纯文本转义', () => {
       const { api } = makeHarness()
       const html = api.renderMessageHtml({ text: '# 不是标题', lang: 'unknown_lang' })
@@ -331,6 +345,28 @@ describe('useMessage', () => {
       expect(items[0].text).toBe('hello')
       expect(items[0].agent_id).toBe('agent-1')
       expect(items[0]._stableId).toBeTruthy()
+    })
+    it('插件渲染器产出的 html 随消息一起进入输出项（message_renderers 扩展点）', () => {
+      const { api, allOutputs } = makeHarness()
+      allOutputs.value.set('agent-1', [])
+      api.appendOutput(
+        {
+          text: 'raw',
+          output_type: 'stdout',
+          lang: 'text',
+          html: '<table><tr><td>插件表格</td></tr></table>',
+        },
+        'agent-1'
+      )
+      const items = allOutputs.value.get('agent-1')
+      expect(items[0].html).toBe('<table><tr><td>插件表格</td></tr></table>')
+    })
+    it('未命中插件渲染器时输出项 html 走内置渲染', () => {
+      const { api, allOutputs } = makeHarness()
+      allOutputs.value.set('agent-1', [])
+      api.appendOutput({ text: '# 标题', output_type: 'stdout', lang: 'markdown' }, 'agent-1')
+      const items = allOutputs.value.get('agent-1')
+      expect(items[0].html).toContain('<h1')
     })
     it('execution 消息按 execution_id 去重', () => {
       const { api, allOutputs } = makeHarness()
