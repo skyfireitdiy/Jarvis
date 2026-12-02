@@ -155,6 +155,9 @@ tool_load_dirs:
 # --- 工具结果渲染器扩展点（可选，声明插件自带的工具结果渲染器目录，见「四.16 工具结果渲染器（tool_result_renderers/）」）---
 # tool_result_renderers:
 #   - "{{plugin_dir}}/tool_result_renderers"
+# --- Prompt 片段扩展点（可选，声明插件自带的 prompt 片段目录，见「四.17 Prompt 片段（prompt_segments/）」）---
+# prompt_segments:
+#   - "{{plugin_dir}}/prompt_segments"
 # --- 编排流水线声明 ---
 orchestration:
   - name: "my-pipeline"
@@ -211,7 +214,7 @@ orchestration:
 
 **要点：**
 
-- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）；`tool_result_renderers` 声明的工具结果渲染器目录会在插件安装后自动注册到 `ToolResultRendererRegistry`（见「四.16 工具结果渲染器」）。
+- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）；`tool_result_renderers` 声明的工具结果渲染器目录会在插件安装后自动注册到 `ToolResultRendererRegistry`（见「四.16 工具结果渲染器」）；`prompt_segments` 声明的 prompt 片段目录会在插件安装后自动注册到 `PromptSegmentRegistry`（见「四.17 Prompt 片段」）。
 
 - `{{plugin_dir}}` 是 jinja2 模板变量，运行时渲染为插件目录绝对路径（见 `render_plugin_config_template`），**勿**写死绝对路径。
 - 除扩展点字段外的其余字段（`name`/`description`/`version`/`builtin`/`license`/`dependencies`/`capabilities`/`frontend`/自定义业务字段）会被隔离到全局配置的 `plugin_configs.<plugin_name>`，**不污染全局配置顶层、多个插件同名私有字段互不覆盖**。插件可通过 `get_plugin_config(plugin_name)` 读取自己的私有配置。
@@ -227,7 +230,7 @@ orchestration:
 - **与插件自身 `version` 区分**：`version` 是插件版本（安装时做版本比较），`api_version` 是接口协议版本（决定插件与 Jarvis 接口的兼容性）。
 - **兼容策略**：以主版本号（major）判断。插件声明的 major 不大于当前 Jarvis 支持的接口版本即兼容；声明更高 major 时 Jarvis **降级警告**（不拒绝加载），提示插件可能依赖未来接口能力。
 - **废弃流程**：废弃某扩展点字段时，Jarvis 在加载插件时打印 deprecation 警告，通知开发者迁移；字段本身仍保留（旧插件仍可加载），仅提示尽快迁移。
-- **覆盖范围**：config.yaml 扩展点（`tool_load_dirs`/`rules_load_dirs`/`orchestration`/`mcp`/`lsp`/`frontend` 等）、plugin/api.py 私有功能（`PUBLIC_FUNCTIONS` 白名单）、工具协议（`protocol_version`，见「工具（tools/）」）。`lsp` 扩展点由接口版本 `1.1` 引入（旧插件未声明 `api_version` 时按 `"1.0"` 处理，仍可正常加载，只是不识别 `lsp` 字段）。`event_callbacks` 扩展点同样由接口版本 `1.1` 引入。`platforms` 扩展点由接口版本 `1.1` 引入。`timer_actions` 扩展点同样由接口版本 `1.1` 引入。`audit` 扩展点同样由接口版本 `1.1` 引入。`message_types` 扩展点同样由接口版本 `1.1` 引入。`agent_types` 扩展点同样由接口版本 `1.1` 引入。`gateway` 扩展点同样由接口版本 `1.1` 引入。`tool_call_parsers` 扩展点由接口版本 `1.2` 引入。`tool_result_renderers` 扩展点由接口版本 `1.3` 引入。
+- **覆盖范围**：config.yaml 扩展点（`tool_load_dirs`/`rules_load_dirs`/`orchestration`/`mcp`/`lsp`/`frontend` 等）、plugin/api.py 私有功能（`PUBLIC_FUNCTIONS` 白名单）、工具协议（`protocol_version`，见「工具（tools/）」）。`lsp` 扩展点由接口版本 `1.1` 引入（旧插件未声明 `api_version` 时按 `"1.0"` 处理，仍可正常加载，只是不识别 `lsp` 字段）。`event_callbacks` 扩展点同样由接口版本 `1.1` 引入。`platforms` 扩展点由接口版本 `1.1` 引入。`timer_actions` 扩展点同样由接口版本 `1.1` 引入。`audit` 扩展点同样由接口版本 `1.1` 引入。`message_types` 扩展点同样由接口版本 `1.1` 引入。`agent_types` 扩展点同样由接口版本 `1.1` 引入。`gateway` 扩展点同样由接口版本 `1.1` 引入。`tool_call_parsers` 扩展点由接口版本 `1.2` 引入。`tool_result_renderers` 扩展点由接口版本 `1.3` 引入。`prompt_segments` 扩展点由接口版本 `1.4` 引入。
 
 ### 扩展点声明表（Jarvis 内部开发者）
 > 本节面向**修改 Jarvis 本体**的开发者。写插件不需要读本节——插件作者只需在 `config.yaml` 声明字段。
@@ -945,7 +948,56 @@ def register_tool_result_renderers():
 
 **卸载撤销**：插件卸载时，其注册的渲染器会从 `ToolResultRendererRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件与非插件来源的渲染器不受影响。
 
-### 17. secret-guard 内置插件（模型交互敏感信息脱敏）
+### 17. Prompt 片段（prompt_segments/，可选，接口版本 1.4）
+插件可在 `config.yaml` 声明 `prompt_segments`，以**声明式**方式参与 prompt 组装：注册「命名片段 + 插入锚点」，把插件自己的说明、上下文注入到 system prompt 或本轮消息中，而无需修改内核代码（Issue #379）。
+```yaml
+prompt_segments:
+  - "{{plugin_dir}}/prompt_segments"
+```
+`prompt_segments` 声明的是**目录列表**（路径用 `{{plugin_dir}}` 占位），目录内每个 `.py` 文件（跳过 `__init__.py`）按以下两种形式之一注册片段：
+**形式一：模块级 `SEGMENT` + `render(ctx)`**（单个片段）
+```python
+# prompt_segments/my_context.py
+SEGMENT = {
+    "id": "my_plugin_context",       # 片段 ID（可选，缺省用文件名 stem）
+    "anchor": "system_prompt",       # 锚点，见下表（缺省 system_prompt）
+    "priority": 100,                 # 同锚点内排序，小的在前（缺省 100）
+    "enabled": lambda ctx: True,     # 可选：按运行时条件启用
+    "description": "我的上下文说明",  # 可选
+}
+def render(ctx):
+    """返回要插入的文本；返回 None 表示本轮不插入。
+    ctx: {"agent", "anchor", "model", "messages", "tools", "variables"}
+    """
+    return "当前工作目录：{{cwd}}，模型：{{model}}"
+```
+**形式二：`register_prompt_segments()` 工厂**（返回 `(id, render[, anchor[, priority[, enabled[, description]]]])` 元组列表，可一次注册多个片段）
+```python
+# prompt_segments/multi.py
+def register_prompt_segments():
+    return [
+        ("seg_a", _render_a, "system_prompt", 10, None, "片段A"),
+        ("seg_b", _render_b, "user_suffix", 100),
+    ]
+```
+**锚点（`ANCHORS`）**：
+| 锚点 | 插入位置 |
+| --- | --- |
+| `system_prompt` | system prompt 末尾（每轮组装时生效） |
+| `user_prefix` | 本轮用户消息之前 |
+| `user_suffix` | 本轮用户消息之后 |
+| `round_prefix` | 本轮消息最前面（内置「当前时间」之后） |
+
+**变量插值**：片段渲染结果中的 `{{变量名}}` 由框架替换。内置变量：`cwd` / `model` / `date` / `time` / `llm_group` / `agent_name`；插件可在模块内实现 `register_prompt_variables()` 返回 `(name, getter)` 列表注册自定义变量（`getter(ctx) -> Any`）。未知变量原样保留，不做替换。
+**执行语义**：
+- **排序**：同锚点内按 `priority` **升序**（同优先级按片段 ID 升序，保证确定性）；片段间以空行（`\n\n`）连接。
+- **条件启用**：`enabled(ctx)` 返回假值时跳过该片段。
+- **异常隔离**：片段抛异常、返回非 `str` 或 `None` 时被隔离跳过，不影响其他片段与主流程。
+- **向后兼容**：**未声明任何插件片段时，行为与引入本扩展点前完全一致**（system prompt 逐字符不变）。
+- **典型场景**：给 system prompt 追加插件专属能力说明、按当前工作目录注入项目约定、把插件维护的动态上下文拼到本轮消息前。
+**消费方式**：网关启动（`create_app`）时 `PromptSegmentRegistry.instance().load_plugin_segments()` 加载插件片段并注册撤销器；`PromptManager.build_system_prompt`（`system_prompt` 锚点）、`Agent._add_addon_prompt`（`user_prefix` / `user_suffix`）、`run_loop._augment_round_prompt`（`round_prefix`）在组装时调用 `_render_plugin_segments(anchor, ...)`。插件安装/卸载/启用/禁用时 `reload_plugin_segments()` 免重启重载；agent 会话内 `<plugin:插件名>` 手动加载同样生效。
+**卸载撤销**：插件卸载时，其注册的片段与自定义变量会从 `PromptSegmentRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件与非插件来源的片段不受影响。
+### 18. secret-guard 内置插件（模型交互敏感信息脱敏）
 
 Jarvis 内置 `secret-guard` 插件（源码 `builtin/plugins/secret-guard/`），**默认开启、无需任何配置**，对 Agent 与模型之间的交互做敏感信息脱敏，防止 API 密钥、口令等凭据泄露给模型或写入会话历史：
 

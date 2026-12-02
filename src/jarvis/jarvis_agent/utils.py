@@ -1777,6 +1777,16 @@ def install_plugin(
             PrettyOutput.auto_print(
                 f"⚠ 重载插件工具结果渲染器失败（不影响主流程）: {e}"
             )
+        # 免重启重载插件 prompt 片段：使插件声明的 prompt_segments 立即注册到
+        # PromptSegmentRegistry。失败仅警告，不阻断安装。
+        try:
+            from jarvis.jarvis_agent.prompt_segments import PromptSegmentRegistry
+
+            PromptSegmentRegistry.instance().reload_plugin_segments()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件 prompt 片段失败（不影响主流程）: {e}"
+            )
 
         # 免重启重载插件审计扩展：使插件声明的审计事件类型与 sink 立即注册到
         # AuditSinkRegistry。失败仅警告，不阻断安装。
@@ -3007,6 +3017,16 @@ def uninstall_plugin(plugin_id: str) -> bool:
             PrettyOutput.auto_print(
                 f"⚠ 重载插件工具结果渲染器失败（不影响主流程）: {e}"
             )
+        # 免重启重载插件 prompt 片段：使卸载插件的 prompt_segments 从
+        # PromptSegmentRegistry 移除。失败仅警告，不阻断卸载。
+        try:
+            from jarvis.jarvis_agent.prompt_segments import PromptSegmentRegistry
+
+            PromptSegmentRegistry.instance().reload_plugin_segments()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件 prompt 片段失败（不影响主流程）: {e}"
+            )
 
         # 免重启重载插件审计扩展：使卸载插件的审计事件类型与 sink 从
         # AuditSinkRegistry 移除。失败仅警告，不阻断卸载。
@@ -3215,6 +3235,16 @@ def _reload_plugin_runtime() -> None:
     except Exception as e:
         PrettyOutput.auto_print(
             f"⚠ 重载插件工具结果渲染器失败（不影响主流程）: {e}"
+        )
+    # 免重启重载插件 prompt 片段：使插件变更后 prompt_segments 声明立即生效。
+    # 失败仅警告，不阻断主流程。
+    try:
+        from jarvis.jarvis_agent.prompt_segments import PromptSegmentRegistry
+
+        PromptSegmentRegistry.instance().reload_plugin_segments()
+    except Exception as e:
+        PrettyOutput.auto_print(
+            f"⚠ 重载插件 prompt 片段失败（不影响主流程）: {e}"
         )
     try:
         from jarvis.jarvis_audit.audit_plugins import AuditSinkRegistry

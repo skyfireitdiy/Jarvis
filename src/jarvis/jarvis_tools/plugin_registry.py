@@ -48,6 +48,7 @@ class PluginRegistry:
         "output_sources": "_plugin_output_sources",
         "tool_call_parsers": "_plugin_tool_call_parsers",
         "tool_result_renderers": "_plugin_tool_result_renderers",
+        "prompt_segments": "_plugin_prompt_segments",
     }
 
     # 撤销器标识 -> 撤销器持有属性名（由 EXTENSIONS 声明表的 revoker 字段引用）
@@ -62,6 +63,7 @@ class PluginRegistry:
         "gateway": "_gateway_revoker",
         "tool_call_parser": "_tool_call_parser_revoker",
         "tool_result_renderer": "_tool_result_renderer_revoker",
+        "prompt_segment": "_prompt_segment_revoker",
     }
 
     # 登记类别 -> revoke_plugin 返回值中的键名（保持既有契约不变）
@@ -78,6 +80,7 @@ class PluginRegistry:
         "output_sources": "output_sources",
         "tool_call_parsers": "tool_call_parsers",
         "tool_result_renderers": "tool_result_renderers",
+        "prompt_segments": "prompt_segments",
     }
 
     @classmethod
@@ -113,6 +116,8 @@ class PluginRegistry:
         self._plugin_tool_call_parsers: Dict[str, Set[str]] = {}
         # 插件名 -> 工具结果渲染器名集合（tool_result_renderers 扩展点）
         self._plugin_tool_result_renderers: Dict[str, Set[str]] = {}
+        # 插件名 -> prompt 片段 ID 集合（prompt_segments 扩展点）
+        self._plugin_prompt_segments: Dict[str, Set[str]] = {}
         self._tool_revoker: Optional[Callable[[str], int]] = None
         self._rules_revoker: Optional[Callable[[str], int]] = None
         self._platform_revoker: Optional[Callable[[str], int]] = None
@@ -123,6 +128,7 @@ class PluginRegistry:
         self._gateway_revoker: Optional[Callable[[str], int]] = None
         self._tool_call_parser_revoker: Optional[Callable[[str], int]] = None
         self._tool_result_renderer_revoker: Optional[Callable[[str], int]] = None
+        self._prompt_segment_revoker: Optional[Callable[[str], int]] = None
 
     @classmethod
     def instance(cls) -> "PluginRegistry":
@@ -215,6 +221,15 @@ class PluginRegistry:
         撤销器签名：revoker(plugin_name) -> 被撤销的渲染器数量。
         """
         self._tool_result_renderer_revoker = revoker
+
+    def set_prompt_segment_revoker(
+        self, revoker: Optional[Callable[[str], int]]
+    ) -> None:
+        """注册/清除全局 prompt 片段撤销器（由 PromptSegmentRegistry 注册）。
+
+        撤销器签名：revoker(plugin_name) -> 被撤销的片段数量。
+        """
+        self._prompt_segment_revoker = revoker
 
     # ------------------------------------------------------------------
     # 登记
@@ -490,6 +505,20 @@ class PluginRegistry:
             renderer_names
         )
 
+    def register_prompt_segment(self, plugin_name: str, segment_id: str) -> None:
+        """登记插件注册的单个 prompt 片段（prompt_segments 扩展点）。"""
+        self._plugin_prompt_segments.setdefault(plugin_name, set()).add(segment_id)
+
+    def register_prompt_segments(
+        self, plugin_name: str, segment_ids: List[str]
+    ) -> None:
+        """登记插件注册的一批 prompt 片段。"""
+        if not segment_ids:
+            return
+        self._plugin_prompt_segments.setdefault(plugin_name, set()).update(
+            segment_ids
+        )
+
     # ------------------------------------------------------------------
     # 声明表驱动的统一登记（Issue #384）
     # ------------------------------------------------------------------
@@ -621,6 +650,10 @@ class PluginRegistry:
         """返回插件登记的工具结果渲染器名列表（tool_result_renderers 扩展点）。"""
         return sorted(self._plugin_tool_result_renderers.get(plugin_name, set()))
 
+    def get_plugin_prompt_segments(self, plugin_name: str) -> List[str]:
+        """返回插件登记的 prompt 片段 ID 列表（prompt_segments 扩展点）。"""
+        return sorted(self._plugin_prompt_segments.get(plugin_name, set()))
+
     def registered_plugins(self) -> List[str]:
         """返回已登记资源的插件名列表。"""
         return sorted(
@@ -638,6 +671,7 @@ class PluginRegistry:
             | set(self._plugin_output_sources.keys())
             | set(self._plugin_tool_call_parsers.keys())
             | set(self._plugin_tool_result_renderers.keys())
+            | set(self._plugin_prompt_segments.keys())
         )
 
     # ------------------------------------------------------------------
@@ -698,6 +732,7 @@ class PluginRegistry:
         tool_result_renderers = list(
             self._plugin_tool_result_renderers.pop(plugin_name, set())
         )
+        prompt_segments = list(self._plugin_prompt_segments.pop(plugin_name, set()))
         return {
             "tools": tools,
             "rules": rules,
@@ -713,6 +748,7 @@ class PluginRegistry:
             "output_sources": output_sources,
             "tool_call_parsers": tool_call_parsers,
             "tool_result_renderers": tool_result_renderers,
+            "prompt_segments": prompt_segments,
         }
 
     def clear_tools(self, plugin_name: str) -> None:
@@ -771,6 +807,10 @@ class PluginRegistry:
         """仅清理指定插件的工具结果渲染器登记（不影响其它登记）。"""
         self._plugin_tool_result_renderers.pop(plugin_name, None)
 
+    def clear_prompt_segments(self, plugin_name: str) -> None:
+        """仅清理指定插件的 prompt 片段登记（不影响其它登记）。"""
+        self._plugin_prompt_segments.pop(plugin_name, None)
+
     def revoke_plugin(self, plugin_name: str) -> Dict[str, int]:
         """撤销指定插件注册的全部资源并实际执行卸载。
 
@@ -790,7 +830,7 @@ class PluginRegistry:
             ``audit_sinks`` / ``audit_event_types`` / ``message_types`` /
             ``agent_types`` / ``gateway_routes`` / ``gateway_middleware`` /
             ``input_sources`` / ``output_sources`` / ``tool_call_parsers`` /
-            ``tool_result_renderers``，
+            ``tool_result_renderers`` / ``prompt_segments``，
             值为被撤销（或清理）的数量。
         """
         from jarvis.jarvis_utils.plugin_extensions import EXTENSIONS
@@ -861,6 +901,7 @@ class PluginRegistry:
             "output_sources",
             "tool_call_parsers",
             "tool_result_renderers",
+            "prompt_segments",
         ):
             result.setdefault(key, 0)
         return result
@@ -882,6 +923,7 @@ class PluginRegistry:
             or plugin_name in self._plugin_output_sources
             or plugin_name in self._plugin_tool_call_parsers
             or plugin_name in self._plugin_tool_result_renderers
+            or plugin_name in self._plugin_prompt_segments
         )
 
     def clear(self) -> None:
@@ -901,6 +943,7 @@ class PluginRegistry:
         self._plugin_output_sources.clear()
         self._plugin_tool_call_parsers.clear()
         self._plugin_tool_result_renderers.clear()
+        self._plugin_prompt_segments.clear()
         self._tool_revoker = None
         self._rules_revoker = None
         self._platform_revoker = None
@@ -911,6 +954,7 @@ class PluginRegistry:
         self._gateway_revoker = None
         self._tool_call_parser_revoker = None
         self._tool_result_renderer_revoker = None
+        self._prompt_segment_revoker = None
 
 
 __all__ = ["PluginRegistry"]

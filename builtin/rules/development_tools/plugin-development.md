@@ -89,6 +89,9 @@ orchestration:
 # --- 工具结果渲染器扩展点（可选，接口版本 1.3，见「10. 工具结果渲染器」）---
 # tool_result_renderers:
 #   - "{% raw %}{{plugin_dir}}{% endraw %}/tool_result_renderers"
+# --- Prompt 片段扩展点（可选，接口版本 1.4，见「11. Prompt 片段」）---
+# prompt_segments:
+#   - "{% raw %}{{plugin_dir}}{% endraw %}/prompt_segments"
 # --- 依赖声明（可选，三类：plugins/python/commands）---
 # dependencies:
 #   plugins:
@@ -350,6 +353,40 @@ def register_tool_result_renderers():
 - **与 sanitizer 的关系**：渲染结果仍走 `_compress_output`、追加 `<execution_time>`、超长输出落盘；`tool_output_sanitizer` 在**渲染之后**执行，清洗最终文本。
 - **撤销可逆**：`revoke_plugin` 返回 `tool_result_renderers` 撤销数量，只移除该插件的渲染器。
 **消费与重载**：原生协议（`execute_native_tool_call`）与文本协议（`handle_tool_calls`）统一经 `ToolRegistry._render_tool_output` 调用；网关启动时 `load_plugin_renderers()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_renderers()` 免重启生效。
+### 11. Prompt 片段（prompt_segments/，可选，接口版本 1.4）
+插件可在 config.yaml 声明 `prompt_segments`，以**声明式**方式参与 prompt 组装：注册「命名片段 + 插入锚点」，把插件说明/动态上下文注入 system prompt 或本轮消息，无需改内核（Issue #379）。安装后自动注册进 `PromptSegmentRegistry`，卸载后精确撤销。
+```yaml
+prompt_segments:
+  - "{% raw %}{{plugin_dir}}{% endraw %}/prompt_segments"
+```
+**片段文件约定**：目录内每个 `.py`（跳过 `__init__.py`）按以下两种形式之一注册，任一命中即注册：
+```python
+# 形式一：模块级 SEGMENT + render(ctx)
+SEGMENT = {
+    "id": "my_plugin_context",     # 片段 ID（缺省用文件名 stem）
+    "anchor": "system_prompt",     # 锚点，见下表（缺省 system_prompt）
+    "priority": 100,               # 同锚点内排序，小的在前（缺省 100）
+    "enabled": lambda ctx: True,   # 可选：按运行时条件启用
+    "description": "说明",          # 可选
+}
+def render(ctx):
+    """返回要插入的文本；返回 None 表示本轮不插入。
+    ctx: {"agent", "anchor", "model", "messages", "tools", "variables"}
+    """
+    return "当前工作目录：{% raw %}{{cwd}}{% endraw %}"
+# 形式二：工厂函数（单文件注册多个片段）
+def register_prompt_segments():
+    return [("seg_a", _render_a, "system_prompt", 10), ("seg_b", _render_b, "user_suffix", 100)]
+```
+**锚点**：`system_prompt`（system prompt 末尾）/ `user_prefix`（本轮用户消息之前）/ `user_suffix`（本轮用户消息之后）/ `round_prefix`（本轮消息最前面，内置「当前时间」之后）。
+**变量插值**：渲染结果中的 `{% raw %}{{变量名}}{% endraw %}` 由框架替换，内置 `cwd`/`model`/`date`/`time`/`llm_group`/`agent_name`；插件可实现 `register_prompt_variables()` 返回 `(name, getter)` 列表注册自定义变量；未知变量原样保留。
+**执行语义**：
+- **排序**：同锚点内按 `priority` 升序（同优先级按片段 ID 升序）；片段间以空行连接。
+- **条件启用**：`enabled(ctx)` 返回假值跳过。
+- **异常隔离**：片段抛异常、返回非 `str`/`None` 时记录告警并跳过，不影响其他片段与主流程。
+- **向后兼容**：**未声明插件片段时行为与引入前完全一致**（system prompt 逐字符不变）。
+- **撤销可逆**：`revoke_plugin` 返回 `prompt_segments` 撤销数量，只移除该插件的片段与变量。
+**消费与重载**：`PromptManager.build_system_prompt`（`system_prompt`）、`Agent._add_addon_prompt`（`user_prefix`/`user_suffix`）、`run_loop._augment_round_prompt`（`round_prefix`）在组装时调用 `_render_plugin_segments(anchor, ...)`；网关启动时 `load_plugin_segments()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_segments()` 免重启生效。
 
 **消费与重载**：`ToolRegistry._extract_tool_calls` 解析入口最先调用 `ToolCallParserRegistry.instance().parse(content)`；网关启动时 `load_plugin_parsers()` 并注册撤销器，插件安装/卸载/启用/禁用时 `reload_plugin_parsers()` 免重启生效。
 
@@ -456,5 +493,6 @@ config.yaml 的 `dependencies` 字段支持三类（见 `_check_dependencies`）
 - 扩展点目录读取：`src/jarvis/jarvis_utils/config.py`（`get_tool_load_dirs`/`get_rules_load_dirs`/`get_agent_definition_dirs`/`get_plugin_orchestrations`/`get_plugin_tool_call_parser_dirs`）
 - 工具调用解析器注册表：`src/jarvis/jarvis_tools/tool_call_parsers.py`（`ToolCallParserRegistry`），消费点 `src/jarvis/jarvis_tools/registry.py`（`_extract_tool_calls`）
 - LSP 配置读取：`src/jarvis/jarvis_lsp/config.py`（`LSPConfigReader`，读取全局 `lsp.languages`）
+- Prompt 片段注册表：`src/jarvis/jarvis_agent/prompt_segments.py`（`PromptSegmentRegistry`），消费点 `src/jarvis/jarvis_agent/prompt_manager.py`（`build_system_prompt`）/`src/jarvis/jarvis_agent/__init__.py`（`_add_addon_prompt`）/`src/jarvis/jarvis_agent/run_loop.py`（`_augment_round_prompt`）
 - 前端扩展加载：`src/jarvis/jarvis_service/frontend/src/pluginExtensions.js`
 - CLI 命令：`src/jarvis/jarvis_agent/jarvis.py`

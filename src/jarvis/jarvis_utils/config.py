@@ -1365,6 +1365,7 @@ def get_plugin_hook_dirs(plugin_name: str) -> Dict[str, Any]:
         "output_sources",
         "tool_call_parsers",
         "tool_result_renderers",
+        "prompt_segments",
     )
     for field in dir_fields:
         value = config.get(field)
@@ -1898,6 +1899,27 @@ def get_plugin_tool_result_renderer_dirs() -> List[str]:
     return [
         os.path.expanduser(os.path.expandvars(str(p)))
         for p in GLOBAL_CONFIG_DATA.get("tool_result_renderers", [])
+        if p
+    ]
+
+
+def get_plugin_prompt_segment_dirs() -> List[str]:
+    """获取插件声明的 prompt 片段实现目录（prompt_segments 扩展点）。
+
+    插件 config.yaml 通过 ``prompt_segments`` 字段声明自带的 prompt 片段目录
+    （目录内 .py 文件导出 ``SEGMENT`` 字典与 ``render(ctx) -> str | None`` 函数，
+    或 ``register_prompt_segments()`` 工厂，见
+    ``PromptSegmentRegistry.load_plugin_segments``）：
+
+        prompt_segments:
+          - "{{plugin_dir}}/prompt_segments"
+
+    返回:
+        List[str]: 插件 prompt 片段目录绝对路径列表（已展开 ~ 与环境变量）
+    """
+    return [
+        os.path.expanduser(os.path.expandvars(str(p)))
+        for p in GLOBAL_CONFIG_DATA.get("prompt_segments", [])
         if p
     ]
 

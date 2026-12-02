@@ -2611,6 +2611,25 @@ def create_app(
         )
         pass
 
+    # 加载插件声明的 prompt 片段（prompt_segments 扩展点，Issue #379）。
+    # 片段在 agent 进程内由 PromptManager / run_loop 在 prompt 组装时消费。
+    try:
+        from jarvis.jarvis_agent.prompt_segments import PromptSegmentRegistry
+        from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+
+        prompt_segment_registry = PromptSegmentRegistry.instance()
+        prompt_segment_registry.load_plugin_segments()
+        PluginRegistry.instance().set_prompt_segment_revoker(
+            prompt_segment_registry.unregister_segments_by_plugin
+        )
+    except Exception as e:
+        save_exception(
+            e,
+            module="jarvis_web_gateway.app",
+            function="_build_callback_from_metadata",
+        )
+        pass
+
     # 插件扩展点声明表自检（Issue #384）：校验 EXTENSIONS 声明表与
     # PluginRegistry 的登记类别/撤销器标识是否一致。声明了 registry 却没有
     # 对应 revoker 会导致「卸载时撤不掉」的静默资源泄漏，因此此处 fail loud。
