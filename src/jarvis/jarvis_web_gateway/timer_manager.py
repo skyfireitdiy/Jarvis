@@ -273,6 +273,9 @@ class TimerManager:
             metadata=metadata,
             task_id=task_id,
             persist=False,
+            # 必须回传 builtin：内置任务不出现在前端列表、用户无法删除。
+            # 若恢复时丢失该标记，内置任务会「泄漏」到前端定时任务界面。
+            builtin=bool(task_data.get("builtin", False)),
         )
 
     def _schedule_task(
@@ -405,19 +408,29 @@ class TimerManager:
                 return
 
             restored = False
+            dropped = False
             for task_data in data:
                 if not isinstance(task_data, dict):
+                    dropped = True
                     continue
                 try:
                     self.restore_task(task_data)
                     restored = True
                 except Exception:
-                    logger.exception(
-                        "Failed to restore timer task: %s",
+                    # 无法恢复的任务（如内置任务没有可序列化的 action 元数据）
+                    # 需要从持久化文件中剔除，否则每次启动都会重复报错。
+                    dropped = True
+                    logger.warning(
+                        "Dropping unrestorable timer task: %s (%s)",
                         task_data.get("task_id"),
+                        task_data.get("builtin") and "builtin" or "user",
+                    )
+                    logger.debug(
+                        "Timer task restore failure detail",
+                        exc_info=True,
                     )
 
-            if restored:
+            if restored or dropped:
                 with self._condition:
                     self._persist_tasks_locked()
         except Exception:

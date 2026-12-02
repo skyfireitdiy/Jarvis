@@ -282,3 +282,118 @@ def test_schedule_every_persist_true_writes_file(tmp_path, monkeypatch) -> None:
         assert len(loaded) == 1
     finally:
         manager.shutdown()
+
+
+def test_restore_task_preserves_builtin_flag() -> None:
+    """恢复任务时必须保留 builtin 标记。
+
+    内置任务不出现在前端定时任务列表（list_tasks 过滤）。若恢复时丢失该标记，
+    内置任务会「泄漏」到前端界面，用户还可能误删。
+    """
+
+    def factory(metadata):
+        return lambda: None
+
+    manager = TimerManager(task_factory=factory)
+    try:
+        task_id = manager.restore_task(
+            {
+                "task_id": "builtin-task-1",
+                "run_at": "2026-10-03T09:00:00",
+                "cron_expr": "0 9 * * *",
+                "interval_seconds": None,
+                "builtin": True,
+                "metadata": {"action": {"type": "run_shell_command", "params": {}}},
+            }
+        )
+        info = manager.get_task(task_id)
+        assert info is not None
+        assert info["builtin"] is True
+        # 内置任务不出现在前端列表
+        assert manager.list_tasks() == []
+    finally:
+        manager.shutdown()
+
+
+def test_restore_task_defaults_builtin_false() -> None:
+    """旧持久化数据没有 builtin 字段时，按普通任务恢复（向后兼容）。"""
+
+    def factory(metadata):
+        return lambda: None
+
+    manager = TimerManager(task_factory=factory)
+    try:
+        task_id = manager.restore_task(
+            {
+                "task_id": "legacy-task-1",
+                "run_at": "2026-10-03T09:00:00",
+                "cron_expr": "0 9 * * *",
+                "interval_seconds": None,
+                "metadata": {"action": {"type": "run_shell_command", "params": {}}},
+            }
+        )
+        info = manager.get_task(task_id)
+        assert info is not None
+        assert info["builtin"] is False
+        assert [t["task_id"] for t in manager.list_tasks()] == ["legacy-task-1"]
+    finally:
+        manager.shutdown()
+
+
+def test_load_tasks_drops_unrestorable_task_from_file(
+    tmp_path, monkeypatch
+) -> None:
+    """无法恢复的任务（如内置任务缺 action 元数据）应从持久化文件中剔除。
+
+    否则每次启动都会重复报错，且该条目永久残留。
+    """
+
+    def factory(metadata):
+        action = metadata.get("action")
+        if not isinstance(action, dict):
+            raise ValueError("Persisted timer metadata.action must be an object")
+        return lambda: None
+
+    persist_file = tmp_path / ".jarvis_timers.json"
+    persist_file.write_text(
+        json.dumps(
+            [
+                {
+                    "task_id": "broken-builtin",
+                    "run_at": "2026-12-02T10:38:44.710776",
+                    "interval_seconds": 3600,
+                    "cron_expr": None,
+                    "is_recurring": True,
+                    "cancelled": False,
+                    "builtin": True,
+                    "metadata": {},
+                },
+                {
+                    "task_id": "good-task",
+                    "run_at": "2026-12-02T10:38:44.710776",
+                    "interval_seconds": 3600,
+                    "cron_expr": None,
+                    "is_recurring": True,
+                    "cancelled": False,
+                    "builtin": False,
+                    "metadata": {
+                        "action": {"type": "run_shell_command", "params": {}}
+                    },
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    manager = TimerManager(task_factory=factory, persist_enabled=True)
+    monkeypatch.setattr(type(manager), "PERSISTENCE_FILE", persist_file)
+    try:
+        manager.load_persisted_tasks()
+        # 可恢复的任务被加载
+        assert [t["task_id"] for t in manager.list_tasks()] == ["good-task"]
+        # 不可恢复的任务已从文件中剔除，不会在下次启动重复报错
+        remaining = json.loads(persist_file.read_text(encoding="utf-8"))
+        assert [t["task_id"] for t in remaining] == ["good-task"]
+    finally:
+        manager.shutdown()
+
