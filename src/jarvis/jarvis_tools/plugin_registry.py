@@ -25,9 +25,67 @@ class PluginRegistry:
 
     同时持有全局撤销器（由 ToolRegistry / RulesManager 实例注册），
     revoke_plugin 据此实际执行卸载。
+
+    登记类别与撤销器的「事实来源」是 ``jarvis_utils/plugin_extensions.py`` 的
+    ``EXTENSIONS`` 声明表（Issue #384）：``REGISTRY_KINDS`` / ``REVOKER_IDS``
+    由该表派生，``register_extension`` 与 ``revoke_plugin`` 按表驱动，
+    新增扩展点无需再改本类的撤销逻辑。
     """
 
     _instance: Optional["PluginRegistry"] = None
+
+    # 登记类别 -> 内部登记容器属性名（由 EXTENSIONS 声明表的 registry 字段引用）
+    _REGISTRY_STORAGE: Dict[str, str] = {
+        "tools": "_plugin_tools",
+        "rules": "_plugin_rules",
+        "platforms": "_plugin_platforms",
+        "timer_actions": "_plugin_timer_actions",
+        "audit": "_plugin_audit_sinks",
+        "message_types": "_plugin_message_types",
+        "agent_types": "_plugin_agent_types",
+        "gateway": "_plugin_gateway_routes",
+        "input_sources": "_plugin_input_sources",
+        "output_sources": "_plugin_output_sources",
+        "tool_call_parsers": "_plugin_tool_call_parsers",
+    }
+
+    # 撤销器标识 -> 撤销器持有属性名（由 EXTENSIONS 声明表的 revoker 字段引用）
+    _REVOKER_STORAGE: Dict[str, str] = {
+        "tool": "_tool_revoker",
+        "rules": "_rules_revoker",
+        "platform": "_platform_revoker",
+        "timer_action": "_timer_action_revoker",
+        "audit": "_audit_revoker",
+        "message_type": "_message_type_revoker",
+        "agent_type": "_agent_type_revoker",
+        "gateway": "_gateway_revoker",
+        "tool_call_parser": "_tool_call_parser_revoker",
+    }
+
+    # 登记类别 -> revoke_plugin 返回值中的键名（保持既有契约不变）
+    _REVOKE_RESULT_KEY: Dict[str, str] = {
+        "tools": "tools",
+        "rules": "rules",
+        "platforms": "platforms",
+        "timer_actions": "timer_actions",
+        "audit": "audit_sinks",
+        "message_types": "message_types",
+        "agent_types": "agent_types",
+        "gateway": "gateway_routes",
+        "input_sources": "input_sources",
+        "output_sources": "output_sources",
+        "tool_call_parsers": "tool_call_parsers",
+    }
+
+    @classmethod
+    def known_registry_kinds(cls) -> Set[str]:
+        """已知登记类别集合（供声明表自检）。"""
+        return set(cls._REGISTRY_STORAGE)
+
+    @classmethod
+    def known_revoker_ids(cls) -> Set[str]:
+        """已知撤销器标识集合（供声明表自检）。"""
+        return set(cls._REVOKER_STORAGE)
 
     def __init__(self) -> None:
         self._plugin_tools: Dict[str, Set[str]] = {}
@@ -400,6 +458,42 @@ class PluginRegistry:
         )
 
     # ------------------------------------------------------------------
+    # 声明表驱动的统一登记（Issue #384）
+    # ------------------------------------------------------------------
+    def register_extension(
+        self, plugin_name: str, registry_kind: str, names: List[str]
+    ) -> None:
+        """按声明表的登记类别统一登记插件资源。
+
+        这是 ``register_tool`` / ``register_platform`` 等专用方法的通用入口，
+        由 ``jarvis_utils/plugin_extensions.py`` 的 ``EXTENSIONS`` 声明表驱动，
+        新增扩展点时无需再为本类添加登记逻辑。
+
+        参数:
+            plugin_name: 插件名
+            registry_kind: 登记类别（见 ``_REGISTRY_STORAGE``，如 ``tools``）
+            names: 资源名列表（如工具名 / 平台名）
+
+        异常:
+            ValueError: 登记类别未知（fail loud，避免静默丢弃登记导致资源泄漏）
+        """
+        attr = self._REGISTRY_STORAGE.get(registry_kind)
+        if attr is None:
+            raise ValueError(
+                f"未知的插件扩展点登记类别: {registry_kind}；"
+                f"已知类别: {sorted(self._REGISTRY_STORAGE)}"
+            )
+        if not names:
+            return
+        storage = getattr(self, attr)
+        if isinstance(storage, dict):
+            # 结构化登记（agent_types / gateway 等）：值由专用 register_* 写入，
+            # 此处仅保证插件键存在，不覆盖已有条目。
+            storage.setdefault(plugin_name, {})
+        else:
+            storage.setdefault(plugin_name, set()).update(names)
+
+    # ------------------------------------------------------------------
     # 查询
     # ------------------------------------------------------------------
     def get_plugin_tools(self, plugin_name: str) -> List[str]:
@@ -636,107 +730,92 @@ class PluginRegistry:
 
         通过已注册的全局撤销器（ToolRegistry / RulesManager / PlatformRegistry
         / TimerActionRegistry / AuditSinkRegistry / MessageTypeRegistry /
-        AgentTypeRegistry / GatewayExtensionRegistry 实例）
-        实际移除该插件注册的工具、规则、平台、定时动作、审计扩展、自定义消息
-        类型、Agent 类型与网关路由/中间件，并清理登记。
+        AgentTypeRegistry / GatewayExtensionRegistry / ToolCallParserRegistry
+        实例）实际移除该插件注册的资源，并清理登记。
+
+        撤销流程由 ``jarvis_utils/plugin_extensions.py`` 的 ``EXTENSIONS``
+        声明表驱动（Issue #384）：遍历声明表中每个带 ``registry`` 的扩展点，
+        取出其登记的资源名，调用对应撤销器（``revoker``），再清理登记。
+        新增扩展点无需修改本方法。
 
         返回:
-            {"tools": int, "rules": int, "platforms": int,
-             "timer_actions": int, "audit_sinks": int,
-             "audit_event_types": int, "message_types": int,
-             "agent_types": int, "gateway_routes": int,
-             "gateway_middleware": int}：被撤销的工具数、
-            规则数、平台数、定时动作数、审计 sink 数、自定义审计事件类型数、
-            自定义消息类型数、Agent 类型数与网关路由/中间件数。
+            字典，键名与既有契约保持一致：
+            ``tools`` / ``rules`` / ``platforms`` / ``timer_actions`` /
+            ``audit_sinks`` / ``audit_event_types`` / ``message_types`` /
+            ``agent_types`` / ``gateway_routes`` / ``gateway_middleware`` /
+            ``input_sources`` / ``output_sources`` / ``tool_call_parsers``，
+            值为被撤销（或清理）的数量。
         """
-        tools = self.get_plugin_tools(plugin_name)
-        rules = self.get_plugin_rules(plugin_name)
-        platforms = self.get_plugin_platforms(plugin_name)
-        timer_actions = self.get_plugin_timer_actions(plugin_name)
-        audit_sinks = self.get_plugin_audit_sinks(plugin_name)
-        audit_event_types = self.get_plugin_audit_event_types(plugin_name)
-        message_types = self.get_plugin_message_types(plugin_name)
-        agent_types = self.get_plugin_agent_types(plugin_name)
-        gateway_routes = self.get_plugin_gateway_routes(plugin_name)
-        gateway_middleware = self.get_plugin_gateway_middleware(plugin_name)
-        input_sources = self.get_plugin_input_sources(plugin_name)
-        output_sources = self.get_plugin_output_sources(plugin_name)
-        tool_call_parsers = self.get_plugin_tool_call_parsers(plugin_name)
-        revoked_tools = 0
-        revoked_rules = 0
-        revoked_platforms = 0
-        revoked_timer_actions = 0
-        revoked_audit_sinks = 0
-        revoked_audit_event_types = 0
-        revoked_message_types = 0
-        revoked_agent_types = 0
-        revoked_gateway_routes = 0
-        revoked_gateway_middleware = 0
-        if tools and self._tool_revoker is not None:
-            try:
-                revoked_tools = int(self._tool_revoker(plugin_name))
-            except Exception:
-                revoked_tools = 0
-        if rules and self._rules_revoker is not None:
-            try:
-                revoked_rules = int(self._rules_revoker(plugin_name))
-            except Exception:
-                revoked_rules = 0
-        if platforms and self._platform_revoker is not None:
-            try:
-                revoked_platforms = int(self._platform_revoker(plugin_name))
-            except Exception:
-                revoked_platforms = 0
-        if timer_actions and self._timer_action_revoker is not None:
-            try:
-                revoked_timer_actions = int(self._timer_action_revoker(plugin_name))
-            except Exception:
-                revoked_timer_actions = 0
-        if (audit_sinks or audit_event_types) and self._audit_revoker is not None:
-            try:
-                revoked_audit_sinks = int(self._audit_revoker(plugin_name))
-            except Exception:
-                revoked_audit_sinks = 0
-        if message_types and self._message_type_revoker is not None:
-            try:
-                revoked_message_types = int(self._message_type_revoker(plugin_name))
-            except Exception:
-                revoked_message_types = 0
-        if agent_types and self._agent_type_revoker is not None:
-            try:
-                revoked_agent_types = int(self._agent_type_revoker(plugin_name))
-            except Exception:
-                revoked_agent_types = 0
-        if (gateway_routes or gateway_middleware) and self._gateway_revoker is not None:
-            try:
-                revoked_gateway_routes = int(self._gateway_revoker(plugin_name))
-            except Exception:
-                revoked_gateway_routes = 0
-        revoked_tool_call_parsers = 0
-        if tool_call_parsers and self._tool_call_parser_revoker is not None:
-            try:
-                revoked_tool_call_parsers = int(
-                    self._tool_call_parser_revoker(plugin_name)
-                )
-            except Exception:
-                revoked_tool_call_parsers = 0
+        from jarvis.jarvis_utils.plugin_extensions import EXTENSIONS
+
+        result: Dict[str, int] = {}
+
+        for ext in EXTENSIONS:
+            kind = ext.registry
+            if kind is None:
+                continue
+            result_key = self._REVOKE_RESULT_KEY.get(kind, kind)
+
+            # 取出该登记类别下本插件登记的条目（用于判断是否有内容需要撤销）
+            storage = getattr(self, self._REGISTRY_STORAGE[kind], None)
+            entries = list((storage or {}).get(plugin_name, {}) or [])
+
+            revoked = 0
+            revoker = (
+                getattr(self, self._REVOKER_STORAGE[ext.revoker], None)
+                if ext.revoker
+                else None
+            )
+            if entries and revoker is not None:
+                try:
+                    revoked = int(revoker(plugin_name))
+                except Exception:
+                    revoked = 0
+
+            # 撤销器未注册的扩展点（如 io_sources，由调用方显式撤销）返回 0，
+            # 与既有契约一致；实际清理数量由调用方（uninstall_plugin）自行统计。
+            effective = revoked
+
+            # 无撤销器的扩展点（input_sources / output_sources 由调用方显式撤销），
+            # 沿用旧实现语义：按登记条目数计为已清理数量。
+            # 注意：仅这两个类别适用；其余类别无撤销器时一律返回 0。
+            if revoker is None and kind in ("input_sources", "output_sources"):
+                effective = len(entries)
+
+            if kind == "audit":
+                # 审计扩展点同时登记 sink 与自定义事件类型，撤销器一次撤销两者，
+                # 返回值落在 audit_sinks，audit_event_types 保持既有契约（0）。
+                result["audit_sinks"] = effective
+                result["audit_event_types"] = 0
+            elif kind == "gateway":
+                # 网关扩展点同时登记路由与中间件，撤销器一次撤销两者，
+                # 返回值落在 gateway_routes，gateway_middleware 保持既有契约（0）。
+                result["gateway_routes"] = effective
+                result["gateway_middleware"] = 0
+            else:
+                result[result_key] = effective
+
         # 清理登记（撤销器内部也会清理，这里兜底）
         self.unregister_plugin(plugin_name)
-        return {
-            "tools": revoked_tools,
-            "rules": revoked_rules,
-            "platforms": revoked_platforms,
-            "timer_actions": revoked_timer_actions,
-            "audit_sinks": revoked_audit_sinks,
-            "audit_event_types": revoked_audit_event_types,
-            "message_types": revoked_message_types,
-            "agent_types": revoked_agent_types,
-            "gateway_routes": revoked_gateway_routes,
-            "gateway_middleware": revoked_gateway_middleware,
-            "input_sources": len(input_sources),
-            "output_sources": len(output_sources),
-            "tool_call_parsers": revoked_tool_call_parsers,
-        }
+
+        # 补齐未出现在声明表 registry 中的历史键，保证返回契约完整
+        for key in (
+            "tools",
+            "rules",
+            "platforms",
+            "timer_actions",
+            "audit_sinks",
+            "audit_event_types",
+            "message_types",
+            "agent_types",
+            "gateway_routes",
+            "gateway_middleware",
+            "input_sources",
+            "output_sources",
+            "tool_call_parsers",
+        ):
+            result.setdefault(key, 0)
+        return result
 
     def has_plugin(self, plugin_name: str) -> bool:
         """判断插件是否已登记资源。"""
