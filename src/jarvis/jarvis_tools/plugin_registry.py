@@ -51,6 +51,7 @@ class PluginRegistry:
         "prompt_segments": "_plugin_prompt_segments",
         "context_compressors": "_plugin_context_compressors",
         "message_renderers": "_plugin_message_renderers",
+        "approval_policies": "_plugin_approval_policies",
     }
 
     # 撤销器标识 -> 撤销器持有属性名（由 EXTENSIONS 声明表的 revoker 字段引用）
@@ -68,6 +69,7 @@ class PluginRegistry:
         "prompt_segment": "_prompt_segment_revoker",
         "context_compressor": "_context_compressor_revoker",
         "message_renderer": "_message_renderer_revoker",
+        "approval_policy": "_approval_policy_revoker",
     }
 
     # 登记类别 -> revoke_plugin 返回值中的键名（保持既有契约不变）
@@ -87,6 +89,7 @@ class PluginRegistry:
         "prompt_segments": "prompt_segments",
         "context_compressors": "context_compressors",
         "message_renderers": "message_renderers",
+        "approval_policies": "approval_policies",
     }
 
     @classmethod
@@ -128,6 +131,8 @@ class PluginRegistry:
         self._plugin_context_compressors: Dict[str, Set[str]] = {}
         # 插件名 -> 消息渲染器 ID 集合（message_renderers 扩展点）
         self._plugin_message_renderers: Dict[str, Set[str]] = {}
+        # 插件名 -> 审批策略 ID 集合（approval_policies 扩展点）
+        self._plugin_approval_policies: Dict[str, Set[str]] = {}
         self._tool_revoker: Optional[Callable[[str], int]] = None
         self._rules_revoker: Optional[Callable[[str], int]] = None
         self._platform_revoker: Optional[Callable[[str], int]] = None
@@ -141,6 +146,7 @@ class PluginRegistry:
         self._prompt_segment_revoker: Optional[Callable[[str], int]] = None
         self._context_compressor_revoker: Optional[Callable[[str], int]] = None
         self._message_renderer_revoker: Optional[Callable[[str], int]] = None
+        self._approval_policy_revoker: Optional[Callable[[str], int]] = None
 
     @classmethod
     def instance(cls) -> "PluginRegistry":
@@ -260,6 +266,15 @@ class PluginRegistry:
         撤销器签名：revoker(plugin_name) -> 被撤销的渲染器数量。
         """
         self._message_renderer_revoker = revoker
+
+    def set_approval_policy_revoker(
+        self, revoker: Optional[Callable[[str], int]]
+    ) -> None:
+        """注册/清除全局审批策略撤销器（由 ApprovalPolicyRegistry 注册）。
+
+        撤销器签名：revoker(plugin_name) -> 被撤销的策略数量。
+        """
+        self._approval_policy_revoker = revoker
 
     # ------------------------------------------------------------------
     # 登记
@@ -577,6 +592,16 @@ class PluginRegistry:
             compressor_ids
         )
 
+    def register_approval_policies(
+        self, plugin_name: str, policy_ids: List[str]
+    ) -> None:
+        """登记插件注册的一批审批策略（approval_policies 扩展点）。"""
+        if not policy_ids:
+            return
+        self._plugin_approval_policies.setdefault(plugin_name, set()).update(
+            policy_ids
+        )
+
     # ------------------------------------------------------------------
     # 声明表驱动的统一登记（Issue #384）
     # ------------------------------------------------------------------
@@ -720,6 +745,10 @@ class PluginRegistry:
         """返回插件登记的消息渲染器 ID 列表（message_renderers 扩展点）。"""
         return sorted(self._plugin_message_renderers.get(plugin_name, set()))
 
+    def get_plugin_approval_policies(self, plugin_name: str) -> List[str]:
+        """返回插件登记的审批策略 ID 列表（approval_policies 扩展点）。"""
+        return sorted(self._plugin_approval_policies.get(plugin_name, set()))
+
     def registered_plugins(self) -> List[str]:
         """返回已登记资源的插件名列表。"""
         return sorted(
@@ -740,6 +769,7 @@ class PluginRegistry:
             | set(self._plugin_prompt_segments.keys())
             | set(self._plugin_context_compressors.keys())
             | set(self._plugin_message_renderers.keys())
+            | set(self._plugin_approval_policies.keys())
         )
 
     # ------------------------------------------------------------------
@@ -807,6 +837,9 @@ class PluginRegistry:
         message_renderers = list(
             self._plugin_message_renderers.pop(plugin_name, set())
         )
+        approval_policies = list(
+            self._plugin_approval_policies.pop(plugin_name, set())
+        )
         return {
             "tools": tools,
             "rules": rules,
@@ -825,6 +858,7 @@ class PluginRegistry:
             "prompt_segments": prompt_segments,
             "context_compressors": context_compressors,
             "message_renderers": message_renderers,
+            "approval_policies": approval_policies,
         }
 
     def clear_tools(self, plugin_name: str) -> None:
@@ -858,6 +892,10 @@ class PluginRegistry:
     def clear_message_renderers(self, plugin_name: str) -> None:
         """仅清理指定插件的消息渲染器登记（不影响其它登记）。"""
         self._plugin_message_renderers.pop(plugin_name, None)
+
+    def clear_approval_policies(self, plugin_name: str) -> None:
+        """仅清理指定插件的审批策略登记（不影响其它登记）。"""
+        self._plugin_approval_policies.pop(plugin_name, None)
 
     def clear_agent_types(self, plugin_name: str) -> None:
         """仅清理指定插件的 Agent 类型登记（不影响其它登记）。"""
@@ -915,7 +953,8 @@ class PluginRegistry:
             ``agent_types`` / ``gateway_routes`` / ``gateway_middleware`` /
             ``input_sources`` / ``output_sources`` / ``tool_call_parsers`` /
             ``tool_result_renderers`` / ``prompt_segments`` /
-            ``context_compressors`` / ``message_renderers``，
+            ``context_compressors`` / ``message_renderers`` /
+            ``approval_policies``，
             值为被撤销（或清理）的数量。
         """
         from jarvis.jarvis_utils.plugin_extensions import EXTENSIONS
@@ -989,6 +1028,7 @@ class PluginRegistry:
             "prompt_segments",
             "context_compressors",
             "message_renderers",
+            "approval_policies",
         ):
             result.setdefault(key, 0)
         return result
@@ -1013,6 +1053,7 @@ class PluginRegistry:
             or plugin_name in self._plugin_prompt_segments
             or plugin_name in self._plugin_context_compressors
             or plugin_name in self._plugin_message_renderers
+            or plugin_name in self._plugin_approval_policies
         )
 
     def clear(self) -> None:
@@ -1035,6 +1076,7 @@ class PluginRegistry:
         self._plugin_prompt_segments.clear()
         self._plugin_context_compressors.clear()
         self._plugin_message_renderers.clear()
+        self._plugin_approval_policies.clear()
         self._tool_revoker = None
         self._rules_revoker = None
         self._platform_revoker = None
@@ -1048,6 +1090,7 @@ class PluginRegistry:
         self._prompt_segment_revoker = None
         self._context_compressor_revoker = None
         self._message_renderer_revoker = None
+        self._approval_policy_revoker = None
 
 
 __all__ = ["PluginRegistry"]

@@ -344,6 +344,16 @@ EXTENSIONS: Tuple[PluginExtension, ...] = (
         loader="MessageRendererRegistry",
         description="消息渲染器目录",
     ),
+    # ---------------- 目录类扩展点（1.7） ----------------
+    PluginExtension(
+        field="approval_policies",
+        api_version="1.7",
+        kind="dir",
+        registry="approval_policies",
+        revoker="approval_policy",
+        loader="ApprovalPolicyRegistry",
+        description="工具审批策略目录",
+    ),
     # ---------------- 纯配置合并型字段（不登记、不撤销） ----------------
     PluginExtension(
         field="ENV",

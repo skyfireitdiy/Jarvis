@@ -106,6 +106,7 @@ class TestPluginRegistry:
             "prompt_segments": 0,
             "context_compressors": 0,
             "message_renderers": 0,
+            "approval_policies": 0,
         }
         assert not pr.has_plugin("p1")
 
@@ -194,6 +195,7 @@ class TestPluginRegistry:
             "prompt_segments": 0,
             "context_compressors": 0,
             "message_renderers": 0,
+            "approval_policies": 0,
         }
         assert revoked["tools"] == ["p1"]
         assert revoked["rules"] == ["p1"]

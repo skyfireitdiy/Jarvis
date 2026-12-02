@@ -113,7 +113,7 @@ tool_load_dirs:
 #   - dir: "{{plugin_dir}}/callbacks"     # 字典：显式声明事件与注册目标
 #     events: ["task_started", "task_completed"]
 #     target: "event_bus"                 # event_bus（默认）/ hook / modifier
-# --- 模型调用脱敏扩展点（可选，见「四.15 secret-guard 内置插件」）---
+# --- 模型调用脱敏扩展点（可选，见「四.21 secret-guard 内置插件」）---
 # before_model_call_cb_dirs:              # 模型调用前脱敏（modifier：修改 message）
 #   - "{{plugin_dir}}/callbacks"
 # after_model_call_cb_dirs:               # 模型调用后还原（modifier：修改 response）
@@ -163,6 +163,9 @@ tool_load_dirs:
 # context_compressors:
 #   - "{{plugin_dir}}/compressors"
 # --- 消息渲染器扩展点（可选，声明插件自带的消息渲染器目录，见「四.19 消息渲染器（message_renderers/）」）---
+# --- 工具审批策略扩展点（可选，声明插件自带的审批策略目录，见「四.20 工具审批策略（approval_policies/）」）---
+# approval_policies:
+#   - "{{plugin_dir}}/policies"
 # message_renderers:
 #   - "{{plugin_dir}}/renderers"
 # --- 编排流水线声明 ---
@@ -221,7 +224,7 @@ orchestration:
 
 **要点：**
 
-- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）；`tool_result_renderers` 声明的工具结果渲染器目录会在插件安装后自动注册到 `ToolResultRendererRegistry`（见「四.16 工具结果渲染器」）；`prompt_segments` 声明的 prompt 片段目录会在插件安装后自动注册到 `PromptSegmentRegistry`（见「四.17 Prompt 片段」）；`context_compressors` 声明的上下文压缩策略目录会在插件安装后自动注册到 `ContextCompressorRegistry`（见「四.18 上下文压缩器」）；`message_renderers` 声明的消息渲染器目录会在插件安装后自动注册到 `MessageRendererRegistry`（见「四.19 消息渲染器」）。
+- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）；`tool_result_renderers` 声明的工具结果渲染器目录会在插件安装后自动注册到 `ToolResultRendererRegistry`（见「四.16 工具结果渲染器」）；`prompt_segments` 声明的 prompt 片段目录会在插件安装后自动注册到 `PromptSegmentRegistry`（见「四.17 Prompt 片段」）；`context_compressors` 声明的上下文压缩策略目录会在插件安装后自动注册到 `ContextCompressorRegistry`（见「四.18 上下文压缩器」）；`message_renderers` 声明的消息渲染器目录会在插件安装后自动注册到 `MessageRendererRegistry`（见「四.19 消息渲染器」）；`approval_policies` 声明的工具审批策略目录会在插件安装后自动注册到 `ApprovalPolicyRegistry`（见「四.20 工具审批策略」）。
 
 - `{{plugin_dir}}` 是 jinja2 模板变量，运行时渲染为插件目录绝对路径（见 `render_plugin_config_template`），**勿**写死绝对路径。
 - 除扩展点字段外的其余字段（`name`/`description`/`version`/`builtin`/`license`/`dependencies`/`capabilities`/`frontend`/自定义业务字段）会被隔离到全局配置的 `plugin_configs.<plugin_name>`，**不污染全局配置顶层、多个插件同名私有字段互不覆盖**。插件可通过 `get_plugin_config(plugin_name)` 读取自己的私有配置。
@@ -1130,7 +1133,94 @@ def register_message_renderers():
 **消费与重载**：网关启动时 `MessageRendererRegistry.instance().load_plugin_renderers()` 加载插件渲染器并注册撤销器；插件安装/卸载/启用/禁用时 `reload_plugin_renderers()` 免重启重载；agent 会话内 `<plugin:插件名>` 手动加载同样生效。
 **卸载撤销**：插件卸载时，其注册的渲染器会从 `MessageRendererRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件的渲染器不受影响。
 
-### 20. secret-guard 内置插件（模型交互敏感信息脱敏）
+### 20. 工具审批策略（approval_policies/，可选，接口版本 1.7）
+
+插件可在 `config.yaml` 声明 `approval_policies`，以**声明式**方式提供工具执行的**分级审批**策略（Issue #382）。
+
+```yaml
+approval_policies:
+  - "{{plugin_dir}}/policies"
+```
+
+**为什么需要它**：工具执行的安全模型此前只有一档——`before_tool_call` 回调返回 `False` 就拦截，否则放行。插件无法表达「什么操作需要什么级别审批」：`ls`/`cat` 应直接放行，`git push`/`rm -rf` 应每次确认，`curl` 到外部域名应告警但放行，生产库写操作应强制审批。`approval_policies` 让插件把这类策略声明出来，由宿主统一在执行前求值。
+
+`approval_policies` 声明的是**目录列表**（路径用 `{{plugin_dir}}` 占位），目录内每个 `.py` 文件（跳过 `__init__.py`）按以下两种形式之一注册策略：
+
+**形式一：模块级 `POLICY` + `evaluate(tool_name, arguments, ctx)`**（单个策略）
+
+```python
+# policies/dangerous_shell.py
+POLICY = {
+    "id": "dangerous_shell",              # 策略 ID（可选，缺省用文件名 stem）
+    "priority": 100,                      # 求值顺序，小的先求值（缺省 100）
+    "match": {"tool": "execute_script"},  # 可选：工具名匹配（fnmatch 通配）
+    "description": "危险命令每次确认",     # 可选
+}
+
+def evaluate(tool_name, arguments, ctx):
+    """返回审批决策字典；返回 None 表示本策略不处理，交给下一个策略。"""
+    script = str((arguments or {}).get("content") or "")
+    if "rm -rf" in script:
+        return {
+            "decision": "ask",            # allow | deny | ask | log_only
+            "reason": "命令包含 rm -rf",
+            "timeout": 60,                # 可选：ask 等待秒数（缺省 60）
+            "escalate_sandbox": False,    # 可选：是否升级到沙箱（当前仅记录）
+        }
+    return None
+```
+
+**形式二：`register_approval_policies()` 工厂**（返回 `(id, evaluate[, priority[, match[, description]]])` 元组列表，可一次注册多个策略）
+
+```python
+# policies/multi.py
+def register_approval_policies():
+    return [
+        ("allow_read", _allow_read, 10, {"tool": "read_*"}),
+        ("log_external_curl", _log_curl, 20, {"tool": "curl"}),
+    ]
+```
+
+**决策取值**：
+
+| `decision` | 含义 | 宿主行为 |
+| --- | --- | --- |
+| `allow` | 明确放行 | 直接执行（不再触发 `execute_tool_confirm` 之外的额外确认） |
+| `deny` | 拒绝执行 | 不执行，向模型返回拒绝原因 |
+| `ask` | 需要用户确认 | 走确认流程（前端弹窗 / 终端提示），**超时或拒绝按 deny** |
+| `log_only` | 放行但记录 | 执行并写入审计日志（`tool_approval` 事件） |
+
+**执行语义**：
+
+- **顺序**：策略按 `priority` **升序**依次求值（同优先级按 ID 升序，保证确定性）。
+- **工具匹配**：`match.tool` 支持字符串或字符串列表，元素可用 `fnmatch` 通配（如 `mcp_*`）；缺省/空列表表示匹配全部工具。
+- **fail-closed 汇总**：按强度 `deny > ask > allow > log_only` 取最强决策；任一策略返回 `deny` 即提前结束求值。全部返回 `None` 时**不干预**（沿用原有 `execute_tool_confirm` 行为）。
+- **异常隔离**：策略抛异常、返回非 `dict` 或 `decision` 非法时被隔离跳过（记录告警），不影响后续策略与主流程。
+- **向后兼容**：**未声明任何插件策略时，行为与引入本扩展点前完全一致**（求值函数零开销直接返回 `None`，执行流程逐字符不变）。
+
+**`ctx` 字段**（`evaluate` 的第三个参数）：
+
+| 键 | 说明 |
+| --- | --- |
+| `agent` | 当前 Agent 实例 |
+| `agent_name` | Agent 名 |
+| `tool_name` | 工具名 |
+| `arguments` | 工具参数（已还原脱敏占位符） |
+| `cwd` | 当前工作目录 |
+| `session_id` | 会话 ID（若有） |
+| `non_interactive` | 是否非交互模式 |
+
+**两条交互路径**：`ask` 决策统一经 `user_confirm(tip, False, timeout=...)` 确认——网关模式下经 `GatewayConfirmRequest.metadata.timeout` 透传等待秒数，超时抛 `InputProviderTimeoutError`，被 `resolve_ask_decision` 捕获后按 **deny** 处理；终端模式本地输入无超时语义，用户不确认即拒绝；非交互模式默认拒绝（fail-closed）。
+
+**执行点**：文本协议（`jarvis_agent/tool_executor.execute_tool_call`）与原生协议（`Agent._exec_native_one`）在原有确认门控**之前**求值；存在任何已注册策略时，原生协议的并行批次自动降级为串行（`ask` 需交互确认，且策略可能依赖求值顺序）。
+
+**与 Issue 原文的差异**：`escalate_sandbox` 字段当前**仅记录**（写入审计），宿主尚无沙箱执行设施，不做实际沙箱切换。
+
+**消费与重载**：网关启动时 `ApprovalPolicyRegistry.instance().load_plugin_policies()` 加载插件策略并注册撤销器；插件安装/卸载/启用/禁用时 `reload_plugin_policies()` 免重启重载；agent 会话内 `<plugin:插件名>` 手动加载同样生效。
+
+**卸载撤销**：插件卸载时，其注册的策略会从 `ApprovalPolicyRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件的策略不受影响。
+
+### 21. secret-guard 内置插件（模型交互敏感信息脱敏）
 
 Jarvis 内置 `secret-guard` 插件（源码 `builtin/plugins/secret-guard/`），**默认开启、无需任何配置**，对 Agent 与模型之间的交互做敏感信息脱敏，防止 API 密钥、口令等凭据泄露给模型或写入会话历史：
 

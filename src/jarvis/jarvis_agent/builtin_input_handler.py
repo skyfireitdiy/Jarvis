@@ -792,6 +792,21 @@ def _do_load_plugin_manually(plugin_name: str, agent: Any) -> Tuple[bool, str]:
             PrettyOutput.auto_print(
                 f"⚠ 加载插件 {plugin_name} 消息渲染器扩展失败: {e}"
             )
+    # 2.10) 工具审批策略扩展点（approval_policies，Issue #382）：
+    #       精确加载插件声明的审批策略目录并登记到 PluginRegistry。
+    if hooks.get("approval_policies"):
+        try:
+            from jarvis.jarvis_agent.approval_policies import (
+                ApprovalPolicyRegistry,
+            )
+            # 配置已由上方 _deep_merge 合并进全局配置，此处按最新声明全量重载
+            # （重载时会先撤销旧的插件策略，避免重复注册）。
+            ApprovalPolicyRegistry.instance().reload_plugin_policies()
+            loaded_parts.append("approval_policies")
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 加载插件 {plugin_name} 审批策略扩展失败: {e}"
+            )
     # 3) 规则：把插件的规则目录追加到 rules_manager，供 '<rule:xxx>' 按名加载
     rules_dirs = hooks.get("rules_load_dirs")
     if rules_dirs:

@@ -1811,6 +1811,18 @@ def install_plugin(
                 f"⚠ 重载插件消息渲染器失败（不影响主流程）: {e}"
             )
 
+        # 免重启重载插件审批策略：使插件声明的 approval_policies 立即注册到
+        # ApprovalPolicyRegistry。失败仅警告，不阻断安装。
+        try:
+            from jarvis.jarvis_agent.approval_policies import (
+                ApprovalPolicyRegistry,
+            )
+            ApprovalPolicyRegistry.instance().reload_plugin_policies()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件审批策略失败（不影响主流程）: {e}"
+            )
+
         # 免重启重载插件审计扩展：使插件声明的审计事件类型与 sink 立即注册到
         # AuditSinkRegistry。失败仅警告，不阻断安装。
         try:
@@ -2702,6 +2714,29 @@ def _build_plugin_capabilities(config: dict, plugin_dir=None) -> List[dict]:
                     f"消息渲染：{title}",
                     f"按消息类型接管消息渲染{scope}",
                 )
+    # 工具审批策略（approval_policies 扩展点）：插件声明分级审批规则
+    approval_policies = config.get("approval_policies")
+    if isinstance(approval_policies, list):
+        policy_files = _collect_plugin_files(
+            approval_policies, plugin_dir, (".py",)
+        )
+        if policy_files:
+            for policy_file in policy_files:
+                if policy_file.name == "__init__.py":
+                    continue
+                _append(
+                    "approval_policies",
+                    f"审批策略：{policy_file.stem}",
+                    f"策略模块 {policy_file.name}，在工具执行前给出 "
+                    f"allow/deny/ask/log_only 决策",
+                )
+        else:
+            _append(
+                "approval_policies",
+                "工具审批策略",
+                f"提供 {len(approval_policies)} 个审批策略目录，"
+                f"在工具执行前分级审批",
+            )
     # 插件作者声明的自定义能力（事件钩子、@内置命令等）
     custom = config.get("capabilities")
     if isinstance(custom, list):
@@ -3094,6 +3129,17 @@ def uninstall_plugin(plugin_id: str) -> bool:
             PrettyOutput.auto_print(
                 f"⚠ 重载插件消息渲染器失败（不影响主流程）: {e}"
             )
+        # 免重启重载插件审批策略：使卸载插件的 approval_policies 从
+        # ApprovalPolicyRegistry 移除。失败仅警告，不阻断卸载。
+        try:
+            from jarvis.jarvis_agent.approval_policies import (
+                ApprovalPolicyRegistry,
+            )
+            ApprovalPolicyRegistry.instance().reload_plugin_policies()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件审批策略失败（不影响主流程）: {e}"
+            )
 
         # 免重启重载插件审计扩展：使卸载插件的审计事件类型与 sink 从
         # AuditSinkRegistry 移除。失败仅警告，不阻断卸载。
@@ -3334,6 +3380,17 @@ def _reload_plugin_runtime() -> None:
     except Exception as e:
         PrettyOutput.auto_print(
             f"⚠ 重载插件消息渲染器失败（不影响主流程）: {e}"
+        )
+    # 免重启重载插件审批策略：使插件变更后 approval_policies 立即生效。
+    # 失败仅警告，不阻断主流程。
+    try:
+        from jarvis.jarvis_agent.approval_policies import (
+            ApprovalPolicyRegistry,
+        )
+        ApprovalPolicyRegistry.instance().reload_plugin_policies()
+    except Exception as e:
+        PrettyOutput.auto_print(
+            f"⚠ 重载插件审批策略失败（不影响主流程）: {e}"
         )
     try:
         from jarvis.jarvis_audit.audit_plugins import AuditSinkRegistry
