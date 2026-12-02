@@ -51,6 +51,20 @@ describe('linkifyFilePaths', () => {
     expect(count).toBe(0)
   })
 
+  // 回归：纯文本消息不走 markdown 渲染，换行必须显式转 <br>，
+  // 否则多行内容（markdown 表格、用户多行输入回显）会被压成一行。
+  it('保留换行（无路径匹配时）', () => {
+    const { html } = linkifyFilePaths('第一行\n第二行\r\n第三行')
+    expect(html).toBe('第一行<br>第二行<br>第三行')
+  })
+
+  it('保留换行（含路径匹配时）', () => {
+    const { html, count } = linkifyFilePaths('| a | b |\n| --- | --- |\n| x | src/a/b.py |')
+    expect(count).toBe(1)
+    expect(html.split('<br>').length).toBe(3)
+    expect(links(html)).toEqual(['src/a/b.py'])
+  })
+
   it('HTML 特殊字符被转义', () => {
     const { html } = linkifyFilePaths('<script>x</script> src/a.py')
     expect(html).toContain('&lt;script&gt;')

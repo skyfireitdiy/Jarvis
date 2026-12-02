@@ -32,6 +32,15 @@ const KNOWN_EXTENSIONS = new Set([
   'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'ipynb', 'patch', 'diff',
 ])
 
+// 纯文本消息的换行转 <br>。
+// 纯文本消息（lang=text 等）不走 markdown 渲染，HTML 中连续空白会被折叠，
+// 因此必须显式把换行转成 <br>，否则多行内容（如 markdown 表格、用户多行输入回显）
+// 会被压成一行显示。此前用 diffRenderer.escapeHtml（内部已做 \n -> <br>），
+// 改用 linkifyFilePaths 后丢失了该行为，这里补回。
+function newlineToBr(html) {
+  return String(html ?? '').replace(/\r\n|\r|\n/g, '<br>')
+}
+
 // 路径前缀边界：行首或空白/引号/括号/等号/中英文标点，避免把 URL、单词内部当成路径
 const BOUNDARY = '(^|[\\s"\'`(\\[<{=,，:：、])'
 // 路径字符类：Unicode 字母数字 + 常见路径字符。
@@ -118,7 +127,7 @@ export function linkifyFilePaths(text) {
     occupied.push([start, end])
   }
 
-  if (matches.length === 0) return { html: escapeHtml(source), count: 0 }
+  if (matches.length === 0) return { html: newlineToBr(escapeHtml(source)), count: 0 }
 
   matches.sort((a, b) => a.start - b.start)
   let html = ''
@@ -132,7 +141,7 @@ export function linkifyFilePaths(text) {
     cursor = item.end
   }
   html += escapeHtml(source.slice(cursor))
-  return { html, count: matches.length }
+  return { html: newlineToBr(html), count: matches.length }
 }
 
 // ===== Markdown 正文中的路径链接化 =====
