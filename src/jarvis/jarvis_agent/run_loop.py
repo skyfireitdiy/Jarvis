@@ -425,7 +425,7 @@ class AgentRunLoop:
             return True
         except Exception as e:
             PrettyOutput.auto_print(
-                f"⚠️ 插件上下文压缩策略执行失败，降级到内置压缩: {e}"
+                f"⚠ 插件上下文压缩失败（回落到内置压缩）: {e}"
             )
             return False
 
@@ -508,7 +508,7 @@ class AgentRunLoop:
                     # 如果当前消息超过总token的30%，进行截断处理
                     if message_ratio > 0.3:
                         PrettyOutput.auto_print(
-                            f"⚠️ 当前消息过长 (占{message_ratio * 100:.1f}%)，进行截断处理"
+                            f"⚠ 当前消息占上下文比例过高（{message_ratio:.0%}），已截断"
                         )
 
                         # 截断策略：保留前后20%
