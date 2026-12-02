@@ -34,13 +34,20 @@ const KNOWN_EXTENSIONS = new Set([
 
 // 路径前缀边界：行首或空白/引号/括号/等号/中英文标点，避免把 URL、单词内部当成路径
 const BOUNDARY = '(^|[\\s"\'`(\\[<{=,，:：、])'
+// 路径字符类：Unicode 字母数字 + 常见路径字符。
+// 不能用 \w（只匹配 [A-Za-z0-9_]），否则「对象库/软件单元/组件/lcm.md」这类
+// 中文目录/文件名完全无法识别，点击与右键菜单都不会生效。
+const PATH_CHARS = '\\p{L}\\p{N}_.@+\\-~%'
 // 绝对路径：以 / 开头，至少两级（/a/b），允许常见路径字符；可选 :行号[:列号] 后缀。
 // 要求至少两级可避免把 HTML 结束标签（</script>）、正则片段（/g）等误判为文件路径。
-const ABS_PATH_RE = new RegExp(`${BOUNDARY}(\\/[\\w.@+\\-~%]+(?:\\/[\\w.@+\\-~%]+)+)(:\\d+(?::\\d+)?)?`, 'g')
+const ABS_PATH_RE = new RegExp(
+  `${BOUNDARY}(\\/[${PATH_CHARS}]+(?:\\/[${PATH_CHARS}]+)+)(:\\d+(?::\\d+)?)?`,
+  'gu',
+)
 // 相对路径：至少一级目录 + 文件名，且带已知扩展名；可选 :行号[:列号] 后缀
 const REL_PATH_RE = new RegExp(
-  `${BOUNDARY}((?:\\.{1,2}\\/)?[\\w.@+\\-~%]+(?:\\/[\\w.@+\\-~%]+)+)(:\\d+(?::\\d+)?)?`,
-  'g',
+  `${BOUNDARY}((?:\\.{1,2}\\/)?[${PATH_CHARS}]+(?:\\/[${PATH_CHARS}]+)+)(:\\d+(?::\\d+)?)?`,
+  'gu',
 )
 
 // HTML 转义（与 diffRenderer.escapeHtml 行为一致，这里独立实现避免循环依赖）
@@ -135,7 +142,7 @@ export function linkifyFilePaths(text) {
 //
 // 行内代码规则：内容整体是一个文件路径时才链接化（如 `/a/b/c.md`、
 // `src/x/y.py:12`），否则原样保留为 <code>。
-const INLINE_CODE_PATH_RE = /^(?:\/[\w.@+\-~%]+(?:\/[\w.@+\-~%]+)+|(?:\.{1,2}\/)?[\w.@+\-~%]+(?:\/[\w.@+\-~%]+)+)(?::\d+(?::\d+)?)?$/
+const INLINE_CODE_PATH_RE = /^(?:\/[\p{L}\p{N}_.@+\-~%]+(?:\/[\p{L}\p{N}_.@+\-~%]+)+|(?:\.{1,2}\/)?[\p{L}\p{N}_.@+\-~%]+(?:\/[\p{L}\p{N}_.@+\-~%]+)+)(?::\d+(?::\d+)?)?$/u
 
 // 把一段纯文本中的路径替换为链接 HTML（复用 linkifyFilePaths 的识别规则）
 function linkifyPlainTextSegment(text) {

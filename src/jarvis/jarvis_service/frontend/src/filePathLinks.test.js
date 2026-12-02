@@ -78,6 +78,24 @@ describe('linkifyFilePaths', () => {
     const { html } = linkifyFilePaths('参见 src/a/b.py，以及其它')
     expect(links(html)).toEqual(['src/a/b.py'])
   })
+  it('识别含中文目录与文件名的相对路径', () => {
+    const { html, count } = linkifyFilePaths('见 对象库/软件单元/组件/lcm.md 文件')
+    expect(count).toBe(1)
+    expect(links(html)).toEqual(['对象库/软件单元/组件/lcm.md'])
+  })
+  it('识别含中文的绝对路径', () => {
+    expect(links(linkifyFilePaths('见 /home/u/对象库/lcm.md 文件').html)).toEqual([
+      '/home/u/对象库/lcm.md',
+    ])
+  })
+  it('中文路径带 :行号 后缀时后缀不并入链接', () => {
+    const { html } = linkifyFilePaths('看 对象库/组件/lcm.md:12 处')
+    expect(links(html)).toEqual(['对象库/组件/lcm.md'])
+    expect(html).toContain('</span>:12')
+  })
+  it('无扩展名的中文路径不识别', () => {
+    expect(linkifyFilePaths('对象库/软件单元/组件/lcm 不是文件').count).toBe(0)
+  })
 })
 
 describe('createFileLinkMarkedExtension', () => {
@@ -112,6 +130,16 @@ describe('createFileLinkMarkedExtension', () => {
 
   it('Markdown 正文中的裸路径被链接化', () => {
     expect(links(render('路径 /home/u/a/b.md 结束'))).toEqual(['/home/u/a/b.md'])
+  })
+  it('行内代码中的中文路径被链接化', () => {
+    expect(links(render('见 `对象库/软件单元/组件/lcm.md` 文件'))).toEqual([
+      '对象库/软件单元/组件/lcm.md',
+    ])
+  })
+  it('Markdown 正文中的裸中文路径被链接化', () => {
+    expect(links(render('见 对象库/软件单元/组件/lcm.md 文件'))).toEqual([
+      '对象库/软件单元/组件/lcm.md',
+    ])
   })
 
   it('普通文本与特殊字符仍被正确转义', () => {
