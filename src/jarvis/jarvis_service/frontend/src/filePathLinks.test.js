@@ -78,6 +78,30 @@ describe('linkifyFilePaths', () => {
     expect(html).toBe('a &lt; b &amp;&amp; c &gt; d')
   })
 
+  // 回归：路径里的占位符尖括号（decrypted/<wxid>/shadow.db）必须被 HTML 转义。
+  // 早先 < 被当作路径边界字符，导致 <wxid> 原样输出成裸 < >，被 v-html 当标签吞掉。
+  it('路径中的占位符尖括号被转义', () => {
+    const { html, count } = linkifyFilePaths('影子库只有一个：decrypted/<wxid>/shadow.db（含 messages 等）。')
+    expect(count).toBe(0)
+    expect(html).toBe('影子库只有一个：decrypted/&lt;wxid&gt;/shadow.db（含 messages 等）。')
+    expect(html).not.toContain('<wxid>')
+  })
+
+  it('路径段内含尖括号时整段不被识别为链接', () => {
+    const { html, count } = linkifyFilePaths('详见 decrypted/<wxid>/shadow.db 文件')
+    expect(count).toBe(0)
+    expect(html).toContain('&lt;wxid&gt;')
+    expect(links(html)).toEqual([])
+  })
+
+  it('路径紧邻结束标签时标签仍被转义', () => {
+    const { html } = linkifyFilePaths('路径 src/a.py</div>')
+    // < 不再作为路径边界，故该段整体不识别为链接（宁可少链不可错链），
+    // 但标签必须完整转义，不能残留裸 </div> 破坏 v-html 结构
+    expect(html).toContain('&lt;/div&gt;')
+    expect(html).not.toContain('</div>')
+  })
+
   it('空输入安全', () => {
     expect(linkifyFilePaths('')).toEqual({ html: '', count: 0 })
     expect(linkifyFilePaths(null)).toEqual({ html: '', count: 0 })
