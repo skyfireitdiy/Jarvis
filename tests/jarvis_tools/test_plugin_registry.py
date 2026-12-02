@@ -70,7 +70,13 @@ class TestPluginRegistry:
         assert pr.get_plugin_tools("p1") == ["tool_a"]
 
     def test_revoke_plugin_without_revoker(self):
-        """无撤销器时 revoke_plugin 仅清理登记，不抛异常。"""
+        """无撤销器时 revoke_plugin 仅清理登记，不抛异常。
+
+        返回值语义（Issue #384 后由声明表驱动）：
+        - 有撤销器的扩展点：撤销器未注册 → 0；
+        - 无撤销器的扩展点（input_sources / output_sources，由调用方显式撤销）
+          → 按登记条目数计为已清理数量，保持既有契约。
+        """
         pr = PluginRegistry.instance()
         pr.register_tool("p1", "tool_a")
         pr.register_rule("p1", "rule_x")

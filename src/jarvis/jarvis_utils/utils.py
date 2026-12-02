@@ -33,6 +33,12 @@ from jarvis.jarvis_utils.config import (
 from jarvis.jarvis_utils.embedding import get_context_token_count
 from jarvis.jarvis_utils.globals import get_in_chat, get_interrupt, set_interrupt
 from jarvis.jarvis_utils.output import PrettyOutput
+from jarvis.jarvis_utils.plugin_extensions import (
+    _PLUGIN_EXTENSION_FIELD_API_VERSION as _PLUGIN_EXTENSION_FIELD_API_VERSION,
+)
+from jarvis.jarvis_utils.plugin_extensions import (
+    _PLUGIN_EXTENSION_FIELDS as _PLUGIN_EXTENSION_FIELDS,
+)
 
 
 # 防止 init_env 重复调用的全局标志
@@ -1472,36 +1478,11 @@ def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any
 #  get_replace_map 等）。
 # 其余字段视为插件私有配置，隔离到 plugin_configs 单独配置项，避免污染全局配置、
 # 避免多个插件同名私有字段互相覆盖。
-_PLUGIN_EXTENSION_FIELDS = frozenset(
-    {
-        "tool_load_dirs",
-        "rules_load_dirs",
-        "agent_definition_dirs",
-        "orchestration",
-        "roles_dirs",
-        "after_tool_call_cb_dirs",
-        "builtin_input_handler_dirs",
-        "before_tool_call_cb_dirs",
-        "before_model_call_cb_dirs",
-        "after_model_call_cb_dirs",
-        "tool_output_sanitizer_dirs",
-        "summary_cb_dirs",
-        "event_callbacks",
-        "replace_map",
-        "mcp",
-        "lsp",
-        "platforms",
-        "timer_actions",
-        "audit",
-        "message_types",
-        "agent_types",
-        "gateway",
-        "input_sources",
-        "output_sources",
-        "tool_call_parsers",
-        "ENV",
-    }
-)
+#
+# 唯一事实来源：jarvis_utils/plugin_extensions.py 的 EXTENSIONS 声明表。
+# 新增扩展点只需在声明表加一条，此处自动派生（Issue #384）。
+# （_PLUGIN_EXTENSION_FIELDS / _PLUGIN_EXTENSION_FIELD_API_VERSION 已在文件顶部
+#   从 jarvis.jarvis_utils.plugin_extensions 导入，此处保留说明。）
 
 # 全局配置中存放插件私有配置的单独配置项键名
 PLUGIN_CONFIGS_KEY = "plugin_configs"
@@ -1532,34 +1513,10 @@ PLUGIN_API_VERSION = "1.0"
 _DEPRECATED_PLUGIN_FIELDS = frozenset()
 
 # 插件扩展点字段引入的接口版本映射（字段 -> 首次引入的 api_version）。
-# 用于兼容性诊断与废弃流程追踪；新增扩展点字段时在此登记。
-_PLUGIN_EXTENSION_FIELD_API_VERSION = {
-    "tool_load_dirs": "1.0",
-    "rules_load_dirs": "1.0",
-    "agent_definition_dirs": "1.0",
-    "orchestration": "1.0",
-    "roles_dirs": "1.0",
-    "after_tool_call_cb_dirs": "1.0",
-    "builtin_input_handler_dirs": "1.0",
-    "before_tool_call_cb_dirs": "1.0",
-    "before_model_call_cb_dirs": "1.0",
-    "after_model_call_cb_dirs": "1.0",
-    "tool_output_sanitizer_dirs": "1.0",
-    "summary_cb_dirs": "1.0",
-    "event_callbacks": "1.1",
-    "replace_map": "1.0",
-    "mcp": "1.0",
-    "lsp": "1.1",
-    "platforms": "1.1",
-    "timer_actions": "1.1",
-    "audit": "1.1",
-    "message_types": "1.1",
-    "agent_types": "1.1",
-    "gateway": "1.1",
-    "input_sources": "1.1",
-    "output_sources": "1.1",
-    "tool_call_parsers": "1.2",
-}
+# 用于兼容性诊断与废弃流程追踪。
+#
+# 由 jarvis_utils/plugin_extensions.py 的 EXTENSIONS 声明表派生（Issue #384）：
+# 新增扩展点只需在声明表登记 api_version，此处自动同步，不再手工维护。
 
 
 def _is_api_version_compatible(plugin_api_version: str) -> bool:

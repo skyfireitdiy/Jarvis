@@ -2591,6 +2591,34 @@ def create_app(
         )
         pass
 
+    # 插件扩展点声明表自检（Issue #384）：校验 EXTENSIONS 声明表与
+    # PluginRegistry 的登记类别/撤销器标识是否一致。声明了 registry 却没有
+    # 对应 revoker 会导致「卸载时撤不掉」的静默资源泄漏，因此此处 fail loud。
+    try:
+        from jarvis.jarvis_utils.output import PrettyOutput
+        from jarvis.jarvis_utils.plugin_extensions import validate_extensions
+
+        _extension_problems = validate_extensions()
+        if _extension_problems:
+            for _problem in _extension_problems:
+                PrettyOutput.auto_print(
+                    f"❌ 插件扩展点声明表自检失败: {_problem}"
+                )
+            save_exception(
+                RuntimeError(
+                    "插件扩展点声明表自检失败: " + "; ".join(_extension_problems)
+                ),
+                module="jarvis_web_gateway.app",
+                function="_build_callback_from_metadata",
+            )
+    except Exception as e:
+        save_exception(
+            e,
+            module="jarvis_web_gateway.app",
+            function="_build_callback_from_metadata",
+        )
+        pass
+
     # 注册插件审计扩展撤销器（可逆效应），供 PluginRegistry.revoke_plugin 调用；
     # 并加载插件声明的审计扩展（audit 扩展点）。
     try:

@@ -226,6 +226,27 @@ orchestration:
 - **废弃流程**：废弃某扩展点字段时，Jarvis 在加载插件时打印 deprecation 警告，通知开发者迁移；字段本身仍保留（旧插件仍可加载），仅提示尽快迁移。
 - **覆盖范围**：config.yaml 扩展点（`tool_load_dirs`/`rules_load_dirs`/`orchestration`/`mcp`/`lsp`/`frontend` 等）、plugin/api.py 私有功能（`PUBLIC_FUNCTIONS` 白名单）、工具协议（`protocol_version`，见「工具（tools/）」）。`lsp` 扩展点由接口版本 `1.1` 引入（旧插件未声明 `api_version` 时按 `"1.0"` 处理，仍可正常加载，只是不识别 `lsp` 字段）。`event_callbacks` 扩展点同样由接口版本 `1.1` 引入。`platforms` 扩展点由接口版本 `1.1` 引入。`timer_actions` 扩展点同样由接口版本 `1.1` 引入。`audit` 扩展点同样由接口版本 `1.1` 引入。`message_types` 扩展点同样由接口版本 `1.1` 引入。`agent_types` 扩展点同样由接口版本 `1.1` 引入。`gateway` 扩展点同样由接口版本 `1.1` 引入。`tool_call_parsers` 扩展点由接口版本 `1.2` 引入。
 
+### 扩展点声明表（Jarvis 内部开发者）
+> 本节面向**修改 Jarvis 本体**的开发者。写插件不需要读本节——插件作者只需在 `config.yaml` 声明字段。
+Jarvis 的全部扩展点定义收敛在 `src/jarvis/jarvis_utils/plugin_extensions.py` 的 `EXTENSIONS` 声明表里，它是**唯一事实来源**：
+- **派生关系**：`_PLUGIN_EXTENSION_FIELDS`（扩展点字段白名单 frozenset）与 `_PLUGIN_EXTENSION_FIELD_API_VERSION`（字段 → 引入版本）由本表派生，`jarvis_utils/utils.py` 直接引用，不再硬编码；`PluginRegistry` 的登记类别（`_REGISTRY_STORAGE`）与撤销器标识（`_REVOKER_STORAGE`）也按表驱动。
+- **`PluginExtension` 字段**：
+  | 字段 | 含义 |
+  | --- | --- |
+  | `field` | `config.yaml` 中的字段名（扩展点白名单键） |
+  | `api_version` | 该字段首次引入的插件接口版本（如 `"1.1"`/`"1.2"`） |
+  | `kind` | 字段值形态：`dir`（目录路径列表）或 `structured`（结构化声明） |
+  | `registry` | `PluginRegistry` 登记类别标识；`None` 表示不登记（如 `ENV`/`replace_map` 等纯配置合并字段） |
+  | `revoker` | 撤销器标识，对应 `PluginRegistry.set_<revoker>_revoker`；`None` 表示无独立撤销器 |
+  | `loader` | 加载器可读标识（谁消费该字段），仅用于文档与自检展示 |
+  | `description` | 人类可读说明 |
+  | `revoke_note` | 撤销方式说明。非空表示该扩展点**不由 PluginRegistry 撤销器撤销**，而是由调用方显式撤销（如 `input_sources`/`output_sources` 由 `jarvis_agent/io_sources.py` 的 `stop_input_sources`/`stop_output_sources` 撤销） |
+- **新增扩展点的步骤**：
+  1. 在 `EXTENSIONS` 追加一条 `PluginExtension`；
+  2. 若该扩展点需在卸载时撤销：在 `PluginRegistry` 增加登记容器与 `set_<revoker>_revoker`，并在注册方（如网关启动处）调用它注册撤销器；
+  3. 若确实由调用方显式撤销、不走撤销器：填 `revoke_note` 说明原因。
+- **启动自检（fail loud）**：网关启动时调用 `validate_extensions()` 校验声明表与 `PluginRegistry` 一致性——`kind` 非法、`registry` 不是已知类别、`revoker` 不是已知标识、或「声明了 `registry` 却既无 `revoker` 又无 `revoke_note`」（登记了却撤不掉 = 静默资源泄漏）都会报错并通过 `save_exception` 记录。新增扩展点后务必启动一次网关确认自检通过。
+
 ## 四、扩展点开发规范
 
 ### 1. 工具（tools/）
