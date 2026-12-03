@@ -586,7 +586,7 @@
           <button
             class="lobby-rename-btn ok"
             :disabled="installDialog.downloading"
-            @click="downloadExtension()"
+            @click="handleDownloadExtension()"
           >{{ installDialog.downloading ? '下载中…' : '下载插件包' }}</button>
         </div>
       </div>
@@ -1855,7 +1855,9 @@ function closeInstallDialog() {
   if (installDialog.value.visible) installDialog.value.visible = false
 }
 
-async function downloadExtension() {
+// 注意：函数名不能与 props.downloadExtension 同名——同名的函数声明会覆盖 props 解构出的
+// 同名绑定（Vue 编译器会报 vue/no-dupe-keys 且实际调用可能指向自身导致递归）。
+async function handleDownloadExtension() {
   if (installDialog.value.downloading) return
   if (typeof props.downloadExtension !== 'function') {
     installDialog.value.error = '当前环境不支持下载，请从源码目录 browser_extension/ 手动加载'
