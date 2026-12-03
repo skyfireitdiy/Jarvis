@@ -44,6 +44,44 @@ _LEN_SIZE = struct.calcsize(_LEN_FMT)
 _LOG_REL_PATH = os.path.join(".jarvis", "sessions", "session_daemon.log")
 
 
+def _close_inherited_fds(keep: int) -> None:
+    """关闭 fork 后子进程从父进程继承来的所有 fd（保留 ``keep``）。
+
+    ``os.fork()`` 会复制父进程的整个 fd 表，包括 Web Gateway 的 listen
+    socket、日志文件、终端等。守护子进程只需要管道读端，其余 fd 必须关闭，
+    否则会与父进程争抢同一 socket 上的连接（见 ``start()`` 中的说明）。
+
+    实现要点：
+    - 用 ``os.scandir('/proc/self/fd')`` 枚举（Linux）；不可用时回退到
+      ``resource.getrlimit(RLIMIT_NOFILE)`` 逐个关闭；
+    - 保留 0/1/2（stdin/stdout/stderr）与 ``keep``（管道读端）；
+    - 任何异常都静默忽略：关闭 fd 失败不应影响守护进程的核心职责。
+
+    参数:
+        keep: 需要保留的 fd（管道读端）。
+    """
+    try:
+        try:
+            fds = [int(entry.name) for entry in os.scandir("/proc/self/fd")]
+        except Exception:
+            import resource
+
+            soft_limit = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+            # 上限过大时（如 1e6）逐个 close 会很慢，截断到一个合理值
+            fds = list(range(0, min(int(soft_limit), 65536)))
+        for fd in fds:
+            if fd <= 2 or fd == keep:
+                continue
+            try:
+                os.close(fd)
+            except OSError:
+                # 已关闭 / 无效 fd，忽略
+                pass
+    except Exception:
+        # fd 清理失败不阻断守护进程主流程
+        pass
+
+
 def _log_event(event: str, detail: str = "") -> None:
     """向守护进程事件日志追加一行。
 
@@ -115,6 +153,18 @@ class SessionDaemon:
                 except Exception:
                     # setsid 失败（如已是会话首进程）不阻断主流程
                     pass
+                # 关键：关闭从父进程继承来的所有文件描述符（管道读端除外）。
+                #
+                # os.fork() 会让子进程继承父进程的全部 fd，包括父进程已 listen
+                # 的 Web Gateway socket。若不关闭，父子两个进程会同时 accept()
+                # 同一个端口，内核把新连接随机分给其中一个：
+                #   - 前端 WS 若被子进程 accept，连接只登记在子进程的
+                #     gateway._auth_store 里；
+                #   - 而 Agent 主循环在父进程里跑，emit_output() 走父进程的
+                #     gateway，_auth_store 为空 -> authorized=False ->
+                #     流式输出只进消息缓存、不实时下发，前端表现为「卡住」。
+                # 关闭继承 fd 后，端口只由父进程持有，连接归属确定。
+                _close_inherited_fds(keep=read_fd)
                 _log_event(
                     "start",
                     f"ppid={os.getppid()} pgid={os.getpgid(0)} sid={os.getsid(0)}",
