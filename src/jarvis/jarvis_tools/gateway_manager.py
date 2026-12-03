@@ -1041,8 +1041,8 @@ class GatewayManagerTool:
         - Node 层：master 为中心，其余节点直连 master（节点注册表无父子字段）
         - Agent -> Node：Agent 运行在哪个节点上
         - Agent -.proxy.-> Node：Agent 经 proxy_node 代理访问模型
-        - Daemon -> Node：按主机名匹配（daemon 未上报所属网关节点）
-        - 浏览器扩展 -> Daemon：按主机名匹配（同一台机器上的 daemon）
+        - Daemon -> Node：恒为 master（仅 master 提供 daemon 连接能力，child 不支持）
+        - 浏览器扩展 -> Daemon：按主机名匹配（同一台机器上的 daemon，用于展示归属）
 
         返回:
             Dict[str, Any]: 精简拓扑（nodes/agents/daemons/browser_exts/edges/mermaid）
@@ -1184,15 +1184,11 @@ class GatewayManagerTool:
                     {"from": agent["id"], "to": agent["proxy_node"], "rel": "proxy"}
                 )
 
-        # Daemon -> Node：按主机名匹配（daemon 不上报所属网关节点）
-        # 节点注册表无 hostname 字段，只能按 node_id 与主机名匹配（不区分大小写）
-        node_by_host = {n["id"].strip().lower(): n["id"] for n in nodes}
+        # Daemon -> Node：只有 master 网关提供 daemon 连接能力（child 不提供），
+        # 故所有 daemon 会话都归属 master，不做主机名猜测。
         for daemon in daemons:
-            host = str(daemon["hostname"]).strip().lower()
-            target = node_by_host.get(host)
-            daemon["node_id"] = target
-            if target:
-                edges.append({"from": daemon["id"], "to": target, "rel": "daemon_on"})
+            daemon["node_id"] = "master"
+            edges.append({"from": daemon["id"], "to": "master", "rel": "daemon_on"})
 
         # 浏览器扩展 -> Daemon：同主机名匹配
         daemon_by_host = {
@@ -1225,8 +1221,7 @@ class GatewayManagerTool:
             lines.append(
                 f'    daemon_{_q(daemon["id"])}[/"daemon: {_q(daemon["hostname"])}"/]'
             )
-            if daemon.get("node_id"):
-                lines.append(f"    daemon_{_q(daemon['id'])} --> node_{_q(daemon['node_id'])}")
+            lines.append(f"    daemon_{_q(daemon['id'])} --> master")
         for ext in browser_exts:
             lines.append(f'    ext_{_q(ext["id"])}[["{_q(ext["browser"] or "ext")}"]]')
             if ext.get("daemon_id"):
