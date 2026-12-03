@@ -14,7 +14,9 @@ import { graphviz } from 'd3-graphviz'
 import { escapeHtml } from '../diffRenderer.js'
 
 const PLANTUML_SERVER_URL = 'https://www.plantuml.com/plantuml/svg/'
-const PLANTUML_BLOCK_LANGUAGE = 'plantuml'
+// PlantUML 代码块可用的语言标记：```plantuml 与 ```puml 两种写法都支持
+// （.puml 是 PlantUML 源码文件的标准扩展名，很多文档用 ```puml 围栏）。
+const PLANTUML_BLOCK_LANGUAGES = ['plantuml', 'puml']
 const MERMAID_BLOCK_LANGUAGE = 'mermaid'
 const DOT_BLOCK_LANGUAGES = ['dot', 'graphviz']
 
@@ -37,7 +39,8 @@ export function useDiagramRender() {
   }
 
   function isPlantUmlLanguage(language) {
-    return String(language || '').trim().toLowerCase() === PLANTUML_BLOCK_LANGUAGE
+    const normalized = String(language || '').trim().toLowerCase()
+    return PLANTUML_BLOCK_LANGUAGES.includes(normalized)
   }
 
   /**
