@@ -17,6 +17,7 @@ import {
   rotatedDimensions,
   formatFileSize,
   formatScalePercent,
+  stageTransform,
 } from './imagePreviewState.js'
 
 describe('isImagePreviewData', () => {
@@ -104,6 +105,19 @@ describe('zoomAt', () => {
     const pAfter = (anchor.x - after.offsetX) / after.scale
     expect(pAfter).toBeCloseTo(pBefore)
   })
+  it('任意偏移与锚点下锚点像素均保持不动（回归：stage/img 两层坐标系）', () => {
+    const before = { scale: 1.5, offsetX: 37, offsetY: -12 }
+    const anchor = { x: -220, y: 140 }
+    for (const target of [0.75, 1, 2.4, 6]) {
+      const after = zoomAt(before, target, anchor.x, anchor.y)
+      const pBeforeX = (anchor.x - before.offsetX) / before.scale
+      const pBeforeY = (anchor.y - before.offsetY) / before.scale
+      const pAfterX = (anchor.x - after.offsetX) / after.scale
+      const pAfterY = (anchor.y - after.offsetY) / after.scale
+      expect(pAfterX).toBeCloseTo(pBeforeX, 6)
+      expect(pAfterY).toBeCloseTo(pBeforeY, 6)
+    }
+  })
   it('缩放倍数不变时原样返回', () => {
     expect(zoomAt({ scale: 1, offsetX: 5, offsetY: 6 }, 1, 10, 10)).toEqual({
       scale: 1,
@@ -116,6 +130,19 @@ describe('zoomAt', () => {
     expect(next.scale).toBe(2)
     expect(next.offsetX).toBe(0)
     expect(zoomAt({ scale: 1 }, 0, 0, 0).scale).toBe(1)
+  })
+})
+
+describe('stageTransform', () => {
+  it('以 -50% 居中为基准叠加像素偏移', () => {
+    expect(stageTransform(0, 0)).toBe('translate(calc(-50% + 0px), calc(-50% + 0px))')
+    expect(stageTransform(12, -8)).toBe('translate(calc(-50% + 12px), calc(-50% + -8px))')
+  })
+  it('非法输入按 0 处理', () => {
+    expect(stageTransform(undefined, null)).toBe(
+      'translate(calc(-50% + 0px), calc(-50% + 0px))',
+    )
+    expect(stageTransform(NaN, 'x')).toBe('translate(calc(-50% + 0px), calc(-50% + 0px))')
   })
 })
 

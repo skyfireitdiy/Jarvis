@@ -440,6 +440,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  /* 绝对定位的 stage 以本容器为定位基准（容器中心 = 图片默认中心） */
+  position: relative;
   overflow: hidden;
   padding: 0;
   background: var(--color-bg-tertiary);
@@ -457,7 +459,17 @@
 .image-preview-body.is-dragging {
   cursor: grabbing;
 }
+/* 外层 stage：负责平移。left/top:50% 定位到容器中心，transform 中的
+   translate(-50%, -50%) 把 stage 中心对齐容器中心，再叠加像素偏移
+   （见 imagePreviewState.stageTransform）。 */
+.image-preview-stage {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  will-change: transform;
+}
 .image-preview-img {
+  display: block;
   max-width: none;
   max-height: none;
   transform-origin: center center;
