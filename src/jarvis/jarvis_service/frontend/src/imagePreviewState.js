@@ -67,6 +67,14 @@ export function zoomAt(view, nextScale, anchorX = 0, anchorY = 0) {
     offsetY: ay - (ay - offsetY) * ratio,
   }
 }
+// 外层 stage 的 transform：把图片中心对齐容器中心（-50%），再叠加像素偏移。
+// 与 zoomAt 的坐标系一致——图片中心 = 容器中心 + (offsetX, offsetY)，
+// 平移为纯像素位移，不会被 scale 放大。
+export function stageTransform(offsetX, offsetY) {
+  const x = Number(offsetX) || 0
+  const y = Number(offsetY) || 0
+  return `translate(calc(-50% + ${x}px), calc(-50% + ${y}px))`
+}
 // 旋转角度归一化到 [0, 360)
 export function normalizeRotation(deg) {
   const n = Number(deg)

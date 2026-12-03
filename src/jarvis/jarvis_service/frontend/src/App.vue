@@ -1487,15 +1487,22 @@
         >
           <div v-if="imagePreview.loading" class="diff-loading">加载中...</div>
           <div v-else-if="imagePreview.error" class="diff-error">{{ imagePreview.error }}</div>
-          <img
-            v-else
-            class="image-preview-img"
-            :src="imagePreview.src"
-            :alt="imagePreview.title"
-            :style="imagePreviewImgStyle"
-            draggable="false"
-            @load="onImagePreviewImgLoad"
-          />
+          <!-- 两层结构：stage 负责「平移」，img 负责「旋转 + 缩放」。
+               坐标系以容器中心为原点（stage 用 left/top:50% + translate(-50%,-50%)
+               把图片中心对齐容器中心，再加上 offsetX/offsetY 像素偏移），
+               与 imagePreviewState.zoomAt 的锚点推导保持一致：
+                 图片像素点 p 在容器上的位置 = offset + p * scale
+               因此缩放时锚点不动，拖拽位移也不会被 scale 放大。 -->
+          <div v-else class="image-preview-stage" :style="imagePreviewStageStyle">
+            <img
+              class="image-preview-img"
+              :src="imagePreview.src"
+              :alt="imagePreview.title"
+              :style="imagePreviewImgStyle"
+              draggable="false"
+              @load="onImagePreviewImgLoad"
+            />
+          </div>
         </div>
         <div class="image-preview-footer">
           <span class="image-preview-path" :title="imagePreview.path">{{ imagePreview.path }}</span>
@@ -2183,6 +2190,7 @@ import {
   rotatedDimensions,
   formatFileSize,
   formatScalePercent,
+  stageTransform,
 } from './imagePreviewState.js'
 import { useSession } from './composables/useSession.js'
 import { useChat } from './composables/useChat.js'
@@ -7161,12 +7169,20 @@ function onImagePreviewImgLoad(event) {
   imagePreview.value = { ...state, naturalWidth, naturalHeight }
   fitImagePreviewToWindow()
 }
-// 图片变换样式：先旋转再缩放/平移（transform 从右往左应用）
+// 外层 stage 的样式：只负责平移（像素偏移），图片中心 = 容器中心 + offset。
+// translate(-50%, -50%) 让 stage（即图片）中心对齐容器中心，再叠加 offset。
+const imagePreviewStageStyle = computed(() => {
+  const state = imagePreview.value
+  if (!state) return {}
+  return { transform: stageTransform(state.offsetX, state.offsetY) }
+})
+// 图片自身的变换：只做旋转与缩放，transform-origin 为图片中心（CSS 中已设），
+// 因此缩放围绕图片中心进行，平移由外层 stage 承担（不被 scale 放大）。
 const imagePreviewImgStyle = computed(() => {
   const state = imagePreview.value
   if (!state) return {}
   return {
-    transform: `translate(${state.offsetX}px, ${state.offsetY}px) rotate(${state.rotation}deg) scale(${state.scale})`,
+    transform: `rotate(${state.rotation}deg) scale(${state.scale})`,
     cursor: state.dragging ? 'grabbing' : 'grab',
   }
 })
