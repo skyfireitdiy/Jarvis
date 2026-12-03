@@ -2117,6 +2117,11 @@ import {
   resolveImagePath,
   toDataUrl,
 } from './markdownLocalImages.js'
+import {
+  applyCachedImages,
+  replaceImagesInHtml,
+  loadImageDataUrl,
+} from './sessionLocalImages.js'
 import { useSession } from './composables/useSession.js'
 import { useChat } from './composables/useChat.js'
 import { useFileTree } from './composables/useFileTree.js'
@@ -5162,6 +5167,9 @@ async function loadHistoryMessages(prepend = false, agentId = null) {
           _stableId: stableId,
         }
       })
+    // 历史消息的本地图片：渲染时只替换了缓存命中的图片，这里对未命中的异步加载，
+    // 就绪后对已渲染 HTML 做字符串级替换（不整段重渲染，避免打断 mermaid/dot 图表）。
+    loadHistoryLocalImages(processedMessages, targetAgentId)
 
     // 获取目标 Agent 的消息列表
     const currentOutputs = allOutputs.value.get(targetAgentId) || []
@@ -7045,6 +7053,35 @@ function resolvePreviewNodeId(agentId, explicitNodeId) {
     if (agent && agent.node_id) return String(agent.node_id).trim()
   }
   return getWorkspaceTargetNodeId()
+}
+
+// 历史消息里的本地图片（![](相对路径)）异步加载。
+// 基准目录取该消息所属 Agent 的 working_dir（会话消息没有文件目录锚点），
+// 节点取该 Agent 的 node_id。图片就绪后直接改写 processedMessages 中对应项的
+// html 字符串（不重渲染），因此不影响 mermaid/dot 图表与滚动位置。
+// 无本地图片时零开销：applyCachedImages 返回空 pending 即直接返回。
+function loadHistoryLocalImages(messages, agentId) {
+  const agent = agentList.value.find((a) => a.agent_id === agentId)
+  const baseDir = String(agent?.working_dir || '').trim()
+  const nodeId = String(agent?.node_id || '').trim() || 'master'
+  const tasks = []
+  for (const item of messages) {
+    if (item?.lang !== 'markdown') continue
+    const { pending } = applyCachedImages(item.text || '', baseDir)
+    for (const { url, absPath } of pending) {
+      tasks.push(
+        loadImageDataUrl(absPath, (abs) => loadLocalImageAsDataUrl(abs, '', agentId, nodeId))
+          .then((dataUrl) => (dataUrl ? { item, url, dataUrl } : null)),
+      )
+    }
+  }
+  if (tasks.length === 0) return
+  Promise.all(tasks).then((results) => {
+    for (const r of results) {
+      if (!r) continue
+      r.item.html = replaceImagesInHtml(r.item.html, new Map([[r.url, r.dataUrl]]))
+    }
+  })
 }
 
 // 插件目录树右键菜单回调结果处理：条目声明 display: preview 时，插件回调返回

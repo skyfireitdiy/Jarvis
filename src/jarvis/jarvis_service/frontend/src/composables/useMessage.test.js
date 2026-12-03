@@ -399,6 +399,45 @@ describe('useMessage', () => {
       const items = allOutputs.value.get('agent-1')
       expect(items[0].html).toContain('<h1')
     })
+    it('markdown 消息的本地图片异步加载后就地替换为 data URL', async () => {
+      const fetchWithAuth = vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ success: true, data: { mime: 'image/png', content_base64: 'AAA' } }),
+      }))
+      const { api, allOutputs, agentList } = makeHarness({ fetchWithAuth })
+      agentList.value = [{ agent_id: 'agent-1', working_dir: '/home/u/proj', node_id: 'master' }]
+      allOutputs.value.set('agent-1', [])
+      api.appendOutput({ text: '![a](./imgs/a.png)', output_type: 'stdout', lang: 'markdown' }, 'agent-1')
+      const item = allOutputs.value.get('agent-1')[0]
+      // 渲染时未命中缓存，保留原始 URL
+      expect(item.html).toContain('./imgs/a.png')
+      await vi.waitFor(() => {
+        expect(item.html).toContain('data:image/png;base64,AAA')
+      })
+      expect(fetchWithAuth).toHaveBeenCalledTimes(1)
+      const [url, options] = fetchWithAuth.mock.calls[0]
+      expect(url).toContain('/api/node/master/file-content-base64')
+      expect(JSON.parse(options.body).path).toBe('/home/u/proj/imgs/a.png')
+    })
+    it('非 markdown 消息不发起本地图片请求', () => {
+      const fetchWithAuth = vi.fn()
+      const { api, allOutputs } = makeHarness({ fetchWithAuth })
+      allOutputs.value.set('agent-1', [])
+      api.appendOutput({ text: '![a](./imgs/a.png)', output_type: 'stdout', lang: 'text' }, 'agent-1')
+      expect(fetchWithAuth).not.toHaveBeenCalled()
+    })
+    it('本地图片加载失败时保留原始 URL，不影响正文', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const fetchWithAuth = vi.fn(async () => ({ ok: false, json: async () => ({ success: false }) }))
+      const { api, allOutputs, agentList } = makeHarness({ fetchWithAuth })
+      agentList.value = [{ agent_id: 'agent-1', working_dir: '/home/u/proj', node_id: 'master' }]
+      allOutputs.value.set('agent-1', [])
+      api.appendOutput({ text: '![a](./imgs/bad.png)', output_type: 'stdout', lang: 'markdown' }, 'agent-1')
+      const item = allOutputs.value.get('agent-1')[0]
+      await vi.waitFor(() => expect(fetchWithAuth).toHaveBeenCalledTimes(1))
+      expect(item.html).toContain('./imgs/bad.png')
+      warn.mockRestore()
+    })
     it('execution 消息按 execution_id 去重', () => {
       const { api, allOutputs } = makeHarness()
       allOutputs.value.set('agent-1', [])

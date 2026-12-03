@@ -25,6 +25,12 @@ import * as monaco from 'monaco-editor/esm/vs/editor/editor.main.js'
 import { marked } from 'marked'
 import { renderSideBySideDiff } from '../diffRenderer.js'
 import { linkifyFilePaths, createFileLinkMarkedExtension } from '../filePathLinks.js'
+import {
+  applyCachedImages,
+  replaceImagesInHtml,
+  loadImageDataUrl,
+  toDataUrl,
+} from '../sessionLocalImages.js'
 import historyStorage from '../historyStorage.js'
 /* global ElMessage */
 
@@ -323,6 +329,9 @@ function handleMessage(message, agentId = null) {
         streamingMessage.text += payload.text || ''
         // 使用 renderMessageHtml 确保流式消息和历史消息使用相同的渲染逻辑
         streamingMessage.html = renderMessageHtml(streamingMessage)
+        // 本地图片不能在每个 chunk 都请求（几十个 chunk 会打出几十次请求），
+        // 这里节流：同一 Agent 在 STREAM_IMAGE_LOAD_INTERVAL_MS 内最多加载一次。
+        scheduleStreamingImageLoad(targetAgentId, streamingMessage)
         // 流式消息触发滚动（自动滚动开启时），只滚动该 Agent 自己的容器；
         // 仅当该 Agent 就是当前查看的 Agent 且无独立 Panel 容器时，才回退到 outputList，
         // 避免后台 Agent 的流式输出把用户正在查看的其他 Agent 视图滚到底。
@@ -787,6 +796,74 @@ const CODE_LANGS = new Set([
 // 使 Agent 回复正文中的行内代码路径（`/a/b/c.md`）与裸路径可点击。
 // 代码块（```...```）不处理，避免误伤代码内容。
 marked.use(createFileLinkMarkedExtension())
+// 会话消息里本地图片的基准目录：会话消息没有「文件所在目录」锚点，
+// 统一以该消息所属 Agent 的 working_dir 为基准（与用户预期一致：会话里引用的
+// 图片通常相对 Agent 工作目录）。找不到 Agent 时返回空串，此时只有绝对路径可用。
+function resolveSessionImageBaseDir(payload) {
+  const agentId =
+    payload?.agent_id ||
+    payload?.context?.agent_id ||
+    payload?.context?.agent ||
+    currentAgentId.value
+  if (!agentId) return ''
+  const agent = agentList.value.find(a => a.agent_id === agentId)
+  return String(agent?.working_dir || '').trim()
+}
+// 读取一张本地图片为 data URL（经节点 /file-content-base64）。
+// 失败返回 null（保留原始 URL，表现为图片裂开，不影响正文）。
+async function fetchSessionImageDataUrl(absPath, agentId) {
+  try {
+    const { host, port } = getGatewayAddress()
+    const agent = agentList.value.find(a => a.agent_id === agentId)
+    const targetNodeId = String(agent?.node_id || '').trim() || 'master'
+    const response = await fetchWithAuth(
+      buildNodeHttpUrl(host, port, targetNodeId, 'file-content-base64'),
+      {
+        method: 'POST',
+        body: JSON.stringify({ path: absPath, node_id: targetNodeId }),
+      },
+    )
+    const result = await response.json()
+    if (!response.ok || !result.success || !result.data) return null
+    return toDataUrl(result.data.mime, result.data.content_base64)
+  } catch (e) {
+    console.warn('[session-image] 本地图片请求失败:', absPath, e)
+    return null
+  }
+}
+// 异步加载消息里的本地图片，就绪后回调 onLoaded(Map<原始 url, dataUrl>)。
+// 无本地图片（或全部已缓存/已失败）时不发起任何请求，也不回调。
+// 流式消息每个 chunk 都会重渲染，调用方需自行节流（见 STREAM_CHUNK）。
+function loadSessionImages(payload, agentId, onLoaded) {
+  if (payload?.lang !== 'markdown') return
+  const baseDir = resolveSessionImageBaseDir({ ...payload, agent_id: agentId })
+  const { pending } = applyCachedImages(payload.text || '', baseDir)
+  if (pending.length === 0) return
+  Promise.all(
+    pending.map(async ({ url, absPath }) => {
+      const dataUrl = await loadImageDataUrl(absPath, p => fetchSessionImageDataUrl(p, agentId))
+      return dataUrl ? [url, dataUrl] : null
+    }),
+  ).then(results => {
+    const replacements = new Map(results.filter(Boolean))
+    if (replacements.size > 0) onLoaded(replacements)
+  })
+}
+// 流式消息本地图片加载节流：同一 Agent 每 STREAM_IMAGE_LOAD_INTERVAL_MS 最多加载一次。
+// 图片一旦加载成功会进缓存，后续 chunk 的同步渲染直接命中缓存，无需再请求。
+const STREAM_IMAGE_LOAD_INTERVAL_MS = 1000
+const streamImageLoadAt = new Map()
+function scheduleStreamingImageLoad(agentId, streamingMessage) {
+  const now = Date.now()
+  const last = streamImageLoadAt.get(agentId) || 0
+  if (now - last < STREAM_IMAGE_LOAD_INTERVAL_MS) return
+  streamImageLoadAt.set(agentId, now)
+  loadSessionImages(streamingMessage, agentId, (replacements) => {
+    // 流式消息可能已被 STREAM_END 移除，此时不再处理
+    if (streamingMessages.value.get(agentId) !== streamingMessage) return
+    streamingMessage.html = replaceImagesInHtml(streamingMessage.html, replacements)
+  })
+}
 
 function renderMessageHtml(payload) {
   // 插件消息渲染器（message_renderers 扩展点，Issue #381）：
@@ -814,7 +891,12 @@ function renderMessageHtml(payload) {
     }
   }
   if (payload?.lang === 'markdown') {
-    return marked.parse(payload.text || '', { breaks: true })
+    // 本地图片（![](相对路径)）：浏览器会相对页面 URL 解析而 404，这里先同步替换
+    // 已在缓存中的图片为 data URL，未命中的原样保留并登记待加载（见 appendOutput
+    // 的 loadSessionImages 与 App.vue 的历史加载路径）。无本地图片时行为与引入前一致。
+    const baseDir = resolveSessionImageBaseDir(payload)
+    const { markdown } = applyCachedImages(payload.text || '', baseDir)
+    return marked.parse(markdown, { breaks: true })
   } else if (CODE_LANGS.has(payload?.lang)) {
     // 代码语言：包装在 markdown 代码块中，以便语法高亮
     return marked.parse(`\`\`\`${payload.lang}\n${payload.text || ''}\n\`\`\``)
@@ -891,6 +973,11 @@ function appendOutput(payload, agentId = null) {
   }
 
   currentOutputs.push(outputItem)
+  // markdown 消息的本地图片异步加载：就绪后对已渲染 HTML 做字符串级替换，
+  // 不整段重渲染（保留 mermaid/dot 图表与用户选中状态）。无本地图片时零开销。
+  loadSessionImages(payload, resolvedAgentId, (replacements) => {
+    outputItem.html = replaceImagesInHtml(outputItem.html, replacements)
+  })
 
   // 消息数量限制：超过100条时截断前50条，只保留后50条，避免DOM过多致页面卡顿
   if (currentOutputs.length > 100) {
