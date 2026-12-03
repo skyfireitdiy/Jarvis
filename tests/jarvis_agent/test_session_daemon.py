@@ -16,7 +16,6 @@ import time
 import pytest
 
 from jarvis.jarvis_agent.session_daemon import SessionDaemon
-from jarvis.jarvis_agent.session_daemon import _close_inherited_fds
 from jarvis.jarvis_agent.session_daemon import build_snapshot_files
 
 pytestmark = pytest.mark.skipif(
