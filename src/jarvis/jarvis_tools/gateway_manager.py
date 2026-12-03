@@ -39,6 +39,7 @@ class GatewayManagerTool:
     19. **join_group**: 加入群组
     20. **leave_group**: 退出群组
     21. **send_group_message**: 发送群组消息
+    22. **get_topology**: 获取网络拓扑（节点星型连接 + Agent 所在节点 + Agent 代理节点链路）
 
     **重要提示**：
     - 每次调用只能执行一种操作
@@ -56,7 +57,7 @@ class GatewayManagerTool:
 
 每次调用只能执行一个 operation（见 operation 参数），其余参数随 operation 而异。操作大致分几类：
 - Agent：send_to_agent 向 Agent 发消息；list_agents 列出 Agent；create_agent 创建 Agent；delete_agent 删除 Agent；regenerate_agent 无损重生 Agent；get_node_secret 取节点连接密钥
-- 节点/网关：list_nodes 节点信息；get_master_url 查当前节点使用的 master 网关地址；list_model_groups 模型组列表；list_directory 目录浏览；exec_command 在指定节点执行 shell 命令（需 command，可选 node_id/working_dir/timeout）；update_nodes_code 更新所有节点代码；restart_nodes 一键重启节点服务
+- 节点/网关：list_nodes 节点信息；get_topology 网络拓扑（master 为中心的子节点星型连接 + 各 Agent 所在节点 + Agent 经 proxy_node 代理访问模型的链路）；get_master_url 查当前节点使用的 master 网关地址；list_model_groups 模型组列表；list_directory 目录浏览；exec_command 在指定节点执行 shell 命令（需 command，可选 node_id/working_dir/timeout）；update_nodes_code 更新所有节点代码；restart_nodes 一键重启节点服务
 - 定时任务：create_timer / list_timers / get_timer / delete_timer
 - 群组：create_group / list_groups / get_group / join_group / leave_group / send_group_message
 - 聊天：chat_list_rooms / chat_get_online_clients / list_sessions / chat_get_room_members / chat_send_room_message / chat_send_private_message（消息会自动加 [Agent名字] 前缀，并以 owner 身份发送）；list_sessions 返回每个活跃连接（会话）及其对应用户
@@ -73,6 +74,7 @@ class GatewayManagerTool:
                     "send_to_agent",
                     "list_agents",
                     "list_nodes",
+                    "get_topology",
                     "get_master_url",
                     "list_model_groups",
                     "create_agent",
@@ -383,6 +385,8 @@ class GatewayManagerTool:
                 return self._list_agents()
             elif action == "list_nodes":
                 return self._list_nodes()
+            elif action == "get_topology":
+                return self._get_topology()
             elif action == "get_master_url":
                 return self._get_master_url_info()
             elif action == "list_model_groups":
@@ -1023,6 +1027,244 @@ class GatewayManagerTool:
             }
         else:
             return {"success": False, "stdout": "", "stderr": result["error"]}
+
+    def _get_topology(self) -> Dict[str, Any]:
+        """获取网络拓扑（Node / Daemon / 浏览器扩展 / Agent 的关系）。
+
+        数据来源（均在工具侧组装，网关无需新增接口）：
+        - /api/node/status       -> 节点注册表（master + 子节点）、Agent 路由
+        - /api/agents            -> Agent 列表（含 node_id / proxy_node）
+        - /api/daemon/sessions   -> 在线守护进程会话（node_id 形如 daemon-<host>-<pid>）
+        - /api/browser-ext/sessions -> 在线浏览器扩展会话（client_id 形如 ext-xxx）
+
+        关系口径：
+        - Node 层：master 为中心，其余节点直连 master（节点注册表无父子字段）
+        - Agent -> Node：Agent 运行在哪个节点上
+        - Agent -.proxy.-> Node：Agent 经 proxy_node 代理访问模型
+        - Daemon -> Node：按主机名匹配（daemon 未上报所属网关节点）
+        - 浏览器扩展 -> Daemon：按主机名匹配（同一台机器上的 daemon）
+
+        返回:
+            Dict[str, Any]: 精简拓扑（nodes/agents/daemons/browser_exts/edges/mermaid）
+        """
+        err = self._get_master_url("get topology")
+        if err:
+            return err
+        status_result = self._request_gateway(
+            method="GET",
+            path="/api/node/status",
+            error_prefix="Failed to get topology",
+        )
+        if not status_result["success"]:
+            return {
+                "success": False,
+                "stdout": "",
+                "stderr": status_result.get("error") or "Failed to get topology",
+            }
+        # /api/node/status 直接返回 {"success": true, "data": {...}}；
+        # 兼容旧网关把业务信封再包一层 data 的返回形式
+        gateway_data = status_result["data"]
+        if not gateway_data.get("success", True):
+            return {
+                "success": False,
+                "stdout": "",
+                "stderr": f"Gateway returned error: {gateway_data.get('error', 'unknown error')}",
+            }
+        data = gateway_data.get("data", {}) or {}
+        if not data and "nodes" in gateway_data:
+            data = gateway_data
+        node_cfg = data.get("node", {}) or {}
+        gateway_version = data.get("version")
+
+        # ---------- 1. 节点 ----------
+        nodes: List[Dict[str, Any]] = []
+        seen_nodes = set()
+        for item in data.get("nodes", []) or []:
+            node_id = str(item.get("node_id") or "").strip()
+            if not node_id or node_id in seen_nodes:
+                continue
+            seen_nodes.add(node_id)
+            nodes.append(
+                {
+                    "id": node_id,
+                    "type": "node",
+                    "status": item.get("status") or "unknown",
+                    "version": item.get("version"),
+                }
+            )
+        if "master" not in seen_nodes:
+            nodes.insert(
+                0,
+                {
+                    "id": "master",
+                    "type": "node",
+                    "status": "online",
+                    "version": gateway_version,
+                },
+            )
+            seen_nodes.add("master")
+        node_ids = {n["id"] for n in nodes}
+
+        # ---------- 2. Agent ----------
+        agents: List[Dict[str, Any]] = []
+        agents_result = self._list_agents()
+        if agents_result.get("success"):
+            try:
+                raw_agents = json.loads(agents_result["stdout"]).get("agents", []) or []
+            except (json.JSONDecodeError, KeyError):
+                raw_agents = []
+            for agent in raw_agents:
+                agent_id = str(agent.get("agent_id") or "").strip()
+                if not agent_id:
+                    continue
+                agents.append(
+                    {
+                        "id": agent_id,
+                        "type": "agent",
+                        "name": agent.get("name") or "",
+                        "status": agent.get("status") or "unknown",
+                        "node_id": str(agent.get("node_id") or "").strip() or None,
+                        "proxy_node": str(agent.get("proxy_node") or "").strip() or None,
+                    }
+                )
+
+        # ---------- 3. Daemon ----------
+        daemons: List[Dict[str, Any]] = []
+        daemon_result = self._request_gateway(
+            method="GET", path="/api/daemon/sessions", error_prefix="Failed to list daemons"
+        )
+        if daemon_result["success"]:
+            for sess in daemon_result["data"].get("sessions", []) or []:
+                sys_info = sess.get("system_info") or {}
+                daemons.append(
+                    {
+                        "id": sess.get("node_id") or sess.get("client_id"),
+                        "type": "daemon",
+                        "hostname": sess.get("hostname") or sys_info.get("hostname") or "",
+                        "name": sess.get("name") or "",
+                        "platform": sess.get("platform") or sys_info.get("os_name") or "",
+                        "version": sess.get("daemon_version"),
+                    }
+                )
+
+        # ---------- 4. 浏览器扩展 ----------
+        browser_exts: List[Dict[str, Any]] = []
+        ext_result = self._request_gateway(
+            method="GET",
+            path="/api/browser-ext/sessions",
+            error_prefix="Failed to list browser extensions",
+        )
+        if ext_result["success"]:
+            for sess in ext_result["data"].get("sessions", []) or []:
+                browser_info = sess.get("browser_info") or {}
+                browser_exts.append(
+                    {
+                        "id": sess.get("client_id"),
+                        "type": "browser_ext",
+                        "name": sess.get("name") or "",
+                        "browser": browser_info.get("name") or "",
+                        "os": browser_info.get("os") or "",
+                        "version": sess.get("extension_version"),
+                        "tab_count": len(sess.get("tabs") or []),
+                    }
+                )
+
+        # ---------- 5. 关系边 ----------
+        edges: List[Dict[str, Any]] = []
+        for node in nodes:
+            if node["id"] != "master":
+                edges.append({"from": "master", "to": node["id"], "rel": "node_link"})
+        for agent in agents:
+            if agent["node_id"]:
+                edges.append(
+                    {"from": agent["node_id"], "to": agent["id"], "rel": "runs_on"}
+                )
+            if agent["proxy_node"] and agent["proxy_node"] in node_ids:
+                edges.append(
+                    {"from": agent["id"], "to": agent["proxy_node"], "rel": "proxy"}
+                )
+
+        # Daemon -> Node：按主机名匹配（daemon 不上报所属网关节点）
+        # 节点注册表无 hostname 字段，只能按 node_id 与主机名匹配（不区分大小写）
+        node_by_host = {n["id"].strip().lower(): n["id"] for n in nodes}
+        for daemon in daemons:
+            host = str(daemon["hostname"]).strip().lower()
+            target = node_by_host.get(host)
+            daemon["node_id"] = target
+            if target:
+                edges.append({"from": daemon["id"], "to": target, "rel": "daemon_on"})
+
+        # 浏览器扩展 -> Daemon：同主机名匹配
+        daemon_by_host = {
+            str(d["hostname"]).strip().lower(): d["id"] for d in daemons if d["hostname"]
+        }
+        for ext in browser_exts:
+            host = str(ext["name"]).strip().lower()
+            target = daemon_by_host.get(host)
+            ext["daemon_id"] = target
+            if target:
+                edges.append({"from": ext["id"], "to": target, "rel": "ext_on"})
+
+        # ---------- 6. mermaid ----------
+        def _q(text: Any) -> str:
+            return str(text).replace('"', "'")
+
+        def _label(text: Any) -> str:
+            # mermaid 引号标签内不能含双引号；过长名称截断以保持图形可读
+            clean = str(text).replace('"', "'")
+            return clean if len(clean) <= 24 else clean[:21] + "..."
+
+        lines = ["graph LR"]
+        lines.append('    master(("master"))')
+        for node in nodes:
+            if node["id"] == "master":
+                continue
+            lines.append(f'    node_{_q(node["id"])}(["{_q(node["id"])}"])')
+            lines.append(f"    master --> node_{_q(node['id'])}")
+        for daemon in daemons:
+            lines.append(
+                f'    daemon_{_q(daemon["id"])}[/"daemon: {_q(daemon["hostname"])}"/]'
+            )
+            if daemon.get("node_id"):
+                lines.append(f"    daemon_{_q(daemon['id'])} --> node_{_q(daemon['node_id'])}")
+        for ext in browser_exts:
+            lines.append(f'    ext_{_q(ext["id"])}[["{_q(ext["browser"] or "ext")}"]]')
+            if ext.get("daemon_id"):
+                lines.append(f"    ext_{_q(ext['id'])} -.-> daemon_{_q(ext['daemon_id'])}")
+        for agent in agents:
+            lines.append(
+                f'    agent_{_q(agent["id"])}("{_label(agent["name"] or agent["id"])}")'
+            )
+            if agent["node_id"]:
+                lines.append(f"    node_{_q(agent['node_id'])} --> agent_{_q(agent['id'])}")
+            if agent["proxy_node"] and agent["proxy_node"] in node_ids:
+                lines.append(
+                    f"    agent_{_q(agent['id'])} -.代理.-> node_{_q(agent['proxy_node'])}"
+                )
+
+        topology = {
+            "current_node_id": node_cfg.get("node_id"),
+            "node_mode": node_cfg.get("node_mode"),
+            "default_proxy_node": node_cfg.get("default_proxy_node"),
+            "stats": {
+                "nodes": len(nodes),
+                "agents": len(agents),
+                "running_agents": sum(1 for a in agents if a["status"] == "running"),
+                "daemons": len(daemons),
+                "browser_exts": len(browser_exts),
+            },
+            "nodes": nodes,
+            "agents": agents,
+            "daemons": daemons,
+            "browser_exts": browser_exts,
+            "edges": edges,
+            "mermaid": "\n".join(lines),
+        }
+        return {
+            "success": True,
+            "stdout": json.dumps(topology, ensure_ascii=False, indent=2),
+            "stderr": "",
+        }
 
     def _get_master_url_info(self) -> Dict[str, Any]:
         """获取当前节点使用的 master 网关地址。
