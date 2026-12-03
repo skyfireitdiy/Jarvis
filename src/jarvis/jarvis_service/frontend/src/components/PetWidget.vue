@@ -346,9 +346,11 @@ const petClasses = computed(() => [
     'is-walk': petWalking.value,
     'face-left': petFaceDir.value < 0,
     'rune-running': petState.value === 'running',
-    'rune-waiting': petWaitingAgents.length > 0,
+    'rune-waiting': petWaitingAgents.value.length > 0,
     'rune-sleep': petSleep.value,
     // is-casting 仅用于「法阵类」法术，避免覆盖 act-throw 等其它法术的动画
+    // 注意：petCastKind 是 computed，必须用 .value 读取；漏写 .value 会让条件恒为 false，
+    // 法阵类法术的 is-casting 动画就永远不生效。
     'is-casting': petCastKind.value === 'array',
     'power-save': petPowerSaveActive.value,
     'pet-compact': isMobileView.value,
