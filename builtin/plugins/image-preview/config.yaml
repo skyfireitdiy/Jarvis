@@ -1,0 +1,46 @@
+# image-preview 内置插件：目录树右键菜单 / 会话文件路径 图片预览
+# 演示 context_menu_items 扩展点用于二进制文件的场景：与 md-preview 一样声明
+# 菜单条目 + display: preview，但回调返回的不是 Markdown 文本，而是图片元信息
+# （data.kind = "image"）。前端识别 kind 后打开「图片预览弹窗」，支持缩放、
+# 拖拽平移、旋转、适应窗口、1:1、复制图片等交互，图片字节由宿主经
+# POST /api/node/{node}/file-content-base64 读取（插件 api 只做路径校验）。
+id: image-preview
+name: image-preview
+version: 1.0.0
+description: 目录树右键菜单图片预览（context_menu_items 扩展点，支持缩放/拖拽/旋转）
+logo: frontend/icon.svg
+api_version: "1.0"
+frontend:
+  context_menu_items:
+    - id: preview
+      title: "图片预览"
+      entry: frontend/menu.js
+      icon: frontend/icon.svg
+      # callback: 回调函数名，须在 plugin/api.py 的 PUBLIC_FUNCTIONS 白名单内；
+      # 不写则默认用条目 id（preview）作为函数名
+      callback: preview_image
+      # match: 仅当右键目标是图片文件时显示（nodeType: file 且后缀命中 ext）
+      match:
+        nodeType: file
+        ext: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif"]
+      # display: preview 表示回调返回预览数据，前端用预览弹窗展示；
+      # 返回 data.kind === "image" 时打开图片预览弹窗（否则按 Markdown 预览）
+      display: preview
+  # file_link_handlers 扩展点：点击会话/终端消息中的文件路径时优先交给插件处理。
+  # 未注册任何处理器时，点击路径的默认行为是在编辑器中打开文件；
+  # 处理器失败时会自动回退到编辑器打开，不影响用户操作。
+  file_link_handlers:
+    - id: preview-file-link
+      title: "图片预览"
+      callback: preview_image
+      match:
+        ext: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif"]
+      display: preview
+  # file_link_menu_items 扩展点：右键会话消息中的文件路径时，在菜单中追加条目。
+  file_link_menu_items:
+    - id: preview-on-right-click
+      title: "图片预览"
+      callback: preview_image
+      match:
+        ext: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif"]
+      display: preview

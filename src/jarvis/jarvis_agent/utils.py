@@ -2657,7 +2657,7 @@ def _build_plugin_capabilities(config: dict, plugin_dir=None) -> List[dict]:
                 title = str(item.get("title") or item_id)
                 display = item.get("display")
                 if display == "preview":
-                    desc = f"目录树右键菜单「{title}」：回调返回 Markdown，前端以预览弹窗展示"
+                    desc = f"目录树右键菜单「{title}」：回调返回预览数据（Markdown 或图片），前端以预览弹窗展示"
                 else:
                     desc = f"目录树右键菜单「{title}」：点击调用插件私有功能回调"
                 _append("frontend", f"右键菜单：{title}", desc)
@@ -2678,7 +2678,7 @@ def _build_plugin_capabilities(config: dict, plugin_dir=None) -> List[dict]:
                 scope = f"（匹配 {'/'.join(exts)}）" if exts else "（匹配任意文件）"
                 display = handler.get("display")
                 if display == "preview":
-                    desc = f"点击文件路径「{title}」：回调返回 Markdown，前端以预览弹窗展示{scope}"
+                    desc = f"点击文件路径「{title}」：回调返回预览数据（Markdown 或图片），前端以预览弹窗展示{scope}"
                 else:
                     desc = f"点击文件路径「{title}」：调用插件私有功能回调处理{scope}"
                 _append("frontend", f"文件链接：{title}", desc)
@@ -2699,7 +2699,7 @@ def _build_plugin_capabilities(config: dict, plugin_dir=None) -> List[dict]:
                 scope = f"（匹配 {'/'.join(exts)}）" if exts else "（匹配任意文件）"
                 display = item.get("display")
                 if display == "preview":
-                    desc = f"文件路径右键菜单「{title}」：回调返回 Markdown，前端以预览弹窗展示{scope}"
+                    desc = f"文件路径右键菜单「{title}」：回调返回预览数据（Markdown 或图片），前端以预览弹窗展示{scope}"
                 else:
                     desc = f"文件路径右键菜单「{title}」：点击调用插件私有功能回调{scope}"
                 _append("frontend", f"路径右键菜单：{title}", desc)

@@ -193,6 +193,8 @@ def test_frontend_context_menu_items_capability():
     assert len(frontend_caps) == 2
     assert frontend_caps[0]["name"] == "右键菜单：Markdown 预览"
     assert "预览弹窗" in frontend_caps[0]["description"]
+    # display: preview 的文案不绑定具体格式（Markdown / 图片共用同一弹窗分发）
+    assert "Markdown 或图片" in frontend_caps[0]["description"]
     assert frontend_caps[1]["name"] == "右键菜单：导出"
     assert "回调" in frontend_caps[1]["description"]
 
