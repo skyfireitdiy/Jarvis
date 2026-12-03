@@ -45,7 +45,10 @@ def safe_name(name: str) -> str:
             out.append("_")
     s = "".join(out).strip("_") or "unit"
     if len(s) > 120:
-        digest = hashlib.sha1(name.encode("utf-8")).hexdigest()[:8]
+        # 仅用于文件名去重（非安全用途），显式声明 usedforsecurity=False
+        digest = hashlib.sha1(
+            name.encode("utf-8"), usedforsecurity=False
+        ).hexdigest()[:8]
         s = s[:110] + "-" + digest
     return s
 
