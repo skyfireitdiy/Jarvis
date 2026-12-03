@@ -24,7 +24,7 @@ import { nextTick } from 'vue'
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.main.js'
 import { marked } from 'marked'
 import { renderSideBySideDiff } from '../diffRenderer.js'
-import { linkifyFilePaths, createFileLinkMarkedExtension } from '../filePathLinks.js'
+import { linkifyFilePaths, createFileLinkMarkedExtension, openLinksInNewTab } from '../filePathLinks.js'
 import {
   applyCachedImages,
   replaceImagesInHtml,
@@ -877,7 +877,7 @@ function renderMessageHtml(payload) {
   // 用户输入原样就是用户敲下的内容，不能按 markdown 或代码语言渲染，
   // 否则 `# 标题`、`- 列表`、`**加粗**` 之类会被当成排版语法而丢失原始换行。
   if (payload?.output_type === 'user_input') {
-    return linkifyFilePaths(payload.text || '').html
+    return openLinksInNewTab(linkifyFilePaths(payload.text || '').html)
   }
   if (payload?.output_type === 'DIFF') {
     // 专门的 DIFF 类型：解析 side by side diff 数据
@@ -896,13 +896,16 @@ function renderMessageHtml(payload) {
     // 的 loadSessionImages 与 App.vue 的历史加载路径）。无本地图片时行为与引入前一致。
     const baseDir = resolveSessionImageBaseDir(payload)
     const { markdown } = applyCachedImages(payload.text || '', baseDir)
-    return marked.parse(markdown, { breaks: true })
+    // 外链在新标签页打开：marked 的 link 渲染器负责大部分场景，
+    // 这里再统一后处理一遍，覆盖插件渲染器/裸 URL 自动链接等旁路。
+    return openLinksInNewTab(marked.parse(markdown, { breaks: true }))
   } else if (CODE_LANGS.has(payload?.lang)) {
     // 代码语言：包装在 markdown 代码块中，以便语法高亮
     return marked.parse(`\`\`\`${payload.lang}\n${payload.text || ''}\n\`\`\``)
   } else {
-    // 纯文本：识别其中的文件路径并链接化，点击可在编辑器中打开（diff 路径点击的扩展）
-    return linkifyFilePaths(payload.text || '').html
+    // 纯文本：识别其中的文件路径并链接化，点击可在编辑器中打开（diff 路径点击的扩展）；
+    // 其中的外链同样在新标签页打开。
+    return openLinksInNewTab(linkifyFilePaths(payload.text || '').html)
   }
 }
 

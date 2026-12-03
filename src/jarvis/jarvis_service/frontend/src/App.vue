@@ -2122,6 +2122,7 @@ self.MonacoEnvironment = {
   },
 }
 import { marked } from 'marked'
+import { openLinksInNewTab } from './filePathLinks.js'
 import hljs from 'highlight.js'
 import 'highlight.js/styles/github-dark.css'
 import 'xterm/css/xterm.css'
@@ -7445,7 +7446,8 @@ async function openMarkdownPreview({ data }) {
     title: (data && data.title) || '',
     path: mdPath,
     content,
-    html: marked.parse(renderSource, { breaks: true }),
+    // 外链在新标签页打开（与会话消息一致，避免把预览弹窗整页替换掉）
+    html: openLinksInNewTab(marked.parse(renderSource, { breaks: true })),
     loading: false,
     error: null,
   }

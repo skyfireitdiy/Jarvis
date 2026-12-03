@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { Marked } from 'marked'
-import { linkifyFilePaths, createFileLinkMarkedExtension } from './filePathLinks.js'
+import {
+  linkifyFilePaths,
+  createFileLinkMarkedExtension,
+  openLinksInNewTab,
+} from './filePathLinks.js'
 
 // 从 html 中抽出所有被识别为文件链接的路径
 function links(html) {
@@ -207,5 +211,67 @@ describe('createFileLinkMarkedExtension', () => {
     expect(html).not.toContain('<script>')
     expect(html).toContain('&lt;script&gt;')
     expect(html).not.toContain('&amp;lt;')
+  })
+})
+
+describe('openLinksInNewTab', () => {
+  it('外链补 target=_blank 与 rel=noopener noreferrer', () => {
+    const html = openLinksInNewTab('<p><a href="https://example.com/a?b=1">示例</a></p>')
+    expect(html).toContain('target="_blank"')
+    expect(html).toContain('rel="noopener noreferrer"')
+    expect(html).toContain('href="https://example.com/a?b=1"')
+  })
+  it('http / mailto / tel 同样处理', () => {
+    expect(openLinksInNewTab('<a href="http://a.com">a</a>')).toContain('target="_blank"')
+    expect(openLinksInNewTab('<a href="mailto:a@b.com">m</a>')).toContain('target="_blank"')
+    expect(openLinksInNewTab("<a href='tel:123'>t</a>")).toContain('target="_blank"')
+  })
+  it('站内锚点与相对链接保持原样', () => {
+    const anchor = '<a href="#section">跳转</a>'
+    const relative = '<a href="./docs/a.html">文档</a>'
+    expect(openLinksInNewTab(anchor)).toBe(anchor)
+    expect(openLinksInNewTab(relative)).toBe(relative)
+  })
+  it('已显式声明 target 的链接不被改写', () => {
+    const html = '<a href="https://a.com" target="_self">a</a>'
+    expect(openLinksInNewTab(html)).toBe(html)
+  })
+  it('无链接的 HTML 原样返回（零开销）', () => {
+    const html = '<p>没有链接 <code>x</code></p>'
+    expect(openLinksInNewTab(html)).toBe(html)
+    expect(openLinksInNewTab('')).toBe('')
+    expect(openLinksInNewTab(null)).toBe('')
+  })
+  it('多个链接全部处理', () => {
+    const html = openLinksInNewTab('<a href="https://a.com">a</a> 与 <a href="https://b.com">b</a>')
+    expect(html.match(/target="_blank"/g)).toHaveLength(2)
+  })
+  it('与 marked 扩展配合：Markdown 外链在新标签页打开', () => {
+    const instance = new Marked()
+    instance.use(createFileLinkMarkedExtension())
+    const html = openLinksInNewTab(instance.parse('[示例](https://example.com/x)', { breaks: true }))
+    expect(html).toContain('href="https://example.com/x"')
+    expect(html).toContain('target="_blank"')
+    expect(html).not.toContain('target="_blank" target="_blank"')
+  })
+  it('裸 URL 自动链接同样在新标签页打开', () => {
+    const instance = new Marked()
+    instance.use(createFileLinkMarkedExtension())
+    const html = openLinksInNewTab(instance.parse('见 <https://example.com/y>', { breaks: true }))
+    expect(html).toContain('target="_blank"')
+  })
+  it('Markdown 链接标题被保留且转义', () => {
+    const instance = new Marked()
+    instance.use(createFileLinkMarkedExtension())
+    const html = instance.parse('[示例](https://example.com/z "标题")', { breaks: true })
+    expect(html).toContain('target="_blank"')
+    expect(html).toContain('title="标题"')
+  })
+  it('链接文本中的行内代码路径仍被链接化（互不干扰）', () => {
+    const instance = new Marked()
+    instance.use(createFileLinkMarkedExtension())
+    const html = instance.parse('[看 `src/a/b.py`](https://example.com)', { breaks: true })
+    expect(links(html)).toEqual(['src/a/b.py'])
+    expect(html).toContain('target="_blank"')
   })
 })

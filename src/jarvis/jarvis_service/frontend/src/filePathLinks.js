@@ -158,6 +158,31 @@ export function linkifyFilePaths(text) {
 // `src/x/y.py:12`），否则原样保留为 <code>。
 const INLINE_CODE_PATH_RE = /^(?:\/[\p{L}\p{N}_.@+\-~%]+(?:\/[\p{L}\p{N}_.@+\-~%]+)+|(?:\.{1,2}\/)?[\p{L}\p{N}_.@+\-~%]+(?:\/[\p{L}\p{N}_.@+\-~%]+)+)(?::\d+(?::\d+)?)?$/u
 
+// ===== 超链接（http/https/mailto 等）在新标签页打开 =====
+// 会话消息里的 <a> 点击后默认在当前页跳转，会把整个 Jarvis 界面替换成目标页面，
+// 用户只能靠后退键回来（甚至丢失未发送的输入）。这里统一给外链补上
+// target="_blank" + rel="noopener noreferrer"，由浏览器在新标签页打开。
+// 安全：rel 中的 noopener 防止目标页通过 window.opener 反向操作本页。
+// 只对 http/https/mailto/tel 等真正的外链生效；站内锚点（#xxx）与相对链接
+// （如 ./docs/a.html）保持原行为，避免把站内导航也弹到新标签页。
+const EXTERNAL_LINK_RE = /^(?:https?:|mailto:|tel:)/i
+function isExternalHref(href) {
+  return EXTERNAL_LINK_RE.test(String(href ?? '').trim())
+}
+// 给一段 HTML 中的所有外链 <a> 补 target/rel（已带 target 的保持不变）。
+// 用于 marked 渲染结果与纯文本消息的最终 HTML 后处理，保证两条渲染路径一致。
+export function openLinksInNewTab(html) {
+  const source = String(html ?? '')
+  if (!source || source.indexOf('<a ') === -1) return source
+  return source.replace(/<a\s([^>]*)>/gi, (tag, attrs) => {
+    // 已显式声明 target 的链接尊重原声明（如插件自行指定）
+    if (/\btarget\s*=/i.test(attrs)) return tag
+    const hrefMatch = attrs.match(/\bhref\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i)
+    const href = hrefMatch ? (hrefMatch[2] ?? hrefMatch[3] ?? hrefMatch[4] ?? '') : ''
+    if (!isExternalHref(href)) return tag
+    return `<a ${attrs} target="_blank" rel="noopener noreferrer">`
+  })
+}
 // 把一段纯文本中的路径替换为链接 HTML（复用 linkifyFilePaths 的识别规则）
 function linkifyPlainTextSegment(text) {
   const { html, count } = linkifyFilePaths(text)
@@ -184,6 +209,20 @@ export function createFileLinkMarkedExtension() {
           )
         }
         return false
+      },
+      // 超链接：外链（http/https/mailto/tel）在新标签页打开，避免把整个
+      // Jarvis 界面替换成目标页面；站内锚点与相对链接保持默认行为。
+      // 返回 false 让 marked 走默认 link 渲染（由 marked 统一转义），
+      // 这里只负责改写在标记层面无法表达 target 的场景。
+      link(href, title, text) {
+        if (!isExternalHref(href)) return false
+        const safeHref = escapeHtml(href)
+        const titleAttr = title ? ` title="${escapeHtml(title)}"` : ''
+        // text 是已渲染的行内 HTML（可能含强调/代码），不能再转义
+        return (
+          `<a href="${safeHref}"${titleAttr} target="_blank" rel="noopener noreferrer">` +
+          `${text}</a>`
+        )
       },
       // 纯文本 token：识别其中的路径并链接化（不改变其余文本）。
       // 注意：marked 会对 text token 的输出再做一次实体转义（escape），
