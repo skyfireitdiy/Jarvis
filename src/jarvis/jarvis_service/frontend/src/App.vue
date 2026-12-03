@@ -1445,6 +1445,13 @@
                 <path d="M21 15l-5-5L5 21"></path>
               </svg>
             </button>
+            <button class="icon-btn" @click="exportMarkdownPreviewPdf" title="导出 PDF（浏览器打印）" v-if="mdPreview.html && !mdPreview.loading">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 9V2h12v7"></path>
+                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+                <rect x="6" y="14" width="12" height="8"></rect>
+              </svg>
+            </button>
             <button class="icon-btn" @click="closeMarkdownPreview" title="关闭">✕</button>
           </div>
         </div>
@@ -1472,6 +1479,13 @@
                 <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
                 <circle cx="8.5" cy="8.5" r="1.5"></circle>
                 <path d="M21 15l-5-5L5 21"></path>
+              </svg>
+            </button>
+            <button class="icon-btn" @click="exportImagePreviewPdf" title="导出 PDF（浏览器打印）" v-if="imagePreview.src">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 9V2h12v7"></path>
+                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+                <rect x="6" y="14" width="12" height="8"></rect>
               </svg>
             </button>
             <button class="icon-btn" @click="closeImagePreview" title="关闭">✕</button>
@@ -2148,6 +2162,7 @@ import SessionPanel from './components/SessionPanel.vue'
 import { renderSideBySideDiff, escapeHtml } from './diffRenderer.js'
 import { parseUnifiedDiff, extractDiffContext } from './gitDiffParser.js'
 import { exportElementAsImage } from './utils/exportImage.js'
+import { exportMarkdownAsPdf, exportImageAsPdf } from './utils/printPdf.js'
 import { useDiff } from './composables/useDiff.js'
 import RenameAgentModal from './components/RenameAgentModal.vue'
 import InputPromptModal from './components/InputPromptModal.vue'
@@ -7331,6 +7346,42 @@ async function exportMarkdownPreviewImage(event) {
       ? '图片已复制并下载'
       : '已下载图片'
   showToast(tip, 'success')
+}
+// 导出 Markdown 预览为 PDF：走浏览器打印（打印对话框里选「另存为 PDF」）。
+// 内容取预览里已渲染好的 HTML（含已内联的本地图片 data URL），
+// 样式从当前页面复制并在 printPdf 里追加白底可打印覆盖样式。
+async function exportMarkdownPreviewPdf() {
+  const state = mdPreview.value
+  if (!state || !state.html) {
+    showToast('没有可导出的内容', 'error')
+    return
+  }
+  const result = await exportMarkdownAsPdf({
+    html: state.html,
+    title: state.title || state.path || 'Markdown 预览',
+  })
+  if (!result.ok) {
+    showToast(result.error || '导出 PDF 失败', 'error')
+    return
+  }
+  showToast('已打开打印对话框，选择「另存为 PDF」即可导出', 'success')
+}
+// 导出图片预览为 PDF：走浏览器打印，输出原图（不带当前缩放/旋转视图状态）。
+async function exportImagePreviewPdf() {
+  const state = imagePreview.value
+  if (!state || !state.src) {
+    showToast('没有可导出的图片', 'error')
+    return
+  }
+  const result = await exportImageAsPdf({
+    src: state.src,
+    title: state.title || state.path || '图片预览',
+  })
+  if (!result.ok) {
+    showToast(result.error || '导出 PDF 失败', 'error')
+    return
+  }
+  showToast('已打开打印对话框，选择「另存为 PDF」即可导出', 'success')
 }
 // 读取 Agent 本地图片并转成 data URL（Markdown 预览用）。
 // 相对路径以 Markdown 文件所在目录为基准解析为绝对路径，再经节点
