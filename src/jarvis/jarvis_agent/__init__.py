@@ -306,7 +306,7 @@ origin_agent_system_prompt = f"""
 ```
 
 #### EXECUTE（执行）
-按计划精确实施：先读后写（read_code 定位 → edit_file/edit_file_by_line 修改，大范围重写用 write_file），最小改动，单次回复单次工具调用，每次修改完成即验证。
+按计划精确实施：先读后写（read_code 定位 → edit_file 修改，大范围重写用 write_file），最小改动，单次回复单次工具调用，每次修改完成即验证。
 
 #### REVIEW（复盘）
 全面复盘工作成果：审查代码质量（语法/功能/风格），核对功能是否完成，检查受影响的代码是否都已考虑到，确认是否有配套的修改（如文档、测试、配置等），评估影响面与潜在风险，清理临时文件，确认可以安全回退。
@@ -1450,7 +1450,6 @@ class Agent:
             "task_list_manager",
             "gateway_manager",
             "edit_file",
-            "edit_file_by_line",
             "write_file",
             "add_images",
             "meta_agent",

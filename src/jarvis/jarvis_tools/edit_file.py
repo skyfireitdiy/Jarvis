@@ -5,11 +5,9 @@ from typing import Any
 from typing import Dict
 
 from jarvis.jarvis_tools.edit_file_common import (
-    count_matches,
     find_actual_search_text,
     generate_diff_preview,
     is_file_in_workspace_subdir,
-    preserve_quote_style,
     read_file_with_backup,
     write_file_with_rollback,
 )
@@ -23,9 +21,10 @@ class edit_file:
     name = "edit_file"
     description = (
         "在文件中查找 search 文本并替换为 replace（精确匹配）。"
-        "search 需包含足够的上下文以唯一定位目标位置；若匹配到多处，默认不替换并报错，"
+        "search 必须能唯一定位目标位置：匹配到多处时默认不替换并报错，"
         "可显式设置 replace_all=true 替换全部匹配。"
-        "若想整文件重写，请改用 write_file；若想按行号替换，请改用 edit_file_by_line。"
+        "替换文本按原样写入，不会自动改写引号风格；"
+        "若想整文件重写，请改用 write_file。"
     )
 
     parameters = {
@@ -37,7 +36,11 @@ class edit_file:
             },
             "search": {
                 "type": "string",
-                "description": "要查找的原文（需精确匹配，建议包含足够上下文以唯一定位）",
+                "description": (
+                    "要查找的原文（需精确匹配，建议包含足够上下文以唯一定位）。"
+                    "编辑已存在文件前必须先用 read_code 读取该文件，"
+                    "且读取后文件不得被改动，否则会被拒绝。"
+                ),
             },
             "replace": {
                 "type": "string",
@@ -87,6 +90,28 @@ class edit_file:
                 "stderr": "replace_all 参数必须是布尔值",
             }
         return None
+
+    @staticmethod
+    def _check_read_before_edit(abs_path: str, file_path: str) -> str:
+        """校验目标文件是否已用 read_code 读取过且读取后未被改动。
+
+        返回空字符串表示通过；否则返回需要回给模型的错误提示。
+        """
+        from jarvis.jarvis_tools.read_code import ReadCodeTool
+
+        state = ReadCodeTool.get_read_state(abs_path)
+        hint = f"请先用 read_code 读取该文件（确认当前内容）后再编辑：{file_path}"
+        if not state:
+            return f"未读取过该文件，禁止直接编辑。{hint}"
+        try:
+            stat = os.stat(abs_path)
+        except OSError as e:
+            return f"无法读取文件状态: {e}"
+        if stat.st_mtime != state.get("mtime") or float(stat.st_size) != state.get(
+            "size"
+        ):
+            return f"文件在最近一次读取后已被修改，禁止基于过期内容编辑。{hint}"
+        return ""
 
     @staticmethod
     def _build_not_found_error(search: str, file_path: str) -> str:
@@ -144,6 +169,18 @@ class edit_file:
                     "stderr": f"{file_path}: {error_msg}",
                 }
 
+            # read-before-edit：目标文件已存在时，必须先 read_code 读取过且期间未被改动
+            abs_path = os.path.abspath(file_path)
+            if os.path.exists(abs_path):
+                unread_error = edit_file._check_read_before_edit(abs_path, file_path)
+                if unread_error:
+                    PrettyOutput.auto_print(f"❌ {file_path}: {unread_error}")
+                    return {
+                        "success": False,
+                        "stdout": "",
+                        "stderr": f"{file_path}: {unread_error}",
+                    }
+
             # 读取原内容并创建备份（文件不存在时返回空内容）
             (
                 original_content,
@@ -161,8 +198,8 @@ class edit_file:
                         )
                         pass
 
-            actual_search = find_actual_search_text(original_content, search)
-            if actual_search is None:
+            located = find_actual_search_text(original_content, search)
+            if located is None:
                 _cleanup_backup()
                 error_msg = edit_file._build_not_found_error(search, file_path)
                 PrettyOutput.auto_print(f"❌ {file_path}: {error_msg}")
@@ -172,13 +209,17 @@ class edit_file:
                     "stderr": f"{file_path}: {error_msg}",
                 }
 
-            styled_replace = preserve_quote_style(search, actual_search, replace)
-            match_count = count_matches(original_content, actual_search)
+            actual_search, match_start, match_end = located
+            match_count = original_content.count(actual_search)
 
             if match_count == 1:
-                new_content = original_content.replace(actual_search, styled_replace, 1)
+                new_content = (
+                    original_content[:match_start]
+                    + replace
+                    + original_content[match_end:]
+                )
             elif replace_all:
-                new_content = original_content.replace(actual_search, styled_replace)
+                new_content = original_content.replace(actual_search, replace)
             else:
                 _cleanup_backup()
                 error_msg = (
@@ -192,7 +233,6 @@ class edit_file:
                     "stderr": f"{file_path}: {error_msg}",
                 }
 
-            abs_path = os.path.abspath(file_path)
             write_success, write_error = write_file_with_rollback(
                 abs_path, new_content, backup_path, detected_encoding
             )
