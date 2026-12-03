@@ -226,11 +226,21 @@ describe('openLinksInNewTab', () => {
     expect(openLinksInNewTab('<a href="mailto:a@b.com">m</a>')).toContain('target="_blank"')
     expect(openLinksInNewTab("<a href='tel:123'>t</a>")).toContain('target="_blank"')
   })
-  it('站内锚点与相对链接保持原样', () => {
-    const anchor = '<a href="#section">跳转</a>'
-    const relative = '<a href="./docs/a.html">文档</a>'
-    expect(openLinksInNewTab(anchor)).toBe(anchor)
-    expect(openLinksInNewTab(relative)).toBe(relative)
+  it('站内锚点与相对链接同样在新标签页打开（所有链接一律新标签页）', () => {
+    const anchor = openLinksInNewTab('<a href="#section">跳转</a>')
+    const relative = openLinksInNewTab('<a href="./docs/a.html">文档</a>')
+    expect(anchor).toContain('target="_blank"')
+    expect(anchor).toContain('rel="noopener noreferrer"')
+    expect(anchor).toContain('href="#section"')
+    expect(relative).toContain('target="_blank"')
+    expect(relative).toContain('href="./docs/a.html"')
+  })
+  it('Markdown 站内锚点链接同样在新标签页打开', () => {
+    const instance = new Marked()
+    instance.use(createFileLinkMarkedExtension())
+    const html = instance.parse('[跳转](#section)', { breaks: true })
+    expect(html).toContain('href="#section"')
+    expect(html).toContain('target="_blank"')
   })
   it('已显式声明 target 的链接不被改写', () => {
     const html = '<a href="https://a.com" target="_self">a</a>'
