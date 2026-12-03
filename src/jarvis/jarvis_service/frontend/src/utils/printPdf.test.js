@@ -179,6 +179,15 @@ describe('exportMarkdownAsPdf / exportImageAsPdf', () => {
     document.body.innerHTML = ''
   })
 
+  it('覆盖样式解除宿主页面的高度/溢出约束（否则只能打印一页）', () => {
+    // 预览弹窗的容器规则（max-height:90vh + overflow:hidden）被复制进 iframe 时
+    // 会把正文裁成一屏，必须被 !important 覆盖
+    expect(PRINT_OVERRIDE_CSS).toContain('max-height: none !important')
+    expect(PRINT_OVERRIDE_CSS).toContain('overflow: visible !important')
+    expect(PRINT_OVERRIDE_CSS).toContain('.md-preview-content')
+    expect(PRINT_OVERRIDE_CSS).toContain('@page')
+  })
+
   it('Markdown 导出会带上白底覆盖样式', async () => {
     const r = await exportMarkdownAsPdf({ html: '<h1>标题</h1>', title: 't' })
     expect(r.ok).toBe(true)

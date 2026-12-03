@@ -163,6 +163,55 @@ body {
   max-height: 90vh;
   object-fit: contain;
 }
+/* 关键：解绑宿主页面带来的高度/溢出约束。
+   预览弹窗内的内容容器（如 .md-preview-content）位于 .diff-modal-overflow:hidden
+   + .diff-modal-body{flex:1;min-height:0;overflow:hidden} 的滚动容器里，
+   这些规则被复制进 iframe 后会把正文限制成「一屏高度 + 内部滚动」，
+   打印结果就只有一页（其余内容被裁掉）。这里统一放开高度与溢出。 */
+html, body,
+body > div,
+.message-body,
+.message-body.markdown-content,
+.markdown-content,
+.md-preview-content,
+.md-preview-body {
+  height: auto !important;
+  max-height: none !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+  position: static !important;
+  flex: none !important;
+}
+/* 列表：页面里 li 用 list-style-position: inside + 蓝色 marker，打印时统一成常规缩进 */
+.message-body.markdown-content ol,
+.message-body.markdown-content ul,
+.markdown-content ol,
+.markdown-content ul {
+  padding-left: 24px !important;
+  margin: 8px 0 !important;
+}
+.message-body.markdown-content li,
+.markdown-content li {
+  list-style-position: outside !important;
+  color: #1f2328 !important;
+}
+.message-body.markdown-content li::marker,
+.markdown-content li::marker {
+  color: #4b5563 !important;
+}
+/* 表格行内允许跨页，避免整张大表被推到下一页或截断 */
+.message-body.markdown-content table:not(.diff-table) tr,
+.markdown-content table:not(.diff-table) tr {
+  page-break-inside: avoid;
+}
+.message-body.markdown-content h1,
+.message-body.markdown-content h2,
+.message-body.markdown-content h3,
+.markdown-content h1,
+.markdown-content h2,
+.markdown-content h3 {
+  page-break-after: avoid;
+}
 /* 打印时隐藏一切交互控件（复制/导出按钮等） */
 button,
 .icon-btn,
@@ -331,6 +380,21 @@ export async function printHtmlAsPdf({ html, imageTimeoutMs = 3000, cleanupDelay
     doc.close()
 
     await waitForImages(doc, imageTimeoutMs)
+    // 打印前确认内容高度已放开（宿主页面的 max-height/overflow 规则若被复制进来
+    // 会把正文裁成一屏，导致只打印出第一页）。
+    try {
+      const body = doc.body
+      if (body) {
+        body.style.height = 'auto'
+        body.style.maxHeight = 'none'
+        body.style.overflow = 'visible'
+        const h = Math.max(body.scrollHeight || 0, body.offsetHeight || 0)
+        // 诊断用：若高度明显偏小（如 < 1500px），说明宿主页面的高度约束仍在生效
+        console.info('[PRINT-PDF] 打印内容高度:', h, 'px')
+      }
+    } catch (err) {
+      console.warn('[PRINT-PDF] 打印前调整正文高度失败:', err)
+    }
 
     const win = iframe.contentWindow
     if (!win || typeof win.print !== 'function') {
