@@ -98,6 +98,14 @@ class TestMaskAndWhitelist:
         assert is_whitelisted('password = os.environ["X"]')
         assert not is_whitelisted(f'db_password = "{FAKE_SECRET}"')
 
+    def test_whitelisted_test_placeholder_tokens(self):
+        """测试占位 token（*-for-*-tests）应被白名单放行，真实长随机值仍拦截。"""
+        assert is_whitelisted('AUTH_TOKEN = "test-token-for-unit-tests"')
+        assert is_whitelisted('AUTH_TOKEN = "test-token-for-base64-tests"')
+        assert is_whitelisted('AUTH_TOKEN = "test-token-for-gateway-test"')
+        # 真实形态（无 *-for-*-tests 命名约定）不得被放行
+        assert not is_whitelisted(f'AUTH_TOKEN = "{FAKE_SECRET}"')
+
 
 class TestScanFiles:
     """scan_files 的文件级行为与健壮性。"""

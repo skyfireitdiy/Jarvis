@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from jarvis.jarvis_web_gateway.app import create_app
 
+# 测试用占位 token（非真实凭据），命名遵循 *-for-*-tests 约定供凭据扫描器识别
 AUTH_TOKEN = "test-token-for-base64-tests"
 
 ENDPOINT = "/api/node/master/file-content-base64"

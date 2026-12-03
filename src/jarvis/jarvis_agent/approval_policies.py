@@ -358,7 +358,8 @@ class ApprovalPolicyRegistry:
         sys.modules[module_name] = module
         try:
             code = compile(source, file_path, "exec")
-            exec(code, module.__dict__)
+            # 加载插件/用户提供的 Python 模块（功能本身即执行源码），非不可信输入
+            exec(code, module.__dict__)  # nosec B102
         except Exception:
             sys.modules.pop(module_name, None)
             raise

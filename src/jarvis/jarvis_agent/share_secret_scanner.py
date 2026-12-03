@@ -83,6 +83,9 @@ WHITELIST_PATTERNS: List[re.Pattern] = [
     re.compile(
         r"-for-unit-tests"
     ),  # 单元测试占位 token（如 test-token-for-unit-tests）
+    re.compile(
+        r"-for-[a-z0-9]*-?tests?\b"
+    ),  # 单元测试占位 token 的通用形态（如 test-token-for-base64-tests）
 ]
 
 # 二进制/资源文件后缀直接跳过，避免误报与性能浪费
