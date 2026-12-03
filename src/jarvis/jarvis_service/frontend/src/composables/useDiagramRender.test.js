@@ -31,6 +31,14 @@ describe('useDiagramRender', () => {
       expect(isPlantUmlLanguage('')).toBe(false)
       expect(isPlantUmlLanguage(null)).toBe(false)
     })
+    it('isPlantUmlLanguage 也识别 puml（.puml 扩展名写法）', () => {
+      const { isPlantUmlLanguage } = makeHarness()
+      expect(isPlantUmlLanguage('puml')).toBe(true)
+      expect(isPlantUmlLanguage('PUML')).toBe(true)
+      expect(isPlantUmlLanguage(' puml ')).toBe(true)
+      expect(isPlantUmlLanguage('puml2')).toBe(false)
+      expect(isPlantUmlLanguage('pum')).toBe(false)
+    })
 
     it('isDotLanguage 识别 dot 与 graphviz', () => {
       const { isDotLanguage } = makeHarness()
