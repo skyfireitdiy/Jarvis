@@ -870,7 +870,15 @@ function renderMessageHtml(payload) {
   // 命中插件渲染器的消息由后端渲染并随 payload.html 下发，此处直接采用，
   // 不再走内置渲染。未声明任何插件渲染器时 payload.html 不存在，行为与引入前
   // 逐字符一致。空字符串视为无效，回退内置渲染。
-  if (typeof payload?.html === 'string' && payload.html.trim()) {
+  //
+  // 注意：流式消息（STREAM）的 html 是「上一帧渲染结果」，由 appendOutput 的
+  // STREAM_CHUNK 分支写回同一个对象（streamingMessage.html = renderMessageHtml(...)）。
+  // 若这里对流式消息也走 payload.html 短路，第二帧起会直接返回第一帧的 html，
+  // 导致后续 chunk 全部不渲染（表现为流式卡住、DOM 停在首个 chunk，例如首个
+  // chunk 恰为 `<br` 时页面只显示一个 `<br`）。因此流式消息必须每次重新渲染。
+  const isStreamingPayload =
+    payload?.isStreaming === true || payload?.output_type === 'STREAM'
+  if (!isStreamingPayload && typeof payload?.html === 'string' && payload.html.trim()) {
     return payload.html
   }
   // 用户输入回显（output_type=user_input）永远是纯文本，必须先于 lang 判断：

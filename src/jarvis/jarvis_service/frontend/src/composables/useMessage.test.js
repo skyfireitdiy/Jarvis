@@ -315,6 +315,30 @@ describe('useMessage', () => {
       })
       expect(html).toBe('<table><tr><td>插件表格</td></tr></table>')
     })
+    // 回归：流式消息的 html 是上一帧渲染结果，不能被 payload.html 短路复用。
+    // 否则第二帧起直接返回第一帧 html，后续 chunk 全部不渲染（表现为流式卡住，
+    // 若首个 chunk 恰为 `<br`，页面只显示一个 `<br`）。
+    it('流式消息不复用上一帧 html，每个 chunk 都重新渲染', () => {
+      const { api } = makeHarness()
+      const msg = { output_type: 'STREAM', text: '', lang: 'markdown', isStreaming: true }
+      msg.text += '<br'
+      msg.html = api.renderMessageHtml(msg)
+      expect(msg.html).toContain('&lt;br')
+      // 第二帧：即便 msg.html 已有值（上一帧结果），也必须重新渲染并包含新内容
+      msg.text += '后续内容'
+      msg.html = api.renderMessageHtml(msg)
+      expect(msg.html).toContain('后续内容')
+    })
+    it('非流式消息仍优先采用插件下发的 html', () => {
+      const { api } = makeHarness()
+      const html = api.renderMessageHtml({
+        output_type: 'stdout',
+        text: 'raw',
+        lang: 'markdown',
+        html: '<div>插件</div>',
+      })
+      expect(html).toBe('<div>插件</div>')
+    })
     it('空 html 视为无效，回退内置渲染', () => {
       const { api } = makeHarness()
       const html = api.renderMessageHtml({ text: '# 标题', lang: 'markdown', html: '   ' })
