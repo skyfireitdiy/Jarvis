@@ -4,7 +4,7 @@
 守护目标：
 1. 拓扑必须同时覆盖 Node / Agent / Daemon / 浏览器扩展四类实体；
 2. 关系边口径正确：master->子节点、Agent->所在节点、Agent->proxy_node、
-   daemon/ext 按主机名挂到节点/daemon 上；
+   daemon 恒挂 master（仅 master 提供 daemon 连接能力）、ext 按主机名挂同机 daemon；
 3. proxy_node 不在节点注册表中时不生成悬空边；
 4. mermaid 文本可生成且不含未转义的双引号。
 
@@ -149,13 +149,14 @@ def test_topology_edges(tool):
     # Agent 代理链路（仅对已注册节点生效）
     assert ("agent-1", "worker-b", "proxy") in edges
     assert ("agent-2", "not-registered", "proxy") not in edges
-    # daemon 按主机名挂到节点（hostA 未注册为节点 -> 不连边）
-    assert not any(e["rel"] == "daemon_on" for e in data["edges"])
-    # 浏览器扩展按主机名挂到 daemon
+    # daemon 恒挂 master（child 节点不提供 daemon 连接能力）
+    assert ("daemon-hostA-123", "master", "daemon_on") in edges
+    # 浏览器扩展按主机名挂到同机 daemon
     assert ("ext-abc", "daemon-hostA-123", "ext_on") in edges
 
 
-def test_daemon_links_to_node_by_hostname(tool, monkeypatch):
+def test_daemon_always_belongs_to_master(tool, monkeypatch):
+    """daemon 只连 master 网关：即使存在同名子节点，也不挂到子节点上。"""
     payload = _status_payload()
     payload["data"]["nodes"].append(
         {"node_id": "hostA", "status": "online", "version": "7.4.0"}
@@ -171,9 +172,9 @@ def test_daemon_links_to_node_by_hostname(tool, monkeypatch):
     )
     data = _topology(tool)
     edges = {(e["from"], e["to"], e["rel"]) for e in data["edges"]}
-    assert ("daemon-hostA-123", "hostA", "daemon_on") in edges
-    daemon = data["daemons"][0]
-    assert daemon["node_id"] == "hostA"
+    assert ("daemon-hostA-123", "master", "daemon_on") in edges
+    assert ("daemon-hostA-123", "hostA", "daemon_on") not in edges
+    assert data["daemons"][0]["node_id"] == "master"
 
 
 def test_mermaid_is_generated(tool):
@@ -183,6 +184,7 @@ def test_mermaid_is_generated(tool):
     assert "master --> node_worker-a" in mermaid
     assert "node_worker-a --> agent_agent-1" in mermaid
     assert "agent_agent-1 -.代理.-> node_worker-b" in mermaid
+    assert "daemon_daemon-hostA-123 --> master" in mermaid
     assert "ext_ext-abc -.-> daemon_daemon-hostA-123" in mermaid
     assert "not-registered" not in mermaid
     # 标签内不应出现裸双引号（除 mermaid 语法自带的外）
