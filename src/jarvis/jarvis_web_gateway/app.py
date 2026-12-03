@@ -10259,6 +10259,79 @@ def create_app(
                 "error": {"code": "INTERNAL_ERROR", "message": str(e)},
             }
 
+    async def _handle_file_content_base64_request(
+        payload: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """读取文件并按 base64 返回内容，供前端 <img src> 等直接嵌入二进制文件。
+
+        与 /file-content 的区别：/file-content 只返回 UTF-8 文本（二进制直接拒绝），
+        本接口返回 base64，用于 Markdown 预览里的本地图片（![](...) 引用 Agent 本地
+        相对路径）等场景。
+
+        安全约束：
+          - 路径必须为绝对路径且存在（复用 _validate_absolute_file_path）；
+          - 大小上限 MAX_FILE_SIZE_BYTES，避免把大文件塞进 JSON 响应；
+          - 权限沿用 file:read（见 _file_perm_map）。
+
+        返回：{success, data: {path, mime, size, content_base64}}
+        """
+        import base64
+        import mimetypes
+
+        try:
+            file_path = str(payload.get("path", "")).strip()
+            try:
+                target_path = _validate_absolute_file_path(file_path)
+            except ValueError as exc:
+                return {
+                    "success": False,
+                    "error": {"code": "INVALID_PATH", "message": str(exc)},
+                }
+            except FileNotFoundError as exc:
+                return {
+                    "success": False,
+                    "error": {"code": "NOT_FOUND", "message": str(exc)},
+                }
+            except IsADirectoryError as exc:
+                return {
+                    "success": False,
+                    "error": {"code": "NOT_A_FILE", "message": str(exc)},
+                }
+
+            file_size = target_path.stat().st_size
+            if file_size > MAX_FILE_SIZE_BYTES:
+                return {
+                    "success": False,
+                    "error": {
+                        "code": "FILE_TOO_LARGE",
+                        "message": "File size exceeds 10MB limit",
+                    },
+                }
+
+            with open(target_path, "rb") as binary_file:
+                raw = binary_file.read()
+
+            mime, _ = mimetypes.guess_type(str(target_path))
+            return {
+                "success": True,
+                "data": {
+                    "path": str(target_path),
+                    "mime": mime or "application/octet-stream",
+                    "size": len(raw),
+                    "content_base64": base64.b64encode(raw).decode("ascii"),
+                },
+            }
+        except PermissionError:
+            return {
+                "success": False,
+                "error": {"code": "PERMISSION_DENIED", "message": "Permission denied"},
+            }
+        except Exception as e:
+            return {
+                "success": False,
+                "error": {"code": "INTERNAL_ERROR", "message": str(e)},
+            }
+
     async def _handle_file_stat_request(payload: Dict[str, Any]) -> Dict[str, Any]:
         try:
             file_path = str(payload.get("path", "")).strip()
@@ -12283,6 +12356,7 @@ def create_app(
         # 转发前统一把关，故子节点信任 master 的判定，不再重复校验。
         _file_perm_map = {
             "/file-content": "file:read",
+            "/file-content-base64": "file:read",
             "/file-stat": "file:read",
             "/file-write": "file:write",
             "/file-upload": "file:upload",
@@ -12385,6 +12459,8 @@ def create_app(
             )
         elif normalized_method == "POST" and normalized_path == "/file-content":
             result = await _handle_file_content_request(payload)
+        elif normalized_method == "POST" and normalized_path == "/file-content-base64":
+            result = await _handle_file_content_base64_request(payload)
         elif normalized_method == "POST" and normalized_path == "/file-stat":
             result = await _handle_file_stat_request(payload)
         elif normalized_method == "POST" and normalized_path == "/file-write":

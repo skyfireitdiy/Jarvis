@@ -2111,6 +2111,12 @@ import { useAuthBridge } from './composables/useAuthBridge.js'
 import { useDaemonSync } from './composables/useDaemonSync.js'
 import { useTerminal, useTerminalName } from './composables/useTerminal.js'
 import { useDiagramRender } from './composables/useDiagramRender.js'
+import {
+  collectLocalImageUrls,
+  replaceLocalImageUrls,
+  resolveImagePath,
+  toDataUrl,
+} from './markdownLocalImages.js'
 import { useSession } from './composables/useSession.js'
 import { useChat } from './composables/useChat.js'
 import { useFileTree } from './composables/useFileTree.js'
@@ -6281,7 +6287,8 @@ async function runFileLinkContextPluginItem(item) {
       data = data.data
     }
     if (item.display === 'preview' && typeof openMarkdownPreview === 'function') {
-      openMarkdownPreview({ data: data || {} })
+      // 透传 nodeId：预览里的本地图片要从该节点读取（与读取 .md 的是同一节点）
+      openMarkdownPreview({ data: { ...(data || {}), node_id: nodeId } })
     } else {
       showToast('操作完成', 'success')
     }
@@ -7001,21 +7008,92 @@ async function exportMarkdownPreviewImage(event) {
       : '已下载图片'
   showToast(tip, 'success')
 }
+// 读取 Agent 本地图片并转成 data URL（Markdown 预览用）。
+// 相对路径以 Markdown 文件所在目录为基准解析为绝对路径，再经节点
+// /file-content-base64 接口读取字节。失败时静默返回 null（保留原始 URL，
+// 由浏览器按原样加载，表现为图片裂开，不影响正文渲染）。
+async function loadLocalImageAsDataUrl(url, baseDir, agentId, explicitNodeId) {
+  const absPath = resolveImagePath(baseDir, url)
+  if (!absPath) return null
+  try {
+    const { host, port } = getGatewayAddress()
+    const targetNodeId = resolvePreviewNodeId(agentId, explicitNodeId)
+    const response = await fetchWithAuth(
+      buildNodeHttpUrl(host, port, targetNodeId, 'file-content-base64'),
+      {
+        method: 'POST',
+        body: JSON.stringify({ path: absPath, node_id: targetNodeId }),
+      },
+    )
+    const result = await response.json()
+    if (!response.ok || !result.success || !result.data) return null
+    return toDataUrl(result.data.mime, result.data.content_base64)
+  } catch (e) {
+    console.warn('[md-preview] 本地图片加载失败:', url, e)
+    return null
+  }
+}
+
+// 解析 Markdown 预览要访问的节点：优先用插件回调透传的 node_id，
+// 其次用 agentId 对应节点，最后回退到当前工作区目标节点
+// （与 fetchFileContent 同一套逻辑）。
+function resolvePreviewNodeId(agentId, explicitNodeId) {
+  const explicit = String(explicitNodeId || '').trim()
+  if (explicit) return explicit
+  if (agentId) {
+    const agent = agentList.value.find((a) => a.agent_id === agentId)
+    if (agent && agent.node_id) return String(agent.node_id).trim()
+  }
+  return getWorkspaceTargetNodeId()
+}
+
 // 插件目录树右键菜单回调结果处理：条目声明 display: preview 时，插件回调返回
 // 原始 Markdown 文本（data.content），这里用与会话消息一致的渲染管线
 // （marked + 自定义 renderer，含 mermaid/dot/plantuml 图表）渲染为 HTML 展示。
 // 本函数不感知具体插件，任何声明 display: preview 的 context_menu_items 均可复用。
-function openMarkdownPreview({ data }) {
+// 本地图片（![](相对路径)）会先解析成 data URL 再渲染，否则浏览器会相对网关
+// URL 请求而 404。
+async function openMarkdownPreview({ data }) {
   const content = data && (data.content || data.html)
   if (typeof content !== 'string') {
     mdPreview.value = { title: '', error: '插件未返回可预览内容' }
     return
   }
+  const mdPath = (data && data.path) || ''
+  const agentId = (data && data.agent_id) || null
+  const explicitNodeId = (data && data.node_id) || null
+  // Markdown 文件所在目录，用于解析图片相对路径
+  const baseDir = mdPath ? mdPath.replace(/\/[^/]*$/, '') : ''
   mdPreview.value = {
     title: (data && data.title) || '',
-    path: (data && data.path) || '',
+    path: mdPath,
     content,
-    html: marked.parse(content, { breaks: true }),
+    html: '',
+    loading: true,
+    error: null,
+  }
+
+  // 先把本地图片读成 data URL，再渲染（避免图片 404）
+  let renderSource = content
+  const { urls } = collectLocalImageUrls(content)
+  if (urls.length > 0) {
+    const replacements = new Map()
+    await Promise.all(
+      urls.map(async (url) => {
+        const dataUrl = await loadLocalImageAsDataUrl(url, baseDir, agentId, explicitNodeId)
+        if (dataUrl) replacements.set(url, dataUrl)
+      }),
+    )
+    renderSource = replaceLocalImageUrls(content, replacements)
+  }
+
+  // 预览可能在加载期间被关闭/替换，避免覆盖
+  if (!mdPreview.value) return
+  mdPreview.value = {
+    title: (data && data.title) || '',
+    path: mdPath,
+    content,
+    html: marked.parse(renderSource, { breaks: true }),
     loading: false,
     error: null,
   }
