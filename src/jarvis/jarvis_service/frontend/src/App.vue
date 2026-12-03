@@ -1455,6 +1455,58 @@
         </div>
       </div>
     </div>
+    <!-- 图片预览浮动窗口（目录树右键 / 会话文件路径 插件回调，display: preview + kind: image） -->
+    <div v-if="imagePreview" class="diff-modal-overlay image-preview-overlay" @click.self="closeImagePreview">
+      <div class="diff-modal image-preview-modal">
+        <div class="diff-modal-header">
+          <h3>图片预览<span v-if="imagePreview.title" class="diff-modal-count">（{{ imagePreview.title }}）</span></h3>
+          <div class="diff-modal-header-actions">
+            <button class="icon-btn" @click="zoomImagePreview(-1)" title="缩小">－</button>
+            <button class="icon-btn image-preview-scale" @click="resetImagePreviewZoom" title="重置为 1:1">{{ formatScalePercent(imagePreview.scale) }}</button>
+            <button class="icon-btn" @click="zoomImagePreview(1)" title="放大">＋</button>
+            <button class="icon-btn" @click="fitImagePreviewToWindow" title="适应窗口" :class="{ active: imagePreview.fitMode }">适应</button>
+            <button class="icon-btn" @click="rotateImagePreview(-90)" title="向左旋转">⟲</button>
+            <button class="icon-btn" @click="rotateImagePreview(90)" title="向右旋转">⟳</button>
+            <button class="icon-btn" @click="copyImagePreviewToClipboard" title="复制图片" v-if="imagePreview.src">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                <path d="M21 15l-5-5L5 21"></path>
+              </svg>
+            </button>
+            <button class="icon-btn" @click="closeImagePreview" title="关闭">✕</button>
+          </div>
+        </div>
+        <div
+          class="diff-modal-body image-preview-body"
+          :class="{ 'is-dragging': imagePreview.dragging }"
+          ref="imagePreviewBodyRef"
+          @wheel.prevent="onImagePreviewWheel"
+          @mousedown="onImagePreviewMouseDown"
+          @dblclick="toggleImagePreviewFit"
+        >
+          <div v-if="imagePreview.loading" class="diff-loading">加载中...</div>
+          <div v-else-if="imagePreview.error" class="diff-error">{{ imagePreview.error }}</div>
+          <img
+            v-else
+            class="image-preview-img"
+            :src="imagePreview.src"
+            :alt="imagePreview.title"
+            :style="imagePreviewImgStyle"
+            draggable="false"
+            @load="onImagePreviewImgLoad"
+          />
+        </div>
+        <div class="image-preview-footer">
+          <span class="image-preview-path" :title="imagePreview.path">{{ imagePreview.path }}</span>
+          <span class="image-preview-meta">
+            <span v-if="imagePreview.naturalWidth">{{ imagePreview.naturalWidth }}×{{ imagePreview.naturalHeight }}</span>
+            <span v-if="imagePreview.size">{{ formatFileSize(imagePreview.size) }}</span>
+            <span v-if="imagePreview.rotation">旋转 {{ imagePreview.rotation }}°</span>
+          </span>
+        </div>
+      </div>
+    </div>
 
     <!-- Rules 浮动窗口 -->
     <div v-if="showRulesModal" class="diff-modal-overlay" @click.self="showRulesModal = false">
@@ -2122,6 +2174,16 @@ import {
   replaceImagesInHtml,
   loadImageDataUrl,
 } from './sessionLocalImages.js'
+import {
+  isImagePreviewData,
+  clampScale,
+  computeFitScale,
+  zoomAt,
+  normalizeRotation,
+  rotatedDimensions,
+  formatFileSize,
+  formatScalePercent,
+} from './imagePreviewState.js'
 import { useSession } from './composables/useSession.js'
 import { useChat } from './composables/useChat.js'
 import { useFileTree } from './composables/useFileTree.js'
@@ -4006,6 +4068,7 @@ const {
   getPanelAgent: () => getPanelAgent,
   getCurrentAgentOrNull: () => getCurrentAgentOrNull,
   openMarkdownPreview: (...args) => openMarkdownPreview(...args),
+  openImagePreview: (...args) => openImagePreview(...args),
 })
 
 // 目录树右键菜单项
@@ -6296,7 +6359,10 @@ async function runFileLinkContextPluginItem(item) {
     }
     if (item.display === 'preview' && typeof openMarkdownPreview === 'function') {
       // 透传 nodeId：预览里的本地图片要从该节点读取（与读取 .md 的是同一节点）
-      openMarkdownPreview({ data: { ...(data || {}), node_id: nodeId } })
+      const payload = { data: { ...(data || {}), node_id: nodeId } }
+      // 插件回调声明 kind: 'image' 时走图片预览弹窗，否则维持原有 Markdown 预览
+      if (isImagePreviewData(payload.data)) openImagePreview(payload)
+      else openMarkdownPreview(payload)
     } else {
       showToast('操作完成', 'success')
     }
@@ -6965,6 +7031,239 @@ const mdPreview = ref(null) // { title, path, content, html, loading, error } | 
 function closeMarkdownPreview() {
   mdPreview.value = null
 }
+// ===== 图片预览弹窗（display: preview 且回调 data.kind === 'image'） =====
+// 状态：src 为图片 data URL（经节点 /file-content-base64 读字节后组装），
+// scale 相对原始像素（1 = 1:1），offset 为图片中心相对容器中心的像素偏移，
+// rotation 顺时针角度，fitMode 表示当前是否处于「适应窗口」状态。
+const imagePreview = ref(null)
+const imagePreviewBodyRef = ref(null)
+// 拖拽平移的临时状态（不放进 ref，避免高频 mousemove 触发重渲染）
+let imagePreviewDrag = null
+const IMAGE_PREVIEW_ZOOM_STEP = 1.25
+function closeImagePreview() {
+  imagePreview.value = null
+  imagePreviewDrag = null
+}
+// 图片固有尺寸（用于适应窗口/旋转后重新适应）
+function getImagePreviewNaturalSize() {
+  const state = imagePreview.value
+  if (!state) return { width: 0, height: 0 }
+  return rotatedDimensions(state.naturalWidth, state.naturalHeight, state.rotation)
+}
+// 图片容器可用尺寸（扣掉 padding）
+function getImagePreviewBoxSize() {
+  const el = imagePreviewBodyRef.value
+  if (!el) return { width: 0, height: 0 }
+  return { width: el.clientWidth, height: el.clientHeight }
+}
+// 按当前旋转后的尺寸计算「适应窗口」缩放倍数
+function computeImagePreviewFitScale() {
+  const { width, height } = getImagePreviewNaturalSize()
+  const box = getImagePreviewBoxSize()
+  return computeFitScale(width, height, box.width, box.height)
+}
+// 应用一组视图参数（统一入口，保证 fitMode 与 offset 一致）
+function applyImagePreviewView({ scale, offsetX = 0, offsetY = 0, fitMode = false }) {
+  const state = imagePreview.value
+  if (!state) return
+  imagePreview.value = {
+    ...state,
+    scale: clampScale(scale),
+    offsetX,
+    offsetY,
+    fitMode,
+  }
+}
+// 适应窗口：居中显示
+function fitImagePreviewToWindow() {
+  const state = imagePreview.value
+  if (!state || !state.src) return
+  applyImagePreviewView({ scale: computeImagePreviewFitScale(), fitMode: true })
+}
+// 重置为 1:1（原始像素），居中
+function resetImagePreviewZoom() {
+  if (!imagePreview.value) return
+  applyImagePreviewView({ scale: 1, fitMode: false })
+}
+// 缩放（factor > 0 放大，< 0 缩小），以容器中心为锚点
+function zoomImagePreview(direction) {
+  const state = imagePreview.value
+  if (!state || !state.src) return
+  const factor = direction > 0 ? IMAGE_PREVIEW_ZOOM_STEP : 1 / IMAGE_PREVIEW_ZOOM_STEP
+  const next = zoomAt(state, state.scale * factor, 0, 0)
+  applyImagePreviewView({ ...next, fitMode: false })
+}
+// 滚轮缩放：以鼠标位置为锚点，缩放时鼠标下的图片像素保持不动
+function onImagePreviewWheel(event) {
+  const state = imagePreview.value
+  if (!state || !state.src) return
+  const el = imagePreviewBodyRef.value
+  const rect = el ? el.getBoundingClientRect() : null
+  const anchorX = rect ? event.clientX - (rect.left + rect.width / 2) : 0
+  const anchorY = rect ? event.clientY - (rect.top + rect.height / 2) : 0
+  const factor = event.deltaY < 0 ? IMAGE_PREVIEW_ZOOM_STEP : 1 / IMAGE_PREVIEW_ZOOM_STEP
+  const next = zoomAt(state, state.scale * factor, anchorX, anchorY)
+  applyImagePreviewView({ ...next, fitMode: false })
+}
+// 拖拽平移：按住左键拖动图片
+function onImagePreviewMouseDown(event) {
+  const state = imagePreview.value
+  if (!state || !state.src || event.button !== 0) return
+  event.preventDefault()
+  imagePreviewDrag = {
+    startX: event.clientX,
+    startY: event.clientY,
+    offsetX: state.offsetX,
+    offsetY: state.offsetY,
+  }
+  imagePreview.value = { ...state, dragging: true }
+  window.addEventListener('mousemove', onImagePreviewMouseMove)
+  window.addEventListener('mouseup', onImagePreviewMouseUp)
+}
+function onImagePreviewMouseMove(event) {
+  const state = imagePreview.value
+  if (!state || !imagePreviewDrag) return
+  imagePreview.value = {
+    ...state,
+    offsetX: imagePreviewDrag.offsetX + (event.clientX - imagePreviewDrag.startX),
+    offsetY: imagePreviewDrag.offsetY + (event.clientY - imagePreviewDrag.startY),
+    fitMode: false,
+  }
+}
+function onImagePreviewMouseUp() {
+  window.removeEventListener('mousemove', onImagePreviewMouseMove)
+  window.removeEventListener('mouseup', onImagePreviewMouseUp)
+  imagePreviewDrag = null
+  if (imagePreview.value) imagePreview.value = { ...imagePreview.value, dragging: false }
+}
+// 旋转（±90°）：旋转后若处于适应模式则重新适应，否则保持缩放
+function rotateImagePreview(delta) {
+  const state = imagePreview.value
+  if (!state) return
+  const rotation = normalizeRotation(state.rotation + delta)
+  imagePreview.value = { ...state, rotation, offsetX: 0, offsetY: 0 }
+  if (state.fitMode) fitImagePreviewToWindow()
+}
+// 双击在「适应窗口」与「1:1」之间切换
+function toggleImagePreviewFit() {
+  const state = imagePreview.value
+  if (!state || !state.src) return
+  if (state.fitMode) resetImagePreviewZoom()
+  else fitImagePreviewToWindow()
+}
+// 图片加载完成：记录固有尺寸，默认按「适应窗口」展示（大图不溢出、小图不放大到失真）
+function onImagePreviewImgLoad(event) {
+  const state = imagePreview.value
+  if (!state) return
+  const img = event?.target
+  const naturalWidth = img?.naturalWidth || 0
+  const naturalHeight = img?.naturalHeight || 0
+  imagePreview.value = { ...state, naturalWidth, naturalHeight }
+  fitImagePreviewToWindow()
+}
+// 图片变换样式：先旋转再缩放/平移（transform 从右往左应用）
+const imagePreviewImgStyle = computed(() => {
+  const state = imagePreview.value
+  if (!state) return {}
+  return {
+    transform: `translate(${state.offsetX}px, ${state.offsetY}px) rotate(${state.rotation}deg) scale(${state.scale})`,
+    cursor: state.dragging ? 'grabbing' : 'grab',
+  }
+})
+// 复制图片到剪贴板：canvas 转 PNG（SVG 也能复制），失败提示
+async function copyImagePreviewToClipboard() {
+  const state = imagePreview.value
+  if (!state || !state.src) {
+    showToast('没有可复制的图片', 'error')
+    return
+  }
+  try {
+    const img = new Image()
+    img.src = state.src
+    await (img.decode ? img.decode() : new Promise((resolve, reject) => {
+      img.onload = resolve
+      img.onerror = reject
+    }))
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth || img.width
+    canvas.height = img.naturalHeight || img.height
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(img, 0, 0)
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+    if (!blob) throw new Error('图片编码失败')
+    if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+      throw new Error('当前浏览器不支持复制图片')
+    }
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+    showToast('图片已复制到剪贴板', 'success')
+  } catch (err) {
+    console.error('[image-preview] 复制图片失败:', err)
+    showToast(err?.message || '复制图片失败', 'error')
+  }
+}
+// 打开图片预览弹窗：插件回调只返回元信息（kind/path/title/mime/size），
+// 图片字节由前端经节点 /file-content-base64 读取（权限 file:read），
+// 组装成 data URL 后交给 <img> 展示。
+async function openImagePreview({ data, node_id: explicitNodeId } = {}) {
+  const info = data || {}
+  const absPath = String(info.path || '').trim()
+  const nodeId = resolvePreviewNodeId(info.agent_id || null, info.node_id || explicitNodeId)
+  imagePreview.value = {
+    title: info.title || (absPath ? absPath.split('/').pop() : ''),
+    path: absPath,
+    mime: info.mime || '',
+    size: Number(info.size) || 0,
+    nodeId,
+    src: '',
+    loading: true,
+    error: null,
+    scale: 1,
+    rotation: 0,
+    offsetX: 0,
+    offsetY: 0,
+    fitMode: true,
+    dragging: false,
+    naturalWidth: 0,
+    naturalHeight: 0,
+  }
+  if (!absPath) {
+    imagePreview.value = { ...imagePreview.value, loading: false, error: '插件未返回图片路径' }
+    return
+  }
+  try {
+    const { host, port } = getGatewayAddress()
+    const response = await fetchWithAuth(
+      buildNodeHttpUrl(host, port, nodeId, 'file-content-base64'),
+      {
+        method: 'POST',
+        body: JSON.stringify({ path: absPath, node_id: nodeId }),
+      },
+    )
+    const result = await response.json()
+    if (!response.ok || !result.success || !result.data) {
+      const err = (result && result.error) || {}
+      throw new Error(err.message || err.code || `读取图片失败（HTTP ${response.status}）`)
+    }
+    // 预览可能在加载期间被关闭/替换，避免覆盖
+    if (!imagePreview.value || imagePreview.value.path !== absPath) return
+    imagePreview.value = {
+      ...imagePreview.value,
+      mime: result.data.mime || imagePreview.value.mime,
+      size: Number(result.data.size) || imagePreview.value.size,
+      src: toDataUrl(result.data.mime, result.data.content_base64),
+      loading: false,
+      error: null,
+    }
+  } catch (err) {
+    console.error('[image-preview] 读取图片失败:', absPath, err)
+    if (!imagePreview.value || imagePreview.value.path !== absPath) return
+    imagePreview.value = {
+      ...imagePreview.value,
+      loading: false,
+      error: err?.message || '读取图片失败',
+    }
+  }
+}
 // 复制预览原始 Markdown 文本（照 SessionPanel 复制文字逻辑：clipboard 优先，降级 textarea+execCommand）
 async function copyMarkdownPreviewText() {
   const text = mdPreview.value?.content
@@ -7214,7 +7513,9 @@ const {
   globalSearchFileGlob,
   ensureWorkspaceSidebarFileTree,
   pluginContextMenuItems,
-  onPluginContextMenuResult: openMarkdownPreview,
+  onPluginContextMenuResult: (payload) =>
+    // 插件回调 data.kind === 'image' 时打开图片预览弹窗，否则维持 Markdown 预览
+    (isImagePreviewData(payload?.data) ? openImagePreview(payload) : openMarkdownPreview(payload)),
 })
 
 // 读取流水线工作目录下的文件（如审批报告 .df/approval.md）。

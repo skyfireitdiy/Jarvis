@@ -392,7 +392,16 @@ frontend:
 }
 ```
 
-回调函数返回 `{"success": true, "data": {...}}`；`display: preview` 时前端取 `data.content` 渲染。内置示例见 `builtin/plugins/md-preview/`。
+回调函数返回 `{"success": true, "data": {...}}`；`display: preview` 时前端按 `data.kind` 选择预览弹窗：
+
+| `data.kind` | 弹窗 | 需要的字段 |
+|-------------|------|-----------|
+| 缺省（或非 `image`） | Markdown 预览弹窗（复用会话渲染管线，支持 mermaid/dot） | `content`（原始 Markdown 文本） |
+| `"image"` | 图片预览弹窗（缩放 / 拖拽平移 / 旋转 / 适应窗口 / 1:1 / 复制图片） | `path`（图片绝对路径）；可选 `title`、`mime`、`size` |
+
+图片是二进制，不适合塞进 function-call 的 JSON 响应：`kind: "image"` 时回调**只需返回元信息**，
+图片字节由前端经 `POST /api/node/{node_id}/file-content-base64` 读取（权限 `file:read`）后以 data URL 展示。
+内置示例：`builtin/plugins/md-preview/`（Markdown）、`builtin/plugins/image-preview/`（图片）。
 
 #### 6.3 file_link_handlers（消息文件路径点击处理器）
 
@@ -407,7 +416,7 @@ frontend:
 | `title` | 否 | 展示名（缺省用 `id`） |
 | `callback` | 否 | 回调函数名（须在 `plugin/api.py` 的 `PUBLIC_FUNCTIONS` 白名单内），缺省用 `id` |
 | `match` | 否 | 命中条件。目前支持 `ext`（扩展名数组，含点、大小写不敏感，如 `[".md", ".markdown"]`）。缺省或非对象表示匹配任意文件 |
-| `display` | 否 | 回调结果展示方式。`preview` 表示 `data.content` 是原始 Markdown 文本，交给宿主的预览弹窗渲染；缺省则视为插件已自行处理（宿主不再额外动作） |
+| `display` | 否 | 回调结果展示方式。`preview` 表示交给宿主的预览弹窗：`data.kind === "image"` 时打开图片预览弹窗，否则把 `data.content` 当 Markdown 渲染；缺省则视为插件已自行处理（宿主不再额外动作） |
 
 示例（内置 `md-preview` 插件）：
 
@@ -445,7 +454,7 @@ frontend:
 | `callback` | 否 | 回调函数名（须在 `plugin/api.py` 的 `PUBLIC_FUNCTIONS` 白名单内），缺省用 `id` |
 | `match` | 否 | 命中条件。目前支持 `ext`（扩展名数组，含点、大小写不敏感）。缺省或非对象表示对任意文件显示该条目 |
 | `icon` | 否 | 图标文件路径（相对插件 frontend 目录），缺省用内置图标 |
-| `display` | 否 | 回调结果展示方式。`preview` 表示 `data.content` 是原始 Markdown 文本，交给宿主的预览弹窗渲染；缺省则仅 toast「操作完成」 |
+| `display` | 否 | 回调结果展示方式。`preview` 表示交给宿主的预览弹窗（`data.kind === "image"` 走图片预览，否则把 `data.content` 当 Markdown 渲染）；缺省则仅 toast「操作完成」 |
 
 示例（内置 `md-preview` 插件）：
 
