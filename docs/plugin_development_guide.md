@@ -18,6 +18,14 @@ Jarvis 采用**内核 + 插件包**架构：`config.yaml` 支持的任意配置�
 | 内置插件 | 源码 `builtin/plugins/<name>/` | `config.yaml` 声明 `builtin: true`；不复制、不可卸载/升级 |
 | 外部插件 | `<data_dir>/plugins/<name>/`（默认 `~/.jarvis/plugins/`） | 可安装 / 升级 / 卸载 |
 
+> **内置插件需要 CLI / 可执行入口时**：插件目录只放配置、规则、前端资源等数据；
+> Python 实现放到 `src/jarvis/jarvis_plugins/<name>/`，并在 Jarvis 根目录
+> `pyproject.toml` 的 `[project.scripts]` 中登记入口点
+> （如 `orchestrator = "jarvis.jarvis_plugins.orchestrator.cli:main"`）。
+> 这样命令随 Jarvis 安装一并生成，**不依赖 `uv tool install` 之类的额外安装步骤**，
+> 也无需 `hooks.post-install`（内置插件不经过安装流程，钩子不会执行）。
+> 参考实现：`builtin/plugins/orchestrator/` + `src/jarvis/jarvis_plugins/orchestrator/`。
+
 ## 二、快速开始
 
 ### 1. 生成脚手架

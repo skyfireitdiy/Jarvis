@@ -206,6 +206,8 @@ setup(
             "jwg=jarvis.jarvis_web_gateway.cli:app",
             "jarvis-service=jarvis.jarvis_service.cli:app",
             "jservice=jarvis.jarvis_service.cli:app",
+            # 内置插件 orchestrator（通用编排器）
+            "orchestrator=jarvis.jarvis_plugins.orchestrator.cli:main",
         ],
     },
     python_requires="==3.12.*",
