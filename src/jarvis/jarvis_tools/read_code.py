@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import os
 import sys
+import time
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -123,12 +124,42 @@ class ReadCodeTool:
         )
         return start_line, end_line
 
+    # 最近一次读取记录：{abs_path: {"mtime": float, "size": int, "at": float}}
+    # 供 edit_file 做 read-before-edit 校验（读取内容是否足够新）。
+    _recent_reads: Dict[str, Dict[str, float]] = {}
+
+    @classmethod
+    def _record_read(cls, abs_path: str) -> None:
+        """记录一次成功读取（文件 mtime/size + 读取时间），供编辑工具校验。"""
+        try:
+            stat = os.stat(abs_path)
+            cls._recent_reads[abs_path] = {
+                "mtime": stat.st_mtime,
+                "size": float(stat.st_size),
+                "at": time.time(),
+            }
+        except OSError:
+            pass
+
+    @classmethod
+    def get_read_state(cls, abs_path: str) -> Optional[Dict[str, float]]:
+        """获取文件最近一次读取记录；未读过返回 None。"""
+        return cls._recent_reads.get(os.path.abspath(abs_path))
+
+    @classmethod
+    def clear_read_state(cls, abs_path: Optional[str] = None) -> None:
+        """清除读取记录（不传路径则清空全部）。"""
+        if abs_path is None:
+            cls._recent_reads.clear()
+        else:
+            cls._recent_reads.pop(os.path.abspath(abs_path), None)
+
     @staticmethod
     def _format_numbered_lines(lines: List[str], start_line: int) -> str:
         """为每行添加行号并拼接为字符串。"""
         numbered = []
         for i, line in enumerate(lines, start=start_line):
-            numbered.append(f"{i:4d}:{line.rstrip(chr(10) + chr(13))}")
+            numbered.append(f"{i:6d}\u2192{line.rstrip(chr(10) + chr(13))}")
         return "\n".join(numbered)
 
     def _handle_single_file(
@@ -173,6 +204,8 @@ class ReadCodeTool:
             # 使用与 edit_file 一致的编码优先策略读取文件内容
             content, file_encoding = self._read_text_with_preferred_encoding(abs_path)
             lines = content.splitlines()
+            # 记录本次读取，供 edit_file 做 read-before-edit 校验
+            self._record_read(abs_path)
 
             total_lines = len(lines)
 

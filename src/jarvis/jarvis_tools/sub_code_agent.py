@@ -196,7 +196,6 @@ class SubCodeAgentTool:
                     "execute_script",
                     "read_code",
                     "edit_file",
-                    "edit_file_by_line",
                     "write_file",
                 ]
                 if use_tools:

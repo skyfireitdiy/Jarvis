@@ -25,19 +25,24 @@ def get_preferred_encodings() -> List[str]:
     return ["utf-8", "gbk"]
 
 
+def _read_preserving_newlines(file_path: str, encoding: str) -> str:
+    """以 newline="" 读取，保留文件原始换行符（不做 \\r\\n -> \\n 转换）。"""
+    with open(file_path, "r", encoding=encoding, errors="strict", newline="") as f:
+        return f.read()
+
+
 def read_text_with_preferred_encoding(
     file_path: str,
 ) -> Tuple[str, Optional[str]]:
-    """使用 detect_file_encoding 直接识别编码并读取文本文件。"""
+    """使用 detect_file_encoding 直接识别编码并读取文本文件。
+
+    读取时保留原始换行符（CRLF 文件读出来仍是 CRLF），避免编辑工具
+    把整个文件的换行风格悄悄改成 LF。
+    """
     detected_encoding = detect_file_encoding(file_path)
     if detected_encoding:
         try:
-            content = read_text_file(
-                file_path,
-                encoding=detected_encoding,
-                detect_encoding=False,
-                errors="strict",
-            )
+            content = _read_preserving_newlines(file_path, detected_encoding)
             return content, detected_encoding
         except (UnicodeDecodeError, LookupError):
             pass
@@ -96,7 +101,9 @@ def write_file_with_rollback(
     """
     enc = encoding or get_default_encoding()
     try:
-        with open(abs_path, "w", encoding=enc, errors="replace") as f:
+        # newline="" 保证写入时不对内容中的 \\n 做平台换行转换，
+        # 换行风格完全由 content 自身决定（保留原文件的 CRLF/LF）。
+        with open(abs_path, "w", encoding=enc, errors="replace", newline="") as f:
             f.write(content)
         return (True, None)
     except Exception as write_error:
@@ -126,96 +133,83 @@ def normalize_quotes(text: str) -> str:
     return text.replace("“", '"').replace("”", '"').replace("‘", "'").replace("’", "'")
 
 
-def find_actual_search_text(content: str, search_text: str) -> Optional[str]:
-    """查找文件中的实际匹配文本。
+def _normalize_with_map(text: str) -> Tuple[str, List[int]]:
+    """归一化换行与引号，并返回「归一化后每个字符 -> 原文下标」的映射。
 
-    先尝试精确匹配；若失败，再尝试基于换行和引号归一化后的定位，
-    并从原始文件内容中截取实际匹配片段。
+    归一化只做等长或缩短的替换（``\r\n`` -> ``\n``，弯引号 -> 直引号），
+    因此不能直接用归一化后的下标去截取原文；这里显式记录映射，
+    保证定位到归一化文本后能精确回推原文区间。
+    """
+    chars: List[str] = []
+    index_map: List[int] = []
+    length = len(text)
+    i = 0
+    while i < length:
+        char = text[i]
+        if char == "\r":
+            if i + 1 < length and text[i + 1] == "\n":
+                # \r\n 归一化为单个 \n，映射到 \r 的原文下标
+                chars.append("\n")
+                index_map.append(i)
+                i += 2
+                continue
+            chars.append("\n")
+            index_map.append(i)
+            i += 1
+            continue
+        if char in ("“", "”"):
+            chars.append('"')
+            index_map.append(i)
+            i += 1
+            continue
+        if char in ("‘", "’"):
+            chars.append("'")
+            index_map.append(i)
+            i += 1
+            continue
+        chars.append(char)
+        index_map.append(i)
+        i += 1
+    return "".join(chars), index_map
+
+
+def find_actual_search_text(
+    content: str, search_text: str
+) -> Optional[Tuple[str, int, int]]:
+    """查找文件中的实际匹配文本，返回 ``(实际文本, 起始下标, 结束下标)``。
+
+    先尝试精确匹配；若失败，再基于换行和引号归一化定位，并用归一化映射
+    回推原文区间（避免 CRLF / 弯引号导致的长度错位）。未找到返回 None。
     """
     if not search_text:
-        return search_text
+        return (search_text, 0, 0)
 
-    if search_text in content:
-        return search_text
+    exact_index = content.find(search_text)
+    if exact_index != -1:
+        return (search_text, exact_index, exact_index + len(search_text))
 
-    normalized_content = normalize_quotes(normalize_line_endings(content))
-    normalized_search = normalize_quotes(normalize_line_endings(search_text))
+    normalized_content, index_map = _normalize_with_map(content)
+    normalized_search, _ = _normalize_with_map(search_text)
+    # 归一化后若 search 以 \n 结尾，说明它覆盖到了某个换行符；原文若是 CRLF，
+    # 该换行在原文中占 2 个字符，结束下标需覆盖整个 \r\n，否则会残留孤立的 \r。
+    trailing_newline = normalized_search.endswith("\n")
+    if trailing_newline:
+        normalized_search = normalized_search[:-1]
+    if not normalized_search:
+        return None
     search_index = normalized_content.find(normalized_search)
     if search_index == -1:
         return None
-    return content[search_index : search_index + len(search_text)]
-
-
-def is_opening_quote_context(characters: List[str], index: int) -> bool:
-    """判断当前位置的引号是否处于开引号上下文。"""
-    if index == 0:
-        return True
-    previous_character = characters[index - 1]
-    return previous_character in {" ", "\t", "\n", "\r", "(", "[", "{", "—", "–"}
-
-
-def apply_curly_double_quotes(text: str) -> str:
-    """将直双引号转换为弯双引号。"""
-    characters = list(text)
-    result: List[str] = []
-    for index, character in enumerate(characters):
-        if character == '"':
-            result.append("“" if is_opening_quote_context(characters, index) else "”")
+    start = index_map[search_index]
+    end = index_map[search_index + len(normalized_search) - 1] + 1
+    if trailing_newline:
+        if content[end : end + 2] == "\r\n":
+            end += 2
+        elif content[end : end + 1] in ("\n", "\r"):
+            end += 1
         else:
-            result.append(character)
-    return "".join(result)
-
-
-def apply_curly_single_quotes(text: str) -> str:
-    """将直单引号转换为弯单引号，同时保留常见缩写中的撇号。"""
-    characters = list(text)
-    result: List[str] = []
-    for index, character in enumerate(characters):
-        if character != "'":
-            result.append(character)
-            continue
-
-        previous_character = characters[index - 1] if index > 0 else ""
-        next_character = characters[index + 1] if index < len(characters) - 1 else ""
-        if previous_character.isalpha() and next_character.isalpha():
-            result.append("’")
-            continue
-
-        result.append("‘" if is_opening_quote_context(characters, index) else "’")
-    return "".join(result)
-
-
-def preserve_quote_style(
-    search_text: str, actual_search_text: str, replace_text: str
-) -> str:
-    """当 search 因引号归一化匹配到实际文本时，尽量保持实际文本中的弯引号风格。"""
-    if search_text == actual_search_text:
-        return replace_text
-
-    has_curly_double_quotes = "“" in actual_search_text or "”" in actual_search_text
-    has_curly_single_quotes = "‘" in actual_search_text or "’" in actual_search_text
-
-    styled_replace_text = replace_text
-    if has_curly_double_quotes:
-        styled_replace_text = apply_curly_double_quotes(styled_replace_text)
-    if has_curly_single_quotes:
-        styled_replace_text = apply_curly_single_quotes(styled_replace_text)
-    return styled_replace_text
-
-
-def count_matches(content: str, search_text: str) -> int:
-    """统计文本在内容中的匹配次数
-
-    Args:
-        content: 文件内容
-        search_text: 要搜索的文本
-
-    Returns:
-        匹配次数
-    """
-    if not search_text:
-        return 0
-    return content.count(search_text)
+            return None
+    return (content[start:end], start, end)
 
 
 def is_file_in_workspace_subdir(file_path: str) -> bool:

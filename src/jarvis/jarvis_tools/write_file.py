@@ -21,7 +21,7 @@ class write_file:
     description = (
         "用 content 覆盖写入整个文件（整文件重写）。"
         "适用于新建文件或大范围重写：直接给出文件的完整新内容即可，无需提供 search。"
-        "若只想修改文件中的一小部分，请改用 edit_file（查找替换）或 edit_file_by_line（按行号替换）。"
+        "若只想修改文件中的一小部分，请改用 edit_file（查找替换）。"
     )
 
     parameters = {
