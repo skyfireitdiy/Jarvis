@@ -19,14 +19,19 @@ from jarvis.jarvis_utils.exception_utils import save_exception
 _NATIVE_TASK_ANALYSIS_PROMPT = """对刚结束的任务做一次复盘。需要操作时**直接调用工具**，不要输出 JSON 文本。按以下顺序判断：
 
 1. **规则分析（rule）**：先检查现有规则是否已覆盖本任务解法——
-   - 检查当前项目的全局/项目规则（.jarvis/rules/，不含 builtin/rules/ 内置规则）是否有缺口。
+   - 检查项目级规则目录是否有缺口：`.jarvis/rules/`、`.agents/skills/`、`.claude/skills/`
+     （不含 builtin/rules/ 内置规则）。查看规则索引可用 `jri` 命令。
    - 若现有规则已能覆盖：直接说明用哪个即可，不需要新建。
    - 若确有明显缺口、且值得补充：简述建议即可（可选），没有就不提。
-2. **记忆沉淀（memory）**：用 memory(action=save) 保存值得长期留存的信息：
-   - project_long_term：项目相关（架构决策、关键约定、重要实现）
-   - global_long_term：通用经验、用户偏好、方法技巧
-   - user：关于当前用户的喜好/行为等**用户特有信息**，用 memory_type=user 并**必须提供 user_name**（从对话上下文提取当前用户身份），保存为用户记忆，不污染全局共享记忆
-   没有值得存的就不存。
+2. **记忆沉淀（memory）**：用 memory(action=save) 保存值得长期留存的信息。
+   注意 memory 的参数是**两个正交维度**：`memory_type`（作用域）+ `nature`（性质），
+   不要写成 project_long_term 这种拼接值：
+   - 项目相关（架构决策、关键约定、重要实现）：`memory_type=project`，`nature=long_term`
+   - 通用经验、方法技巧：`memory_type=global`，`nature=long_term`
+   - 踩坑经验 / how-to：用 `nature=procedural`
+   - 用户特有信息（喜好/行为）：`memory_type=user` 且**必须提供 user_name**
+     （从对话上下文提取当前用户身份），不污染全局共享记忆
+   每条记忆还需 `tags`（字符串数组）与 `content`；没有值得存的就不存。
 3. **工具生成（meta_agent）**：仅当现有规则/工具都无法覆盖、且该任务确实值得自动化时：
    - 用 meta_agent 生成（function_description 写清目标功能与预期行为；工具须含参数定义与错误处理）。
    - 若现有工具已能覆盖，直接用即可，不要生成。

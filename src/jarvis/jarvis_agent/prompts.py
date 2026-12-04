@@ -51,14 +51,18 @@ def get_task_analysis_prompt(
         memory_step = """第二步：记录值得保存的信息
 1. 识别任务中的关键信息与知识点
 2. 评估是否有值得保存的项目长期记忆或全局长期记忆
-3. 若有价值，用 memory 工具（action=save）保存有价值的信息：
-   - project_long_term: 保存与当前项目相关的长期信息（如项目配置、架构决策、开发规范等）
-   - global_long_term: 保存通用信息、用户偏好、知识或方法（如技术知识、最佳实践、用户习惯等）
-   - user: 保存关于当前用户的喜好/行为等用户特有信息，用 memory_type=user 并必须提供 user_name（从对话上下文提取当前用户身份），不污染全局共享记忆"""
+3. 若有价值，用 memory 工具（action=save）保存有价值的信息。
+   注意 memory 的参数是两个正交维度：memory_type（作用域）+ nature（性质），
+   不要写成 project_long_term 这类拼接值；每条记忆还需 tags（字符串数组）与 content：
+   - 项目相关（项目配置、架构决策、开发规范等）：memory_type=project，nature=long_term
+   - 通用信息、知识或方法（技术知识、最佳实践等）：memory_type=global，nature=long_term
+   - 踩坑经验 / how-to：nature=procedural
+   - 用户特有信息（喜好/行为）：memory_type=user 且必须提供 user_name（从对话上下文提取当前用户身份），不污染全局共享记忆"""
 
     # 第一步：规则体系分析部分
     rule_analysis_step = """第一步：分析规则体系
-1. 检查当前项目的全局或项目规则（.jarvis/rules/ 目录，不包括 builtin/rules/ 内置规则）是否有需要完善之处
+1. 检查项目级规则是否有需要完善之处。项目级规则来源按优先级为：
+   .jarvis/rules/ > .agents/skills/ > .claude/skills/（不包括 builtin/rules/ 内置规则）
 2. 重点关注以下方面的规则覆盖：
    - 项目级规范（如代码风格、模块设计约定）
    - CI/CD 相关规则
@@ -67,7 +71,9 @@ def get_task_analysis_prompt(
    - 安全检查流程规范
    - 其他项目特定的规范或流程
 3. 若发现规则缺失或需要完善：
-   - 用 load_rule 工具加载 builtin:rule 查看现有规则体系
+   - 查看现有规则体系：用 jri 命令（jarvis-rules-index）列出规则索引；
+     已知道具体规则文件路径时，可用 load_rule 传入该路径读取内容
+     （load_rule 只接受真实文件路径，不支持 builtin: 前缀）
    - 评估缺失的规则是否需要新建
    - 若需要新建规则，在后续步骤中说明
 4. 若现有规则已经完善，直接说明即可"""
