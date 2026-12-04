@@ -92,28 +92,6 @@ class edit_file:
         return None
 
     @staticmethod
-    def _check_read_before_edit(abs_path: str, file_path: str) -> str:
-        """校验目标文件是否已用 read_code 读取过且读取后未被改动。
-
-        返回空字符串表示通过；否则返回需要回给模型的错误提示。
-        """
-        from jarvis.jarvis_tools.read_code import ReadCodeTool
-
-        state = ReadCodeTool.get_read_state(abs_path)
-        hint = f"请先用 read_code 读取该文件（确认当前内容）后再编辑：{file_path}"
-        if not state:
-            return f"未读取过该文件，禁止直接编辑。{hint}"
-        try:
-            stat = os.stat(abs_path)
-        except OSError as e:
-            return f"无法读取文件状态: {e}"
-        if stat.st_mtime != state.get("mtime") or float(stat.st_size) != state.get(
-            "size"
-        ):
-            return f"文件在最近一次读取后已被修改，禁止基于过期内容编辑。{hint}"
-        return ""
-
-    @staticmethod
     def _build_not_found_error(search: str, file_path: str) -> str:
         """构建未找到匹配文本时的详细错误信息"""
         error_info = "未找到可匹配的文本"
@@ -169,19 +147,8 @@ class edit_file:
                     "stderr": f"{file_path}: {error_msg}",
                 }
 
-            # read-before-edit：目标文件已存在时，必须先 read_code 读取过且期间未被改动
-            abs_path = os.path.abspath(file_path)
-            if os.path.exists(abs_path):
-                unread_error = edit_file._check_read_before_edit(abs_path, file_path)
-                if unread_error:
-                    PrettyOutput.auto_print(f"❌ {file_path}: {unread_error}")
-                    return {
-                        "success": False,
-                        "stdout": "",
-                        "stderr": f"{file_path}: {unread_error}",
-                    }
-
             # 读取原内容并创建备份（文件不存在时返回空内容）
+            abs_path = os.path.abspath(file_path)
             (
                 original_content,
                 backup_path,

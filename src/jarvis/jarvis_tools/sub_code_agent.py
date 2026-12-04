@@ -48,7 +48,17 @@ class SubCodeAgentTool:
 
     # 必须与文件名一致，供 ToolRegistry 自动注册
     name = "sub_code_agent"
-    description = "把相对独立的编码子任务交给新的 CodeAgent 在隔离会话中执行并返回总结，避免污染主上下文；子代理内禁止再嵌套。"
+    description = (
+        "把相对独立的编码子任务交给新的 CodeAgent 在隔离会话中执行并返回总结。"
+        "【解决什么问题】上下文污染——编码过程中的大量读文件、试错、构建日志都在"
+        "子 Agent 的隔离会话里，只把最终总结回传给父 Agent，主对话保持干净；"
+        "子代理内禁止再嵌套。"
+        "【不擅长什么】不解决并发：子 Agent 会继承父上下文副本、各自独立消耗模型调用，"
+        "并发派发会成倍放大 token 开销与限流风险，因此被强制串行（一次只派一个）。"
+        "【何时用】需要隔离一段编码/调试工作、不想让中间过程污染主上下文时。"
+        "【何时改用别的】需要并发跑多个任务 → pipeline_runner（前端可视化、带门禁）或 "
+        "orchestrator（后台静默批量跑）。"
+    )
     parameters = {
         "type": "object",
         "properties": {
