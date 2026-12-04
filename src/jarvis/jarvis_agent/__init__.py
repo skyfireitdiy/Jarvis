@@ -1453,6 +1453,11 @@ class Agent:
             "write_file",
             "add_images",
             "meta_agent",
+            # 子 Agent 会继承父上下文副本并各自独立消耗模型调用，并发派发会
+            # 成倍放大 token 开销与限流风险；结果还需回到当前对话逐条读取，
+            # 因此强制串行。需要并发编排请用 pipeline_runner / orchestrator。
+            "sub_agent",
+            "sub_code_agent",
         }
         registry = self.get_tool_registry()
 

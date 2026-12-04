@@ -72,6 +72,13 @@ class PipelineRunnerTool:
         ".flow DSL 还支持运行时循环原语 loop(name, body, until, max_iterations)："
         "body 为已声明 stage 名组成的子图，整段重跑直到 until 满足或达上限；until "
         "可用白名单函数 file(path)（读 work_dir 内产物正文）与 contains(text, substr)。"
+        "【解决什么问题】并发编排——把规划→生成→验证→门禁这类多阶段工作并行调度，"
+        "阶段间自动传产物、按依赖推进，人不盯也能跑完。"
+        "【与人交互方式】可交互：进度实时推送到前端可视化（阶段状态、产物、日志），"
+        "门禁阶段停住等人在界面上点「放行/拒绝/重试」，适合需要人中途把关的流水线。"
+        "【何时用】多阶段、有门禁、要产物传递、要条件分支或循环的流水线。"
+        "【何时改用别的】单个独立子任务 → sub_agent；"
+        "一堆平铺任务要后台静默批量跑、不需要前端可视化 → orchestrator。"
     )
     parameters = {
         "type": "object",
