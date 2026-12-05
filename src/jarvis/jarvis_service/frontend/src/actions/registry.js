@@ -431,7 +431,7 @@ export const ACTIONS = [
     // 切到编辑器侧边栏「文件」视图、展开该 Agent 节点并加载其目录树。
     id: "current-open-file-tree",
     label: "打开文件树",
-    shortcut: "Space a f",
+    shortcut: "Space a l",
     condition: "需选中当前 Agent",
     en: "Open File Tree",
     group: "当前 Agent",
