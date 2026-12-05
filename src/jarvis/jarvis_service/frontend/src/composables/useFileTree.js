@@ -9,6 +9,9 @@
 // - 节点交互：getFileTypeIcon / handleFileTreeNodeClick / selectFileTreeNode / scrollFileTreeNodeIntoView /
 //   focusFileTreeContainer / revealTabInFileTree / toggleAgentExpanded / toggleStoppedNodeCollapse / isStoppedNodeCollapsed
 // - 键盘导航：moveFileTreeSelection / handleFileTreeKeydown
+// - 浮动过滤框：fileTreeFilter / fuzzyMatchName / getFilteredFileTreeNodes / getFirstFilteredNode /
+//   openFileTreeFilter / closeFileTreeFilter / onFileTreeFilterInput / handleFileTreeFilterKeydown /
+//   moveFilteredFileTreeSelection
 // - 右键菜单：closeFileTreeContextMenu / getFileTreeContextDirPath / getFileTreeContextTargetPath /
 //   getFileTreeContextDirNode / toWorkingDirRelativePath / copyTextToClipboard / openFileTreeContextMenu /
 //   openInputPrompt / cancelInputPrompt / confirmInputPrompt / fileTreeContextActions / buildDirSearchGlob /
@@ -336,7 +339,7 @@ function moveFileTreeSelection(agentId, delta) {
   scrollFileTreeNodeIntoView(target.path)
 }
 
-// 目录树容器键盘事件：上下移动光标，回车展开/折叠目录或打开文件
+// 目录树容器键盘事件：上下移动光标，回车展开/折叠目录或打开文件；可打印字符唤起过滤框
 async function handleFileTreeKeydown(event, agentId) {
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault()
@@ -351,8 +354,164 @@ async function handleFileTreeKeydown(event, agentId) {
     if (!target) return
     event.preventDefault()
     await handleFileTreeNodeClick(agentId, target.node)
+    return
+  }
+  // 可打印字符：唤起浮动过滤框（类似 VS Code 的 type-ahead 过滤）
+  if (isPrintableKeyEvent(event)) {
+    event.preventDefault()
+    openFileTreeFilter(agentId, event.key)
   }
 }
+
+// 是否为「可打印字符」按键：单字符、无 Ctrl/Alt/Meta 修饰
+function isPrintableKeyEvent(event) {
+  if (event.ctrlKey || event.altKey || event.metaKey) return false
+  if (typeof event.key !== 'string' || event.key.length !== 1) return false
+  return event.key !== ' '
+}
+
+// ===== 目录树浮动过滤框（type-ahead filter）=====
+// 焦点在目录树列表上时，输入字母/数字自动弹出过滤框，按节点名模糊匹配并高亮展开路径。
+const fileTreeFilter = ref({ visible: false, agentId: '', query: '' })
+
+// 模糊匹配：query 的字符按顺序出现在 name 中即命中（大小写不敏感）
+function fuzzyMatchName(name, query) {
+  if (!query) return true
+  const target = String(name || '').toLowerCase()
+  const needle = String(query).toLowerCase()
+  let ti = 0
+  for (let i = 0; i < needle.length; i += 1) {
+    const ch = needle[i]
+    if (ch === ' ') continue
+    ti = target.indexOf(ch, ti)
+    if (ti === -1) return false
+    ti += 1
+  }
+  return true
+}
+
+// 过滤结果：返回扁平化的可见节点（匹配节点 + 其祖先链），供模板渲染
+function getFilteredFileTreeNodes(agentId) {
+  const state = fileTreeFilter.value
+  if (!state.visible || state.agentId !== agentId || !state.query) {
+    return getVisibleFileTreeNodes(agentId)
+  }
+  const treeNodes = fileTreeState.value.get(agentId) || []
+  const result = []
+  const seen = new Set()
+  const push = (node, depth) => {
+    if (seen.has(node.path)) return
+    seen.add(node.path)
+    result.push({ node, depth, filtered: true })
+  }
+  // 递归匹配：返回该子树是否有命中；命中时按「祖先链 -> 自身 -> 命中后代」顺序输出
+  const walk = (nodes, depth, ancestors) => {
+    let matched = false
+    for (const node of nodes) {
+      const chain = [...ancestors, node]
+      const selfMatch = fuzzyMatchName(node.name, state.query)
+      const childMatched = walk(node.children || [], depth + 1, chain)
+      if (!selfMatch && !childMatched) continue
+      matched = true
+      // 补齐祖先链（尚未输出的祖先）
+      chain.forEach((ancestorNode, index) => push(ancestorNode, index))
+    }
+    return matched
+  }
+  walk(treeNodes, 0, [])
+  return result
+}
+
+// 过滤结果中的第一个节点（用于自动选中/滚动）
+function getFirstFilteredNode(agentId) {
+  const nodes = getFilteredFileTreeNodes(agentId)
+  return nodes.length ? nodes[0].node : null
+}
+
+// 打开过滤框并写入初始字符
+function openFileTreeFilter(agentId, initialChar = '') {
+  fileTreeFilter.value = { visible: true, agentId, query: initialChar }
+  nextTick(() => {
+    const input = document.querySelector('.workspace-file-tree-filter-input')
+    if (input) {
+      input.focus()
+      const len = input.value.length
+      input.setSelectionRange(len, len)
+    }
+    const first = getFirstFilteredNode(agentId)
+    if (first) {
+      fileTreeSelectedAgentId.value = agentId
+      fileTreeSelectedPath.value = first.path
+      scrollFileTreeNodeIntoView(first.path)
+    }
+  })
+}
+
+// 关闭过滤框并把焦点还给目录树列表
+function closeFileTreeFilter(restoreFocus = true) {
+  const agentId = fileTreeFilter.value.agentId
+  fileTreeFilter.value = { visible: false, agentId: '', query: '' }
+  if (restoreFocus && agentId) {
+    nextTick(() => {
+      const el = document.querySelector(`.workspace-file-tree-list[data-agent-id="${CSS.escape(agentId)}"]`)
+      if (el) el.focus()
+    })
+  }
+}
+
+// 过滤输入框内容变化：更新查询并自动选中第一个命中节点
+function onFileTreeFilterInput(value) {
+  const agentId = fileTreeFilter.value.agentId
+  fileTreeFilter.value = { ...fileTreeFilter.value, query: value }
+  const first = getFirstFilteredNode(agentId)
+  if (first) {
+    fileTreeSelectedAgentId.value = agentId
+    fileTreeSelectedPath.value = first.path
+    scrollFileTreeNodeIntoView(first.path)
+  }
+}
+
+// 过滤输入框键盘事件：上下移动命中项、回车展开/打开、Esc 关闭
+async function handleFileTreeFilterKeydown(event) {
+  const agentId = fileTreeFilter.value.agentId
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeFileTreeFilter()
+    return
+  }
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    moveFilteredFileTreeSelection(agentId, event.key === 'ArrowDown' ? 1 : -1)
+    return
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    const path = fileTreeSelectedAgentId.value === agentId ? fileTreeSelectedPath.value : null
+    if (!path) return
+    const target = getFilteredFileTreeNodes(agentId).find((item) => item.node.path === path)
+    if (!target) return
+    closeFileTreeFilter()
+    await handleFileTreeNodeClick(agentId, target.node)
+  }
+}
+
+// 在过滤结果中按方向移动光标
+function moveFilteredFileTreeSelection(agentId, delta) {
+  const nodes = getFilteredFileTreeNodes(agentId)
+  if (!nodes.length) return
+  const currentPath = fileTreeSelectedAgentId.value === agentId ? fileTreeSelectedPath.value : null
+  let index = nodes.findIndex((item) => item.node.path === currentPath)
+  if (index === -1) {
+    index = delta > 0 ? 0 : nodes.length - 1
+  } else {
+    index = Math.min(nodes.length - 1, Math.max(0, index + delta))
+  }
+  const target = nodes[index].node
+  fileTreeSelectedAgentId.value = agentId
+  fileTreeSelectedPath.value = target.path
+  scrollFileTreeNodeIntoView(target.path)
+}
+
 
 // node 为目录节点；node 为 null 时表示作用对象是该 Agent 的工作目录根
 const fileTreeContextMenu = ref({ visible: false, x: 0, y: 0, agentId: '', node: null })
@@ -1497,6 +1656,7 @@ async function toggleNodeExpand(agentId, node) {
     fileTreeUploadInput,
     inputPrompt,
     fileTreeDropTargetPath,
+    fileTreeFilter,
     // 节点交互
     getFileTypeIcon,
     handleFileTreeNodeClick,
@@ -1509,6 +1669,12 @@ async function toggleNodeExpand(agentId, node) {
     isStoppedNodeCollapsed,
     // 键盘导航
     handleFileTreeKeydown,
+    // 目录树浮动过滤框
+    getFilteredFileTreeNodes,
+    openFileTreeFilter,
+    closeFileTreeFilter,
+    onFileTreeFilterInput,
+    handleFileTreeFilterKeydown,
     // 右键菜单
     copyTextToClipboard,
     openFileTreeContextMenu,

@@ -384,6 +384,10 @@
 .workspace-file-tree-list:focus {
   outline: none;
 }
+/* 过滤命中节点：左侧色条提示 */
+.tree-node-content.filter-match {
+  box-shadow: inset 2px 0 0 var(--color-accent, #4a9eff);
+}
 
 .tree-node-icon {
   width: 14px;

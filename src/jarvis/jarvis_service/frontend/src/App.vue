@@ -146,6 +146,19 @@
                   <span class="workspace-open-dir-icon" v-html="UI_ICONS.folder"></span>
                   <span>打开目录</span>
                 </button>
+                <!-- 目录树浮动过滤框：焦点在目录树时输入字母自动弹出 -->
+                <div v-if="fileTreeFilter.visible" class="workspace-file-tree-filter">
+                  <span class="workspace-file-tree-filter-icon" v-html="UI_ICONS.search"></span>
+                  <input
+                    class="workspace-file-tree-filter-input"
+                    type="text"
+                    :value="fileTreeFilter.query"
+                    placeholder="按名称过滤文件/目录…"
+                    @input="onFileTreeFilterInput($event.target.value)"
+                    @keydown="handleFileTreeFilterKeydown"
+                  />
+                  <button class="workspace-file-tree-filter-clear" title="清除过滤 (Esc)" @mousedown.prevent @click="closeFileTreeFilter()">✕</button>
+                </div>
                 <!-- 活跃 Agent 节点列表 -->
                 <div
                   v-for="agent in activeAgents"
@@ -200,7 +213,7 @@
                     </div>
                     <div v-else class="workspace-file-tree-list" tabindex="0" :data-agent-id="agent.agent_id" @keydown="handleFileTreeKeydown($event, agent.agent_id)">
                       <div
-                        v-for="visibleNode in getVisibleFileTreeNodes(agent.agent_id)"
+                        v-for="visibleNode in getFilteredFileTreeNodes(agent.agent_id)"
                         :key="visibleNode.node.path"
                         class="tree-node workspace-tree-node"
                         :data-node-path="visibleNode.node.path"
@@ -209,6 +222,7 @@
                           class="tree-node-content"
                           :class="{
                             'keyboard-selected': fileTreeSelectedAgentId === agent.agent_id && fileTreeSelectedPath === visibleNode.node.path,
+                            'filter-match': !!visibleNode.filtered,
                             'drag-drop-target': visibleNode.node.type === 'directory' && fileTreeDropTargetPath === String(visibleNode.node.path).replace(/\/+$/, '')
                           }"
                           :style="{ paddingLeft: `${6 + visibleNode.depth * 16}px` }"
@@ -275,7 +289,7 @@
                     </div>
                     <div v-else class="workspace-file-tree-list" tabindex="0" :data-agent-id="session.agent_id" @keydown="handleFileTreeKeydown($event, session.agent_id)">
                       <div
-                        v-for="visibleNode in getVisibleFileTreeNodes(session.agent_id)"
+                        v-for="visibleNode in getFilteredFileTreeNodes(session.agent_id)"
                         :key="visibleNode.node.path"
                         class="tree-node workspace-tree-node"
                         :data-node-path="visibleNode.node.path"
@@ -284,6 +298,7 @@
                           class="tree-node-content"
                           :class="{
                             'keyboard-selected': fileTreeSelectedAgentId === session.agent_id && fileTreeSelectedPath === visibleNode.node.path,
+                            'filter-match': !!visibleNode.filtered,
                             'drag-drop-target': visibleNode.node.type === 'directory' && fileTreeDropTargetPath === String(visibleNode.node.path).replace(/\/+$/, '')
                           }"
                           :style="{ paddingLeft: `${6 + visibleNode.depth * 16}px` }"
@@ -377,7 +392,7 @@
                           </div>
                           <div v-else class="workspace-file-tree-list" tabindex="0" :data-agent-id="agent.agent_id" @keydown="handleFileTreeKeydown($event, agent.agent_id)">
                             <div
-                              v-for="visibleNode in getVisibleFileTreeNodes(agent.agent_id)"
+                              v-for="visibleNode in getFilteredFileTreeNodes(agent.agent_id)"
                               :key="visibleNode.node.path"
                               class="tree-node workspace-tree-node"
                               :data-node-path="visibleNode.node.path"
@@ -386,6 +401,7 @@
                                 class="tree-node-content"
                                 :class="{
                                   'keyboard-selected': fileTreeSelectedAgentId === agent.agent_id && fileTreeSelectedPath === visibleNode.node.path,
+                                  'filter-match': !!visibleNode.filtered,
                                   'drag-drop-target': visibleNode.node.type === 'directory' && fileTreeDropTargetPath === String(visibleNode.node.path).replace(/\/+$/, '')
                                 }"
                                 :style="{ paddingLeft: `${6 + visibleNode.depth * 16}px` }"
@@ -7621,6 +7637,7 @@ const {
   fileTreeUploadInput,
   inputPrompt,
   fileTreeDropTargetPath,
+  fileTreeFilter,
   // 节点交互
   getFileTypeIcon,
   handleFileTreeNodeClick,
@@ -7633,6 +7650,12 @@ const {
   isStoppedNodeCollapsed,
   // 键盘导航
   handleFileTreeKeydown,
+  // 目录树浮动过滤框
+  getFilteredFileTreeNodes,
+  openFileTreeFilter,
+  closeFileTreeFilter,
+  onFileTreeFilterInput,
+  handleFileTreeFilterKeydown,
   // 右键菜单
   copyTextToClipboard,
   openFileTreeContextMenu,

@@ -108,6 +108,63 @@
   min-height: 0;
   overflow: auto;
 }
+/* 目录树浮动过滤框（type-ahead）：吸附在文件树面板顶部 */
+.workspace-file-tree-filter {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 0 4px;
+  padding: 3px 6px;
+  border: 1px solid var(--color-border, #3a4a5a);
+  border-radius: 3px;
+  background: var(--color-bg-secondary, #1e2a36);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.workspace-file-tree-filter-icon {
+  display: flex;
+  align-items: center;
+  width: 12px;
+  height: 12px;
+  color: var(--color-text-secondary, #8ba3b8);
+  flex: none;
+}
+.workspace-file-tree-filter-icon svg {
+  width: 12px;
+  height: 12px;
+}
+.workspace-file-tree-filter-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--color-text-primary, #e6edf3);
+  font-size: 12px;
+  line-height: 16px;
+  padding: 0;
+}
+.workspace-file-tree-filter-input::placeholder {
+  color: var(--color-text-secondary, #8ba3b8);
+  opacity: 0.7;
+}
+.workspace-file-tree-filter-clear {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary, #8ba3b8);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px;
+  border-radius: 2px;
+}
+.workspace-file-tree-filter-clear:hover {
+  color: var(--color-text-primary, #e6edf3);
+  background: var(--color-bg-hover, rgba(255, 255, 255, 0.08));
+}
 .workspace-file-tree-empty {
   padding: 12px;
   color: var(--color-text-secondary);

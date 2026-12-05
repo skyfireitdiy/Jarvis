@@ -309,6 +309,114 @@ describe('useFileTree', () => {
     })
   })
 
+  describe('目录树浮动过滤框', () => {
+    async function setupTree() {
+      const agent = makeAgent()
+      const { api } = makeHarness({
+        agent,
+        directoryItems: [
+          { name: 'src', path: '/home/user/proj/src', type: 'directory' },
+          { name: 'main.js', path: '/home/user/proj/main.js', type: 'file' },
+          { name: 'README.md', path: '/home/user/proj/README.md', type: 'file' },
+        ],
+      })
+      await api.initFileTree('agent-1', '/home/user/proj')
+      const root = api.fileTreeState.value.get('agent-1')[0]
+      // 展开根目录，加载 src / main.js / README.md
+      await api.handleFileTreeNodeClick('agent-1', root)
+      return api
+    }
+
+    it('可打印字符唤起过滤框并写入初始字符', async () => {
+      const api = await setupTree()
+      const evt = { key: 'm', preventDefault: vi.fn() }
+      await api.handleFileTreeKeydown(evt, 'agent-1')
+      expect(evt.preventDefault).toHaveBeenCalled()
+      expect(api.fileTreeFilter.value.visible).toBe(true)
+      expect(api.fileTreeFilter.value.agentId).toBe('agent-1')
+      expect(api.fileTreeFilter.value.query).toBe('m')
+    })
+
+    it('方向键/回车不会唤起过滤框', async () => {
+      const api = await setupTree()
+      await api.handleFileTreeKeydown({ key: 'ArrowDown', preventDefault: vi.fn() }, 'agent-1')
+      await api.handleFileTreeKeydown({ key: 'Enter', preventDefault: vi.fn() }, 'agent-1')
+      expect(api.fileTreeFilter.value.visible).toBe(false)
+    })
+
+    it('Ctrl 组合键不唤起过滤框', async () => {
+      const api = await setupTree()
+      await api.handleFileTreeKeydown({ key: 'c', ctrlKey: true, preventDefault: vi.fn() }, 'agent-1')
+      expect(api.fileTreeFilter.value.visible).toBe(false)
+    })
+
+    it('过滤结果只保留命中节点及其祖先链', async () => {
+      const api = await setupTree()
+      api.openFileTreeFilter('agent-1', 'main')
+      const paths = api.getFilteredFileTreeNodes('agent-1').map((item) => item.node.path)
+      expect(paths).toContain('/home/user/proj/main.js')
+      expect(paths).toContain('/home/user/proj') // 祖先链
+      expect(paths).not.toContain('/home/user/proj/README.md')
+      expect(paths).not.toContain('/home/user/proj/src')
+    })
+
+    it('模糊匹配：字符按顺序出现即命中', async () => {
+      const api = await setupTree()
+      api.openFileTreeFilter('agent-1', 'rmd')
+      const paths = api.getFilteredFileTreeNodes('agent-1').map((item) => item.node.path)
+      expect(paths).toContain('/home/user/proj/README.md')
+    })
+
+    it('输入后自动选中第一个命中节点', async () => {
+      const api = await setupTree()
+      api.openFileTreeFilter('agent-1', 'main')
+      await flush()
+      expect(api.fileTreeSelectedPath.value).toBe('/home/user/proj')
+      api.onFileTreeFilterInput('readme')
+      await flush()
+      expect(api.fileTreeSelectedPath.value).toBe('/home/user/proj')
+      const nodes = api.getFilteredFileTreeNodes('agent-1')
+      expect(nodes.some((item) => item.node.path === '/home/user/proj/README.md')).toBe(true)
+    })
+
+    it('Esc 关闭过滤框并清空查询', async () => {
+      const api = await setupTree()
+      api.openFileTreeFilter('agent-1', 'main')
+      await api.handleFileTreeFilterKeydown({ key: 'Escape', preventDefault: vi.fn() })
+      expect(api.fileTreeFilter.value.visible).toBe(false)
+      expect(api.fileTreeFilter.value.query).toBe('')
+    })
+
+    it('关闭过滤框后恢复完整可见节点列表', async () => {
+      const api = await setupTree()
+      api.openFileTreeFilter('agent-1', 'main')
+      expect(api.getFilteredFileTreeNodes('agent-1').length).toBeLessThan(
+        api.getVisibleFileTreeNodes('agent-1').length
+      )
+      api.closeFileTreeFilter(false)
+      expect(api.getFilteredFileTreeNodes('agent-1').length).toBe(
+        api.getVisibleFileTreeNodes('agent-1').length
+      )
+    })
+
+    it('回车打开命中文件并关闭过滤框', async () => {
+      const agent = makeAgent()
+      const { api, openWorkspaceFile } = makeHarness({
+        agent,
+        directoryItems: [{ name: 'main.js', path: '/home/user/proj/main.js', type: 'file' }],
+      })
+      await api.initFileTree('agent-1', '/home/user/proj')
+      const root = api.fileTreeState.value.get('agent-1')[0]
+      await api.handleFileTreeNodeClick('agent-1', root)
+      api.openFileTreeFilter('agent-1', 'main')
+      api.onFileTreeFilterInput('main.js')
+      api.selectFileTreeNode('agent-1', { name: 'main.js', path: '/home/user/proj/main.js', type: 'file' })
+      await api.handleFileTreeFilterKeydown({ key: 'Enter', preventDefault: vi.fn() })
+      expect(openWorkspaceFile).toHaveBeenCalledWith('/home/user/proj/main.js', 'agent-1')
+      expect(api.fileTreeFilter.value.visible).toBe(false)
+    })
+  })
+
   describe('handleFileTreeKeydown', () => {
     it('ArrowDown 移动光标到下一个可见节点', async () => {
       const agent = makeAgent()
