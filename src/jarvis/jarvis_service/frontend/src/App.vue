@@ -793,6 +793,7 @@
                       :key="tab.path"
                       class="workspace-tab"
                       :class="{ active: workspaceViewPanes.get(pane.id) === tab.path }"
+                      :title="tab.path"
                       @click="activateWorkspacePane(pane.id); activateWorkspaceTab(tab.path)"
                       @contextmenu.prevent.stop="openTabContextMenu(pane.id, tab.path, $event)"
                     >

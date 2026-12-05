@@ -124,8 +124,9 @@
 }
 
 .workspace-tab.active {
-  background: transparent;
+  background: var(--color-bg-primary);
   color: var(--color-text-primary);
+  box-shadow: inset 0 2px 0 var(--color-accent, #20c8ff);
 }
 
 .workspace-tab-name {
