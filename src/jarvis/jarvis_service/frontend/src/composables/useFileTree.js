@@ -72,7 +72,9 @@ const selectedAgentId = ref(null)         // 编辑器目录树中选中的 Agen
 const fileTreeSelectedPath = ref(null)
 const fileTreeSelectedAgentId = ref(null)
 const showStoppedAgents = ref(false)      // 是否显示已停止的 Agent
-const stoppedNodeCollapseState = ref(new Map()) // 已停止 Agent 节点分组的折叠状态：nodeId -> boolean (true表示折叠)
+// 已停止 Agent 节点分组的折叠状态：nodeId -> boolean (true表示折叠)
+// 默认折叠：未显式展开过的节点视为折叠；用户手动展开后记录 false。
+const stoppedNodeCollapseState = ref(new Map())
 
 // 切换 Agent 在目录树中的展开状态
 function toggleAgentExpanded(agentId) {
@@ -95,14 +97,14 @@ function toggleAgentExpanded(agentId) {
 
 // 切换已停止 Agent 节点分组的折叠状态
 function toggleStoppedNodeCollapse(nodeId) {
-  const currentState = stoppedNodeCollapseState.value.get(nodeId) || false
+  const currentState = isStoppedNodeCollapsed(nodeId)
   stoppedNodeCollapseState.value.set(nodeId, !currentState)
   triggerRef(stoppedNodeCollapseState)
 }
 
-// 检查已停止 Agent 节点分组是否折叠
+// 检查已停止 Agent 节点分组是否折叠（默认折叠：未记录时返回 true）
 function isStoppedNodeCollapsed(nodeId) {
-  return stoppedNodeCollapseState.value.get(nodeId) || false
+  return stoppedNodeCollapseState.value.get(nodeId) ?? true
 }
 
 // 跳转到指定 Agent 在文件树中的位置：切到「文件」视图、展开该 Agent 节点并加载其文件树。

@@ -733,7 +733,7 @@ function buildEditorOptions() {
     guides: { bracketPairs: true, indentation: true },
     folding: true,
     showFoldingControls: 'mouseover',
-    wordWrap: 'off',
+    wordWrap: 'on',
     contextmenu: true,
     quickSuggestions: { other: true, comments: false, strings: true },
     suggestOnTriggerCharacters: true,
