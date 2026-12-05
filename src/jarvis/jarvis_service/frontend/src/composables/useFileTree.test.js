@@ -855,4 +855,42 @@ describe('useFileTree', () => {
       expect(body.content).toBe('content-of-/home/user/proj/a.js')
     })
   })
+
+  describe('revealAgentInFileTree', () => {
+    it('切到文件视图、展开该 Agent 并初始化文件树', async () => {
+      const agent = makeAgent({ id: 'agent-1', workingDir: '/home/user/proj' })
+      const { api, setWorkspaceSidebarView, ensureWorkspaceSidebarFileTree } = makeHarness({ agent })
+      const ok = await api.revealAgentInFileTree('agent-1')
+      await flush()
+      expect(ok).toBe(true)
+      expect(setWorkspaceSidebarView).toHaveBeenCalledWith('files')
+      expect(api.expandedAgents.value.has('agent-1')).toBe(true)
+      expect(api.selectedAgentId.value).toBe('agent-1')
+      expect(ensureWorkspaceSidebarFileTree).toHaveBeenCalledWith(agent)
+    })
+
+    it('已展开的 Agent 不会被误收起', async () => {
+      const agent = makeAgent({ id: 'agent-1', workingDir: '/home/user/proj' })
+      const { api } = makeHarness({ agent })
+      api.expandedAgents.value.add('agent-1')
+      const ok = await api.revealAgentInFileTree('agent-1')
+      await flush()
+      expect(ok).toBe(true)
+      expect(api.expandedAgents.value.has('agent-1')).toBe(true)
+    })
+
+    it('Agent 不存在或无工作目录时返回 false 且不切换视图', async () => {
+      const { api, setWorkspaceSidebarView } = makeHarness()
+      expect(await api.revealAgentInFileTree('missing')).toBe(false)
+      expect(await api.revealAgentInFileTree('')).toBe(false)
+      expect(setWorkspaceSidebarView).not.toHaveBeenCalled()
+    })
+
+    it('Agent 没有 working_dir 时返回 false', async () => {
+      const agent = makeAgent({ id: 'agent-1', workingDir: '' })
+      const { api, setWorkspaceSidebarView } = makeHarness({ agent })
+      expect(await api.revealAgentInFileTree('agent-1')).toBe(false)
+      expect(setWorkspaceSidebarView).not.toHaveBeenCalled()
+    })
+  })
 })
