@@ -54,6 +54,16 @@ describe('MdPreviewActions', () => {
     })
     expect(btnByTitle(wrapper, '导出 PDF（浏览器打印）')).toBeFalsy()
   })
+  it('所有按钮图标均为内联 SVG（不再使用字符图标）', () => {
+    const wrapper = mount(MdPreviewActions, { props: { mdPreview, docked: true, showDock: true } })
+    const buttons = wrapper.findAll('button')
+    expect(buttons.length).toBeGreaterThan(0)
+    for (const btn of buttons) {
+      expect(btn.find('svg').exists()).toBe(true)
+      // 按钮内除 SVG 外不应残留可见字符（字符图标已全部替换）
+      expect(btn.text()).toBe('')
+    }
+  })
 })
 
 describe('ImagePreviewActions', () => {
@@ -89,6 +99,15 @@ describe('ImagePreviewActions', () => {
     expect(wrapper.emitted('rotate')[0]).toEqual([90])
   })
 
+  it('所有按钮图标均为内联 SVG（不再使用字符图标）', () => {
+    const wrapper = mount(ImagePreviewActions, { props: { imagePreview, docked: true, showDock: true } })
+    const buttons = wrapper.findAll('button')
+    expect(buttons.length).toBeGreaterThan(0)
+    for (const btn of buttons) {
+      expect(btn.find('svg').exists()).toBe(true)
+      expect(btn.text()).toBe('')
+    }
+  })
   it('无 src 时不显示视图操作按钮，关闭按钮始终存在', () => {
     const wrapper = mount(ImagePreviewActions, {
       props: { imagePreview: { ...imagePreview, src: '' }, docked: false, showDock: true },

@@ -1,12 +1,49 @@
 <template>
   <!-- 图片预览头部操作按钮：浮动弹窗与停靠 pane 共用。
-       docked 为 true 时「停靠」按钮改为「浮动」。 -->
-  <button class="icon-btn" @click="$emit('zoom-out')" title="缩小" v-if="imagePreview?.src">−</button>
-  <button class="icon-btn" @click="$emit('zoom-in')" title="放大" v-if="imagePreview?.src">＋</button>
-  <button class="icon-btn" @click="$emit('fit')" title="适应窗口" v-if="imagePreview?.src">⤢</button>
-  <button class="icon-btn" @click="$emit('reset')" title="1:1 原始尺寸" v-if="imagePreview?.src">1:1</button>
-  <button class="icon-btn" @click="$emit('rotate', -90)" title="逆时针旋转 90°" v-if="imagePreview?.src">⟲</button>
-  <button class="icon-btn" @click="$emit('rotate', 90)" title="顺时针旋转 90°" v-if="imagePreview?.src">⟳</button>
+       docked 为 true 时「停靠」按钮改为「浮动」。
+       图标统一为内联 SVG（24×24 viewBox，与其它操作按钮同一套线性风格）。 -->
+  <button class="icon-btn" @click="$emit('zoom-out')" title="缩小" v-if="imagePreview?.src">
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="11" cy="11" r="7"></circle>
+      <path d="M8 11h6"></path>
+      <path d="M20 20l-3.5-3.5"></path>
+    </svg>
+  </button>
+  <button class="icon-btn" @click="$emit('zoom-in')" title="放大" v-if="imagePreview?.src">
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="11" cy="11" r="7"></circle>
+      <path d="M8 11h6"></path>
+      <path d="M11 8v6"></path>
+      <path d="M20 20l-3.5-3.5"></path>
+    </svg>
+  </button>
+  <button class="icon-btn" @click="$emit('fit')" title="适应窗口" v-if="imagePreview?.src">
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 9V5a1 1 0 0 1 1-1h4"></path>
+      <path d="M15 4h4a1 1 0 0 1 1 1v4"></path>
+      <path d="M20 15v4a1 1 0 0 1-1 1h-4"></path>
+      <path d="M9 20H5a1 1 0 0 1-1-1v-4"></path>
+    </svg>
+  </button>
+  <button class="icon-btn" @click="$emit('reset')" title="1:1 原始尺寸" v-if="imagePreview?.src">
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+      <path d="M8 15V9h1.5L11 10.5 12.5 9H14v6"></path>
+      <path d="M16 9h1.5v6"></path>
+    </svg>
+  </button>
+  <button class="icon-btn" @click="$emit('rotate', -90)" title="逆时针旋转 90°" v-if="imagePreview?.src">
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 5v5h5"></path>
+      <path d="M3.5 10a8.5 8.5 0 1 1 2.1 8.6"></path>
+    </svg>
+  </button>
+  <button class="icon-btn" @click="$emit('rotate', 90)" title="顺时针旋转 90°" v-if="imagePreview?.src">
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 5v5h-5"></path>
+      <path d="M20.5 10a8.5 8.5 0 1 0-2.1 8.6"></path>
+    </svg>
+  </button>
   <button class="icon-btn" @click="$emit('copy-image')" title="复制图片" v-if="imagePreview?.src">
     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
@@ -26,8 +63,27 @@
     class="icon-btn"
     @click="$emit(docked ? 'undock' : 'dock')"
     :title="docked ? '浮动显示预览' : '停靠到面板（与 Agent 面板并排）'"
-  >{{ docked ? '⧈' : '⧉' }}</button>
-  <button class="icon-btn" @click="$emit('close')" title="关闭">✕</button>
+  >
+    <!-- 停靠：右侧分栏 + 箭头指向分栏（并排布局）；浮动：层叠窗口 -->
+    <svg v-if="docked" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+      <path d="M14 4v16"></path>
+      <path d="M7 9h4"></path>
+      <path d="M9 7l-2 2 2 2"></path>
+    </svg>
+    <svg v-else xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+      <path d="M10 4v16"></path>
+      <path d="M14 10h4"></path>
+      <path d="M16 8l2 2-2 2"></path>
+    </svg>
+  </button>
+  <button class="icon-btn" @click="$emit('close')" title="关闭">
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M18 6L6 18"></path>
+      <path d="M6 6l12 12"></path>
+    </svg>
+  </button>
 </template>
 <script setup>
 

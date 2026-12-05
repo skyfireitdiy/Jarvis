@@ -7,14 +7,14 @@
   <div
     ref="bodyRef"
     class="image-preview-body"
-    :class="{ dragging: !!imagePreview?.dragging }"
+    :class="{ dragging: !!imagePreview?.dragging, animating: !!animating }"
     @wheel.prevent="onWheel"
     @mousedown="onMouseDown"
     @dblclick="onDblClick"
   >
     <div v-if="imagePreview && imagePreview.loading" class="diff-loading">加载中...</div>
     <div v-else-if="imagePreview && imagePreview.error" class="diff-error">{{ imagePreview.error }}</div>
-    <div v-else-if="imagePreview && imagePreview.src" class="image-preview-stage" :style="stageStyle">
+    <div v-else-if="imagePreview && imagePreview.src" :class="['image-preview-stage', cssModule.stage]" :style="stageStyle">
       <img
         class="image-preview-img"
         :src="imagePreview.src"
@@ -27,10 +27,10 @@
   </div>
 </template>
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, useCssModule } from 'vue'
 import {
   clampScale,
-  computeFitScale,
+  computeContainScale,
   rotatedDimensions,
   stageTransform,
   zoomAt,
@@ -43,7 +43,27 @@ const props = defineProps({
 const emit = defineEmits(['update-view', 'load-size'])
 
 const bodyRef = ref(null)
+// 作用域类名：<style scoped> 的 data-v-* 只会加到模板里静态写死的元素上，
+// 动态 class 的 .image-preview-stage 拿不到 scoped 属性，导致 position:absolute /
+// top:50% / left:50% 全部失效（图片因此不居中）。故用 CSS Modules 显式绑定类名。
+const cssModule = useCssModule()
 const ZOOM_STEP = 1.25
+// 缩放动画标记：以鼠标为锚点缩放时，若保留 CSS transition，浏览器会把
+// 「平移 + 缩放」两个 transform 分帧插值，锚点下的像素会先漂移再回来（观感就是
+// 「不是以鼠标为中心放大」）。故滚轮缩放期间关闭过渡，一次性到位。
+const animating = ref(false)
+let animatingTimer = null
+function suppressTransition(ms = 120) {
+  animating.value = true
+  if (animatingTimer) clearTimeout(animatingTimer)
+  animatingTimer = setTimeout(() => {
+    animating.value = false
+    animatingTimer = null
+  }, ms)
+}
+onBeforeUnmount(() => {
+  if (animatingTimer) clearTimeout(animatingTimer)
+})
 
 // 当前旋转后的固有尺寸
 function naturalSize() {
@@ -57,10 +77,11 @@ function boxSize() {
   if (!el) return { width: 0, height: 0 }
   return { width: el.clientWidth, height: el.clientHeight }
 }
+// 适应窗口的缩放倍数（不放大：小图保持 1:1 居中，避免被拉伸铺满）
 function fitScale() {
   const { width, height } = naturalSize()
   const box = boxSize()
-  return computeFitScale(width, height, box.width, box.height)
+  return computeContainScale(width, height, box.width, box.height)
 }
 
 const stageStyle = computed(() => {
@@ -87,6 +108,8 @@ function onWheel(event) {
   const anchorY = rect ? event.clientY - (rect.top + rect.height / 2) : 0
   const factor = event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP
   const next = zoomAt(s, s.scale * factor, anchorX, anchorY)
+  // 锚点缩放必须原子生效（平移与缩放同时到位），否则会看到图片「先跑偏再回正」
+  suppressTransition()
   emit('update-view', { ...next, fitMode: false })
 }
 
@@ -124,6 +147,8 @@ function onMouseUp() {
 function onDblClick() {
   const s = props.imagePreview
   if (!s || !s.src) return
+  // 双击是「整体归位」类操作，保留过渡动画更自然
+  animating.value = false
   if (s.fitMode) {
     emit('update-view', { scale: 1, offsetX: 0, offsetY: 0, fitMode: false })
   } else {
@@ -140,3 +165,12 @@ function onImgLoad(event) {
 // 供父组件（App.vue）在旋转/适应窗口等操作时读取容器尺寸
 defineExpose({ bodyRef, fitScale })
 </script>
+<style module>
+/* 动态 class 元素拿不到 scoped 属性，这里用 CSS Modules 提供可命中的类名 */
+.stage {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  will-change: transform;
+}
+</style>
