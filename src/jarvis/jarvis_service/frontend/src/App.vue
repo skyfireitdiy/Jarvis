@@ -211,7 +211,7 @@
                             'keyboard-selected': fileTreeSelectedAgentId === agent.agent_id && fileTreeSelectedPath === visibleNode.node.path,
                             'drag-drop-target': visibleNode.node.type === 'directory' && fileTreeDropTargetPath === String(visibleNode.node.path).replace(/\/+$/, '')
                           }"
-                          :style="{ paddingLeft: `${8 + visibleNode.depth * 20}px` }"
+                          :style="{ paddingLeft: `${6 + visibleNode.depth * 16}px` }"
                           draggable="true"
                           @click.stop="selectFileTreeNode(agent.agent_id, visibleNode.node); handleFileTreeNodeClick(agent.agent_id, visibleNode.node)"
                           @contextmenu.prevent.stop="openFileTreeContextMenu(agent, visibleNode.node, $event)"
@@ -286,7 +286,7 @@
                             'keyboard-selected': fileTreeSelectedAgentId === session.agent_id && fileTreeSelectedPath === visibleNode.node.path,
                             'drag-drop-target': visibleNode.node.type === 'directory' && fileTreeDropTargetPath === String(visibleNode.node.path).replace(/\/+$/, '')
                           }"
-                          :style="{ paddingLeft: `${8 + visibleNode.depth * 20}px` }"
+                          :style="{ paddingLeft: `${6 + visibleNode.depth * 16}px` }"
                           draggable="true"
                           @click.stop="selectFileTreeNode(session.agent_id, visibleNode.node); handleFileTreeNodeClick(session.agent_id, visibleNode.node)"
                           @contextmenu.prevent.stop="openFileTreeContextMenu(session.agent, visibleNode.node, $event)"
@@ -388,7 +388,7 @@
                                   'keyboard-selected': fileTreeSelectedAgentId === agent.agent_id && fileTreeSelectedPath === visibleNode.node.path,
                                   'drag-drop-target': visibleNode.node.type === 'directory' && fileTreeDropTargetPath === String(visibleNode.node.path).replace(/\/+$/, '')
                                 }"
-                                :style="{ paddingLeft: `${8 + visibleNode.depth * 20}px` }"
+                                :style="{ paddingLeft: `${6 + visibleNode.depth * 16}px` }"
                                 draggable="true"
                                 @click.stop="selectFileTreeNode(agent.agent_id, visibleNode.node); handleFileTreeNodeClick(agent.agent_id, visibleNode.node)"
                                 @contextmenu.prevent.stop="openFileTreeContextMenu(agent, visibleNode.node, $event)"

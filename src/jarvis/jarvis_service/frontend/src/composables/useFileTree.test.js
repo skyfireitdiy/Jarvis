@@ -295,13 +295,17 @@ describe('useFileTree', () => {
   })
 
   describe('toggleStoppedNodeCollapse / isStoppedNodeCollapsed', () => {
+    it('已停止 Agent 分组默认折叠', () => {
+      const { api } = makeHarness()
+      expect(api.isStoppedNodeCollapsed('n1')).toBe(true)
+    })
     it('切换折叠状态', () => {
       const { api } = makeHarness()
-      expect(api.isStoppedNodeCollapsed('n1')).toBe(false)
-      api.toggleStoppedNodeCollapse('n1')
       expect(api.isStoppedNodeCollapsed('n1')).toBe(true)
       api.toggleStoppedNodeCollapse('n1')
       expect(api.isStoppedNodeCollapsed('n1')).toBe(false)
+      api.toggleStoppedNodeCollapse('n1')
+      expect(api.isStoppedNodeCollapsed('n1')).toBe(true)
     })
   })
 
