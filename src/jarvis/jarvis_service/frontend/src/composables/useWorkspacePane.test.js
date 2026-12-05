@@ -610,10 +610,14 @@ describe('useWorkspacePane', () => {
   })
 
   it('getWorkspacePaneTitle：各视图标题', () => {
-    const { api } = makeHarness()
+    const { api, workspaceViewPanes } = makeHarness()
     const pane = api.workspacePaneTree.value
     // file 无绑定文件 → 空区域
     expect(api.getWorkspacePaneTitle(pane)).toBe('空区域')
+    // file 绑定文件 → 固定「编辑器」
+    workspaceViewPanes.set(pane.id, '/home/user/a.js')
+    expect(api.getWorkspacePaneTitle(pane)).toBe('编辑器')
+    workspaceViewPanes.delete(pane.id)
     pane.view = 'chat'
     expect(api.getWorkspacePaneTitle(pane)).toBe('聊天室')
     pane.view = 'terminal'

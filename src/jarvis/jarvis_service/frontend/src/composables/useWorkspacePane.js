@@ -1233,9 +1233,9 @@ function getWorkspacePaneTitle(pane) {
     const agent = panel ? getPanelAgent()(panel) : null
     return agent ? (agent.name || agent.agent_id) : '会话'
   }
-  // 每个 file pane 都有独立编辑器实例，标题显示该 pane 自己绑定的文件
+  // 每个 file pane 都有独立编辑器实例，标题固定为「编辑器」（具体文件名见 pane 内的标签栏）
   const panePath = workspaceViewPanes().get(pane.id) || (pane.id === activePaneId.value ? activeWorkspaceTabPath.value : null)
-  if (panePath) return panePath.split('/').pop() || panePath
+  if (panePath) return '编辑器'
   // 文件视图但未绑定任何文件（如刚打开编辑器、或分割出的空 pane）：
   // 内容区是空占位符，标题也应显示「空区域」，与 view='empty' 的语义保持一致。
   return '空区域'
