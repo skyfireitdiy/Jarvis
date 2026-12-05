@@ -202,30 +202,18 @@
   overflow: hidden;
   background: var(--color-bg-tertiary);
 }
-/* 停靠态自带头部（标题 + 操作按钮），样式对齐 diff-modal-header */
-.workspace-pane-preview-head {
+/* 停靠态工具条：预览自身的操作按钮（复制/导出/浮动/关闭）。
+   标题与分割/最大化/关闭等 pane 级操作由 pane 头部提供，这里只放预览操作，故做得更紧凑。 */
+.workspace-pane-preview-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
-  border-bottom: 0.5px solid var(--color-border-subtle);
-  flex: 0 0 auto;
-}
-.workspace-pane-preview-head h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-primary, #e0e0e0);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.workspace-pane-preview-head .diff-modal-header-actions {
-  display: flex;
-  align-items: center;
+  justify-content: flex-end;
   gap: 4px;
+  padding: 2px 8px;
+  border-bottom: 0.5px solid var(--color-border-subtle);
+  background: var(--color-bg-secondary);
   flex: 0 0 auto;
+  min-height: 26px;
 }
 /* 停靠态正文/舞台：占满剩余高度 */
 .workspace-pane-preview-wrap .md-preview-body {

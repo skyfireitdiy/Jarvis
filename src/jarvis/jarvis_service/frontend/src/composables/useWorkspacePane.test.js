@@ -450,6 +450,19 @@ describe('useWorkspacePane', () => {
     expect(api.workspacePaneCount.value).toBe(2)
   })
 
+  it('getWorkspacePaneTitle：preview 视图按注入的标题生成器取标题（getter 注入）', () => {
+    // 注入形式与 App.vue 一致：getter 返回「函数本体」，内部需二次求值后调用
+    const { api } = makeHarness({ previewPaneTitle: () => (pane) => `Markdown 预览：${pane.id}` })
+    const pane = api.workspacePaneTree.value
+    pane.view = 'preview'
+    expect(api.getWorkspacePaneTitle(pane)).toBe(`Markdown 预览：${pane.id}`)
+  })
+  it('getWorkspacePaneTitle：preview 视图未注入生成器时回退「预览」', () => {
+    const { api } = makeHarness()
+    const pane = api.workspacePaneTree.value
+    pane.view = 'preview'
+    expect(api.getWorkspacePaneTitle(pane)).toBe('预览')
+  })
   it('ensurePaneForView：preview 视图全局单例复用', () => {
     const { api } = makeHarness()
     // 首次停靠预览：当前区域为空 → 原地承载，不分割

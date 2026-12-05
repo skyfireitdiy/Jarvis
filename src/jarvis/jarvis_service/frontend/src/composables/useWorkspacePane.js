@@ -90,8 +90,15 @@ export function useWorkspacePane({
   const activateWorkspaceTab = (...args) => { const fn = activateWorkspaceTabGetter(); if (fn) return fn(...args) }
   const openWorkspaceFile = (...args) => { const fn = openWorkspaceFileGetter(); if (fn) return fn(...args) }
   const activeWorkspaceTab = () => activeWorkspaceTabGetter()
-  // 预览 pane 标题：App 侧 getter 注入（可选）
-  const previewPaneTitle = typeof previewPaneTitleGetter === 'function' ? previewPaneTitleGetter : null
+  // 预览 pane 标题生成器：App 侧以 getter 形式注入（可选）。
+  // 注意：getter 返回的是「函数本体」，调用点用 previewPaneTitle(pane)，
+  // 因此这里必须二次求值拿到函数，不能直接拿 getter 本身（否则标题会变成函数源码）。
+  const previewPaneTitle = typeof previewPaneTitleGetter === 'function'
+    ? (pane) => {
+      const fn = previewPaneTitleGetter()
+      return typeof fn === 'function' ? fn(pane) : ''
+    }
+    : null
   const notifyPreviewPaneClosed = typeof onPreviewPaneClosedCb === 'function'
     ? (paneId) => { try { onPreviewPaneClosedCb(paneId) } catch (e) { console.warn('[workspace-pane] onPreviewPaneClosed failed', e) } }
     : () => {}

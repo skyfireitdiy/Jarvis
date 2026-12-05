@@ -750,7 +750,6 @@
             @close-session-tab="onCloseSessionTab"
             @add-session-tab="onAddSessionTab"
             @session-tab-context-menu="openSessionTabContextMenu"
-            @float-preview="floatPreviewPane"
           >
             <template #pane-content="{ pane }">
               <div class="workspace-pane-content-slot">
@@ -921,47 +920,42 @@
                 </template>
                 <template v-else-if="pane.view === 'preview'">
                   <!-- 预览 leaf：承载 Markdown / 图片预览（停靠形态，可与 Agent 面板并排共存）。
-                       预览自带头部（标题 + 操作按钮），故不占 pane 标题栏；浮动按钮浮在右上角。 -->
+                       标题与「水平/垂直分割、最大化、关闭」等操作由 pane 头部统一提供（与其它视图一致），
+                       预览自身的操作按钮收在正文顶部的紧凑工具条里。 -->
                   <div class="workspace-pane-preview-wrap" @mousedown="activateWorkspacePane(pane.id)">
                     <template v-if="isPreviewPaneShowingMarkdown(pane)">
-                      <div class="workspace-pane-preview-head">
-                        <h3>Markdown 预览<span v-if="mdPreview.title" class="diff-modal-count">（{{ mdPreview.title }}）</span></h3>
-                        <div class="diff-modal-header-actions">
-                          <MdPreviewActions
-                            :mdPreview="mdPreview"
-                            :docked="true"
-                            :showDock="false"
-                            @copy-text="copyMarkdownPreviewText"
-                            @export-image="exportMarkdownPreviewImage($event)"
-                            @export-pdf="exportMarkdownPreviewPdf"
-                            @undock="floatMarkdownPreview"
-                            @close="closePreviewPane"
-                          />
-                        </div>
+                      <div class="workspace-pane-preview-toolbar">
+                        <MdPreviewActions
+                          :mdPreview="mdPreview"
+                          :docked="true"
+                          :showDock="false"
+                          @copy-text="copyMarkdownPreviewText"
+                          @export-image="exportMarkdownPreviewImage($event)"
+                          @export-pdf="exportMarkdownPreviewPdf"
+                          @undock="floatMarkdownPreview"
+                          @close="closePreviewPane"
+                        />
                       </div>
                       <div class="diff-modal-body md-preview-body">
                         <MdPreviewContent :mdPreview="mdPreview" />
                       </div>
                     </template>
                     <template v-else-if="isPreviewPaneShowingImage(pane)">
-                      <div class="workspace-pane-preview-head">
-                        <h3>图片预览<span v-if="imagePreview.title" class="diff-modal-count">（{{ imagePreview.title }}）</span></h3>
-                        <div class="diff-modal-header-actions">
-                          <ImagePreviewActions
-                            :imagePreview="imagePreview"
-                            :docked="true"
-                            :showDock="false"
-                            @zoom-in="zoomImagePreview(1)"
-                            @zoom-out="zoomImagePreview(-1)"
-                            @fit="fitImagePreviewToWindow"
-                            @reset="resetImagePreviewZoom"
-                            @rotate="rotateImagePreview"
-                            @copy-image="copyImagePreviewToClipboard"
-                            @export-pdf="exportImagePreviewPdf"
-                            @undock="floatImagePreview"
-                            @close="closePreviewPane"
-                          />
-                        </div>
+                      <div class="workspace-pane-preview-toolbar">
+                        <ImagePreviewActions
+                          :imagePreview="imagePreview"
+                          :docked="true"
+                          :showDock="false"
+                          @zoom-in="zoomImagePreview(1)"
+                          @zoom-out="zoomImagePreview(-1)"
+                          @fit="fitImagePreviewToWindow"
+                          @reset="resetImagePreviewZoom"
+                          @rotate="rotateImagePreview"
+                          @copy-image="copyImagePreviewToClipboard"
+                          @export-pdf="exportImagePreviewPdf"
+                          @undock="floatImagePreview"
+                          @close="closePreviewPane"
+                        />
                       </div>
                       <ImagePreviewStage
                         :imagePreview="imagePreview"
@@ -3828,7 +3822,9 @@ const {
   focusFirstIn: () => focusFirstIn,
   // getter 注入：网关 WebSocket（socket 定义在 2269 行，早于本调用点，仍以 getter 传入保持一致）
   socket: () => socket,
-  // 预览 pane 标题：按当前停靠的预览内容生成（Markdown 文件名 / 图片文件名）
+  // 预览 pane 标题：按当前停靠的预览内容生成（Markdown 文件名 / 图片文件名）。
+  // 注意这是「getter」而非回调：useWorkspacePane 内部以 previewPaneTitle(pane) 调用，
+  // 故这里必须返回函数本体（不能包成 () => getPreviewPaneTitle）。
   previewPaneTitle: () => getPreviewPaneTitle,
   // 预览 pane 被关闭 / 切走：清掉停靠记录与预览状态
   onPreviewPaneClosed: (paneId) => onPreviewPaneClosed(paneId),
@@ -7138,14 +7134,15 @@ function closeMarkdownPreview() {
   mdPreview.value = null
   mdPreviewPaneId.value = null
 }
-// 预览 pane 标题（供 pane 头部/标签显示）
+// 预览 pane 标题（供 pane 头部显示）：带类型前缀，便于和其它 pane 区分
 function getPreviewPaneTitle() {
-  if (imagePreviewPaneId.value && imagePreview.value) {
-    return previewPaneTitle(imagePreview.value, 'image')
+  const withKind = (kind) => {
+    const name = previewPaneTitle(kind === 'image' ? imagePreview.value : mdPreview.value, kind)
+    const prefix = kind === 'image' ? '图片预览' : 'Markdown 预览'
+    return name === prefix ? prefix : `${prefix}：${name}`
   }
-  if (mdPreviewPaneId.value && mdPreview.value) {
-    return previewPaneTitle(mdPreview.value, 'markdown')
-  }
+  if (imagePreviewPaneId.value && imagePreview.value) return withKind('image')
+  if (mdPreviewPaneId.value && mdPreview.value) return withKind('markdown')
   return '预览'
 }
 // 判断某个 preview pane 当前应渲染哪种预览（用于模板分支）
@@ -7173,12 +7170,6 @@ function onPreviewPaneClosed(paneId) {
     imagePreviewPaneId.value = null
     imagePreview.value = null
   }
-}
-// pane 上的「浮动」按钮：把停靠中的预览切回浮动弹窗
-function floatPreviewPane(paneId) {
-  if (mdPreviewPaneId.value === paneId) mdPreviewPaneId.value = null
-  if (imagePreviewPaneId.value === paneId) imagePreviewPaneId.value = null
-  persistWorkspacePaneLayout()
 }
 // ===== 图片预览（display: preview 且回调 data.kind === 'image'） =====
 // 状态：src 为图片 data URL（经节点 /file-content-base64 读字节后组装），
