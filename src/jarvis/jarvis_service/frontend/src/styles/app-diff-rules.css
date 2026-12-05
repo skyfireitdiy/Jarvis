@@ -478,7 +478,9 @@
   /* 放大时保持像素清晰（编辑器截图/像素画场景） */
   image-rendering: auto;
 }
-.image-preview-body.is-dragging .image-preview-img {
+.image-preview-body.is-dragging .image-preview-img,
+/* 滚轮锚点缩放期间关闭过渡：平移与缩放必须同时到位，否则锚点会漂移 */
+.image-preview-body.animating .image-preview-img {
   transition: none;
 }
 .image-preview-footer {

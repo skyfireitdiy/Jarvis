@@ -12,6 +12,7 @@ import {
   isImagePath,
   clampScale,
   computeFitScale,
+  computeContainScale,
   zoomAt,
   normalizeRotation,
   rotatedDimensions,
@@ -90,6 +91,20 @@ describe('computeFitScale', () => {
   })
 })
 
+describe('computeContainScale', () => {
+  it('大图按比例缩小到刚好放下', () => {
+    expect(computeContainScale(1000, 500, 500, 500)).toBeCloseTo(0.5)
+    expect(computeContainScale(500, 1000, 500, 500)).toBeCloseTo(0.5)
+  })
+  it('小图不放大，保持 1:1（初始居中展示）', () => {
+    expect(computeContainScale(10, 10, 800, 800)).toBe(1)
+    expect(computeContainScale(100, 100, 800, 600)).toBe(1)
+  })
+  it('尺寸缺失时回退 1:1', () => {
+    expect(computeContainScale(0, 0, 100, 100)).toBe(1)
+    expect(computeContainScale(100, 100, 0, 0)).toBe(1)
+  })
+})
 describe('zoomAt', () => {
   it('以容器中心为锚点缩放时偏移按比例放大', () => {
     const next = zoomAt({ scale: 1, offsetX: 10, offsetY: -20 }, 2, 0, 0)

@@ -514,6 +514,71 @@ describe('useWorkspacePane', () => {
     expect(api.workspacePaneCount.value).toBe(1)
     expect(onPreviewPaneClosed).toHaveBeenCalledWith(previewId)
   })
+  it('dockPreviewToPane：同一时刻只有一个预览占用 preview pane，切换类型时清掉另一类预览', async () => {
+    const { api } = makeHarness()
+    // 模拟 App 侧状态：两类预览与各自的停靠记录
+    const mdPreview = ref(null)
+    const imagePreview = ref(null)
+    const mdPreviewPaneId = ref(null)
+    const imagePreviewPaneId = ref(null)
+    // 与 App.vue dockPreviewToPane 一致的最小实现（依赖 ensurePaneForView / findWorkspacePaneById）
+    const dock = (kind) => {
+      const paneId = api.ensurePaneForView('preview')
+      if (!paneId) return null
+      if (kind === 'image') {
+        mdPreview.value = null
+        mdPreviewPaneId.value = null
+        imagePreviewPaneId.value = paneId
+      } else {
+        imagePreview.value = null
+        imagePreviewPaneId.value = null
+        mdPreviewPaneId.value = paneId
+      }
+      return paneId
+    }
+    // 先停靠 Markdown
+    mdPreview.value = { path: '/tmp/a.md' }
+    const mdPaneId = dock('markdown')
+    expect(mdPreviewPaneId.value).toBe(mdPaneId)
+    expect(imagePreviewPaneId.value).toBe(null)
+    // 再停靠图片：复用同一 pane，Markdown 状态被清掉，不会出现两个 paneId 同时非空
+    imagePreview.value = { path: '/tmp/a.png' }
+    const imgPaneId = dock('image')
+    expect(imgPaneId).toBe(mdPaneId)
+    expect(imagePreviewPaneId.value).toBe(imgPaneId)
+    expect(mdPreviewPaneId.value).toBe(null)
+    expect(mdPreview.value).toBe(null)
+  })
+  it('autoDockPreview：preview pane 已存在时默认嵌入（不再弹浮窗），用户浮动后不强行拉回', () => {
+    const { api } = makeHarness()
+    // 与 App.vue autoDockPreview 一致的最小实现
+    const mdPreviewPaneId = ref(null)
+    const imagePreviewPaneId = ref(null)
+    const autoDock = (kind) => {
+      if (kind === 'image' ? imagePreviewPaneId.value : mdPreviewPaneId.value) return false
+      const paneId = api.ensurePaneForView('preview')
+      if (!paneId) return false
+      if (kind === 'image') imagePreviewPaneId.value = paneId
+      else mdPreviewPaneId.value = paneId
+      return true
+    }
+    // 首次预览：当前区域为空 → 原地承载，不分割、不弹浮窗
+    expect(autoDock('markdown')).toBe(true)
+    const paneId = mdPreviewPaneId.value
+    expect(paneId).toBeTruthy()
+    expect(api.workspacePaneCount.value).toBe(1)
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, paneId).view).toBe('preview')
+    // 再次预览（另一种类型）：复用同一 pane
+    mdPreviewPaneId.value = null
+    expect(autoDock('image')).toBe(true)
+    expect(imagePreviewPaneId.value).toBe(paneId)
+    expect(api.workspacePaneCount.value).toBe(1)
+    // 用户主动浮动（pane 切走）后再预览：不会强行拉回停靠态，而是按需重新承载
+    imagePreviewPaneId.value = null
+    api.setActivePaneViewForPane(api.findWorkspacePaneById(api.workspacePaneTree.value, paneId), 'file')
+    expect(autoDock('markdown')).toBe(true)
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, mdPreviewPaneId.value).view).toBe('preview')
+  })
   it('restoreWorkspacePaneLayout：preview pane 只恢复类型不恢复内容', () => {
     localStorage.setItem('jarvis_workspace_pane_layout', JSON.stringify({
       version: 3,

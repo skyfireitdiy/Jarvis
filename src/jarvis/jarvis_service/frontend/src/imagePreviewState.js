@@ -49,6 +49,13 @@ export function computeFitScale(naturalWidth, naturalHeight, boxWidth, boxHeight
   if (!(nw > 0) || !(nh > 0) || !(bw > 0) || !(bh > 0)) return 1
   return clampScale(Math.min(bw / nw, bh / nh))
 }
+// 计算「适应窗口」的缩放倍数（不放大）：小图保持 1:1 居中，大图缩到刚好放下。
+// 与 computeFitScale 的区别仅在于上限为 1——小图被放大到铺满容器既失真也不符合
+// 「初始居中展示」的预期，故初始/适应窗口一律用本函数。
+export function computeContainScale(naturalWidth, naturalHeight, boxWidth, boxHeight) {
+  const fit = computeFitScale(naturalWidth, naturalHeight, boxWidth, boxHeight)
+  return clampScale(Math.min(fit, 1))
+}
 // 以容器内某点为锚点缩放：缩放前后锚点下的图片像素保持不动。
 // view: { scale, offsetX, offsetY }；anchorX/anchorY 为锚点相对容器中心的偏移。
 // 推导：图片点 p 在容器上的位置 = offset + p * scale，令其不变即可解出新 offset。

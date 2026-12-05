@@ -958,6 +958,7 @@
                         />
                       </div>
                       <ImagePreviewStage
+                        ref="imagePreviewStageRef"
                         :imagePreview="imagePreview"
                         @update-view="applyImagePreviewView"
                         @load-size="onImagePreviewImgLoad"
@@ -1533,6 +1534,7 @@
           </div>
         </div>
         <ImagePreviewStage
+          ref="imagePreviewStageRef"
           :imagePreview="imagePreview"
           @update-view="applyImagePreviewView"
           @load-size="onImagePreviewImgLoad"
@@ -7105,19 +7107,25 @@ function dockPreviewToPane(kind) {
   const pane = findWorkspacePaneById(workspacePaneTree.value, paneId)
   if (pane && pane.view !== 'preview') setActivePaneViewForPane(pane, 'preview')
   persistWorkspacePaneLayout()
-  if (kind === 'image') imagePreviewPaneId.value = paneId
-  else mdPreviewPaneId.value = paneId
+  // 同一时刻只有一个预览占用 preview pane：记录当前类型，并清掉另一类型的预览状态，
+  // 否则两种预览会同时「存活」，造成 pane 内容与记录不一致（切换文件后状态混乱）。
+  if (kind === 'image') {
+    mdPreview.value = null
+    mdPreviewPaneId.value = null
+    imagePreviewPaneId.value = paneId
+  } else {
+    imagePreview.value = null
+    imagePreviewPaneId.value = null
+    mdPreviewPaneId.value = paneId
+  }
   return pane
 }
 function dockMarkdownPreview() {
   if (!mdPreview.value) return
-  // 同一时间只停靠一种预览，避免 pane 内容与记录不一致
-  imagePreviewPaneId.value = null
   dockPreviewToPane('markdown')
 }
 function dockImagePreview() {
   if (!imagePreview.value) return
-  mdPreviewPaneId.value = null
   dockPreviewToPane('image')
 }
 // 从停靠态切回浮动态（pane 保留为空预览区，不销毁布局）
@@ -7133,6 +7141,48 @@ function floatImagePreview() {
 function closeMarkdownPreview() {
   mdPreview.value = null
   mdPreviewPaneId.value = null
+}
+// 打开新预览前重置「停靠记录」：pane 已不存在（被关闭/切走）时不再认为处于停靠态，
+// 否则新预览会既不显示浮窗（认为已停靠）也不渲染在 pane 里（pane 已不是 preview 视图）。
+function resetStalePreviewDock() {
+  const paneStillPreview = (paneId) => {
+    const pane = findWorkspacePaneById(workspacePaneTree.value, paneId)
+    return !!pane && pane.view === 'preview'
+  }
+  if (mdPreviewPaneId.value && !paneStillPreview(mdPreviewPaneId.value)) mdPreviewPaneId.value = null
+  if (imagePreviewPaneId.value && !paneStillPreview(imagePreviewPaneId.value)) imagePreviewPaneId.value = null
+}
+// 新预览打开时统一收敛状态：同一时刻只保留一种预览，且停靠记录必须指向真实存在的
+// preview pane；否则会出现「pane 里显示旧文件、浮窗不出现、标题不更新」的错乱。
+// 返回 true 表示新预览应继续以「停靠」形态展示（已停靠且 pane 仍承载 preview 视图）。
+function preparePreviewOpen(kind) {
+  resetStalePreviewDock()
+  const paneId = kind === 'image' ? imagePreviewPaneId.value : mdPreviewPaneId.value
+  if (!paneId) {
+    // 浮动态：清掉另一种预览，避免两个浮窗叠在一起
+    if (kind === 'image') mdPreview.value = null
+    else imagePreview.value = null
+    return false
+  }
+  const pane = findWorkspacePaneById(workspacePaneTree.value, paneId)
+  if (!pane || pane.view !== 'preview') {
+    if (kind === 'image') imagePreviewPaneId.value = null
+    else mdPreviewPaneId.value = null
+    return false
+  }
+  // 停靠态：新预览直接替换 pane 内内容
+  if (kind === 'image') mdPreview.value = null
+  else imagePreview.value = null
+  return true
+}
+// 默认以「嵌入工作区 pane」形态打开预览（用户偏好：预览默认停靠，不再弹浮窗）。
+// - 已有 preview pane：直接复用；
+// - 没有：ensurePaneForView 会「当前区域为空则原地承载，否则分割出新 pane」，
+//   与其它视图（diff / chat / terminal）的打开方式一致，不额外抢占布局。
+// 用户主动点「浮动」后，pane 已不是 preview 视图，这里不会强行拉回停靠态。
+function autoDockPreview(kind) {
+  if (kind === 'image' ? imagePreviewPaneId.value : mdPreviewPaneId.value) return
+  dockPreviewToPane(kind)
 }
 // 预览 pane 标题（供 pane 头部显示）：带类型前缀，便于和其它 pane 区分
 function getPreviewPaneTitle() {
@@ -7269,6 +7319,10 @@ async function openImagePreview({ data, node_id: explicitNodeId } = {}) {
   const info = data || {}
   const absPath = String(info.path || '').trim()
   const nodeId = resolvePreviewNodeId(info.agent_id || null, info.node_id || explicitNodeId)
+  // 收敛上一次预览的残留状态（停靠记录/另一类预览），保证新预览形态明确
+  preparePreviewOpen('image')
+  // 默认嵌入工作区 pane（preview pane 已存在时）
+  autoDockPreview('image')
   imagePreview.value = {
     title: info.title || (absPath ? absPath.split('/').pop() : ''),
     path: absPath,
@@ -7497,6 +7551,10 @@ async function openMarkdownPreview({ data }) {
   const explicitNodeId = (data && data.node_id) || null
   // Markdown 文件所在目录，用于解析图片相对路径
   const baseDir = mdPath ? mdPath.replace(/\/[^/]*$/, '') : ''
+  // 收敛上一次预览的残留状态（停靠记录/另一类预览），保证新预览形态明确
+  preparePreviewOpen('markdown')
+  // 默认嵌入工作区 pane（preview pane 已存在时）
+  autoDockPreview('markdown')
   mdPreview.value = {
     title: (data && data.title) || '',
     path: mdPath,
@@ -7520,8 +7578,8 @@ async function openMarkdownPreview({ data }) {
     renderSource = replaceLocalImageUrls(content, replacements)
   }
 
-  // 预览可能在加载期间被关闭/替换，避免覆盖
-  if (!mdPreview.value) return
+  // 预览可能在加载期间被关闭/替换，避免旧请求覆盖新内容
+  if (!mdPreview.value || mdPreview.value.path !== mdPath) return
   mdPreview.value = {
     title: (data && data.title) || '',
     path: mdPath,

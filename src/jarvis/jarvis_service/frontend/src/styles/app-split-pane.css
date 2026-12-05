@@ -215,6 +215,22 @@
   flex: 0 0 auto;
   min-height: 26px;
 }
+/* 工具条内的操作按钮收敛尺寸：默认 .icon-btn 是 36×36 的方块，放在 26px 高的
+   工具条里过于厚重，这里改为 24×24、无背景、hover 才显底色。 */
+.workspace-pane-preview-toolbar .icon-btn {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 14px;
+}
+.workspace-pane-preview-toolbar .icon-btn:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  transform: none;
+}
 /* 停靠态正文/舞台：占满剩余高度 */
 .workspace-pane-preview-wrap .md-preview-body {
   flex: 1 1 auto;

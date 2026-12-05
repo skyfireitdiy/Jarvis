@@ -1,6 +1,7 @@
 <template>
   <!-- Markdown 预览头部操作按钮：浮动弹窗与停靠 pane 共用，避免两处重复维护。
-       docked 为 true 时隐藏「停靠」按钮（已停靠），改为显示「浮动」按钮。 -->
+       docked 为 true 时隐藏「停靠」按钮（已停靠），改为显示「浮动」按钮。
+       图标统一为内联 SVG（24×24 viewBox，与其它操作按钮同一套线性风格）。 -->
   <button class="icon-btn" @click="$emit('copy-text')" title="复制文字" v-if="mdPreview.html">
     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
@@ -26,8 +27,27 @@
     class="icon-btn"
     @click="$emit(docked ? 'undock' : 'dock')"
     :title="docked ? '浮动显示预览' : '停靠到面板（与 Agent 面板并排）'"
-  >{{ docked ? '⧈' : '⧉' }}</button>
-  <button class="icon-btn" @click="$emit('close')" title="关闭">✕</button>
+  >
+    <!-- 停靠：右侧分栏 + 箭头指向分栏（并排布局）；浮动：层叠窗口 -->
+    <svg v-if="docked" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+      <path d="M14 4v16"></path>
+      <path d="M7 9h4"></path>
+      <path d="M9 7l-2 2 2 2"></path>
+    </svg>
+    <svg v-else xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+      <path d="M10 4v16"></path>
+      <path d="M14 10h4"></path>
+      <path d="M16 8l2 2-2 2"></path>
+    </svg>
+  </button>
+  <button class="icon-btn" @click="$emit('close')" title="关闭">
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M18 6L6 18"></path>
+      <path d="M6 6l12 12"></path>
+    </svg>
+  </button>
 </template>
 <script setup>
 
