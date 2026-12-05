@@ -105,6 +105,33 @@ function isStoppedNodeCollapsed(nodeId) {
   return stoppedNodeCollapseState.value.get(nodeId) || false
 }
 
+// 跳转到指定 Agent 在文件树中的位置：切到「文件」视图、展开该 Agent 节点并加载其文件树。
+// 与 revealTabInFileTree 的区别：这里不针对某个文件，只定位到 Agent 根节点。
+// 返回 false 表示该 Agent 不在文件树可展示范围内（不存在或没有工作目录）。
+async function revealAgentInFileTree(agentId) {
+  const id = String(agentId || '').trim()
+  if (!id) return false
+  const agent = agentList.value.find(a => a.agent_id === id) || getVirtualWorkspaceAgent(id)
+  if (!agent || !agent.working_dir) return false
+  // 切到文件视图（setWorkspaceSidebarView 内部会打开侧边栏）
+  setWorkspaceSidebarView('files')
+  // 展开该 Agent 节点（若已展开则保持不变，避免误收起）
+  if (!expandedAgents.value.has(id)) {
+    expandedAgents.value.add(id)
+    triggerRef(expandedAgents)
+  }
+  selectedAgentId.value = id
+  await nextTick()
+  // 确保文件树已初始化（setWorkspaceSidebarView 内部也会触发，这里兜底）
+  await ensureWorkspaceSidebarFileTree(agent)
+  await nextTick()
+  // 把根节点滚动到可视区域并聚焦容器，便于随后用方向键浏览
+  const rootDir = String(agent.working_dir).replace(/\/+$/, '')
+  scrollFileTreeNodeIntoView(rootDir)
+  focusFileTreeContainer()
+  return true
+}
+
 async function revealTabInFileTree(path) {
   const resolved = resolveAgentForPath(path)
   if (!resolved) return
@@ -1474,6 +1501,7 @@ async function toggleNodeExpand(agentId, node) {
     selectFileTreeNode,
     focusFileTreeContainer,
     revealTabInFileTree,
+    revealAgentInFileTree,
     toggleAgentExpanded,
     toggleStoppedNodeCollapse,
     isStoppedNodeCollapsed,

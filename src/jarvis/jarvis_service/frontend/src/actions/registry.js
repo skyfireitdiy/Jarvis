@@ -427,6 +427,20 @@ export const ACTIONS = [
       ctx.toggleCurrentAgentOutput && ctx.toggleCurrentAgentOutput(),
   },
   {
+    // 在当前 Agent 的右键菜单/命令面板中直达该 Agent 的文件树：
+    // 切到编辑器侧边栏「文件」视图、展开该 Agent 节点并加载其目录树。
+    id: "current-open-file-tree",
+    label: "打开文件树",
+    shortcut: "Space a l",
+    condition: "需选中当前 Agent",
+    en: "Open File Tree",
+    group: "当前 Agent",
+    icon: "📁",
+    keywords: ["文件树", "目录树", "资源管理器", "file", "tree", "explorer", "files"],
+    enabled: (ctx) => !!ctx?.currentAgentId,
+    run: (ctx) => ctx.openCurrentAgentFileTree && ctx.openCurrentAgentFileTree(),
+  },
+  {
     id: "editor-send-selection-to-agent",
     label: "让 Agent 分析选中代码",
     shortcut: "Space v d",

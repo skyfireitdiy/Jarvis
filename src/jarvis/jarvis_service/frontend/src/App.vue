@@ -6091,6 +6091,15 @@ const commandPaletteCtx = computed(() => ({
     setWorkspaceSidebarView('files')
     focusFileTreeContainer()
   },
+  // 当前 Agent：直达该 Agent 在文件树中的位置（切到文件视图 + 展开该 Agent 节点）。
+  // 与上面的 openWorkspaceFileTree 不同，这里作用于右键/命令面板选中的那个 Agent，
+  // 且工作区面板未打开时会自动打开，而不是静默不响应。
+  openCurrentAgentFileTree: async () => {
+    const a = getCurrentAgentOrNull()
+    if (!a) return
+    const ok = await revealAgentInFileTree(a.agent_id)
+    if (!ok) showToast('该 Agent 没有可浏览的工作目录', 'error')
+  },
   toggleCurrentAutoScroll,
   toggleCurrentAutoRead,
   exitCurrentNonInteractive,
@@ -7540,6 +7549,7 @@ const {
   selectFileTreeNode,
   focusFileTreeContainer,
   revealTabInFileTree,
+  revealAgentInFileTree,
   toggleAgentExpanded,
   toggleStoppedNodeCollapse,
   isStoppedNodeCollapsed,
