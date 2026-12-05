@@ -5,7 +5,7 @@
 // 插件扩展透传（usePlugins 返回符号）。
 // mock usePlugins（内部调用）与 pluginExtensions 加载器，其余依赖注入直传/getter。
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, reactive } from 'vue'
 
 // ---- mock usePlugins 模块（useWorkspacePane 内部调用）----
 // 注意：vi.hoisted 内不能使用 ref/computed（尚未初始化），故 pluginState 在 hoisted 里只放
@@ -88,7 +88,12 @@ function makeHarness(overrides = {}) {
   const getWorkspaceTabByPath = vi.fn(() => null)
   const activeWorkspaceTab = ref(null)
   const editorViews = new Map()
-  const workspaceViewPanes = new Map()
+  const workspaceViewPanes = reactive(new Map())
+  const syncPaneViewPath = (paneId, path) => {
+    if (!paneId) return
+    if (path) { if (workspaceViewPanes.get(paneId) !== path) workspaceViewPanes.set(paneId, path) }
+    else if (workspaceViewPanes.has(paneId)) workspaceViewPanes.delete(paneId)
+  }
   const diffEditorViews = new Map()
   const workspacePaneTabs = new Map()
   const workspacePaneTabsVersion = ref(0)
@@ -128,6 +133,7 @@ function makeHarness(overrides = {}) {
     activeWorkspaceTab: () => activeWorkspaceTab,
     editorViews: () => editorViews,
     workspaceViewPanes: () => workspaceViewPanes,
+    syncPaneViewPath: () => syncPaneViewPath,
     diffEditorViews: () => diffEditorViews,
     workspacePaneTabs: () => workspacePaneTabs,
     workspacePaneTabsVersion: () => workspacePaneTabsVersion,
@@ -610,14 +616,14 @@ describe('useWorkspacePane', () => {
   })
 
   it('getWorkspacePaneTitle：各视图标题', () => {
-    const { api, workspaceViewPanes } = makeHarness()
+    const { api } = makeHarness()
     const pane = api.workspacePaneTree.value
     // file 无绑定文件 → 空区域
     expect(api.getWorkspacePaneTitle(pane)).toBe('空区域')
     // file 绑定文件 → 固定「编辑器」
-    workspaceViewPanes.set(pane.id, '/home/user/a.js')
+    api.workspaceViewPanes().set(pane.id, '/home/user/a.js')
     expect(api.getWorkspacePaneTitle(pane)).toBe('编辑器')
-    workspaceViewPanes.delete(pane.id)
+    api.workspaceViewPanes().delete(pane.id)
     pane.view = 'chat'
     expect(api.getWorkspacePaneTitle(pane)).toBe('聊天室')
     pane.view = 'terminal'
@@ -1439,7 +1445,7 @@ describe('useWorkspacePane', () => {
     expect(api.activePaneId.value).toBe(pane2Id)
   })
   it('findEmptyWorkspacePane：能识别 view=file 但未绑定文件的空 pane（回归：仅按 empty 查找会漏掉）', () => {
-    const { api, workspaceViewPanes } = makeHarness()
+    const { api } = makeHarness()
     const rootId = api.workspacePaneTree.value.id
     api.splitWorkspacePane(rootId, 'row')
     const tree = api.workspacePaneTree.value
@@ -1453,7 +1459,7 @@ describe('useWorkspacePane', () => {
     // 不应把 session pane 当空区域；应找到右侧 file 空 pane
     expect(api.findEmptyWorkspacePane()).toBe(right)
     // 一旦右侧绑定文件（进入 workspaceViewPanes），就不再是空区域
-    workspaceViewPanes.set(right.id, { path: '/a.js' })
+    api.workspaceViewPanes().set(right.id, '/a.js')
     expect(api.findEmptyWorkspacePane()).toBeNull()
   })
 

@@ -636,7 +636,19 @@ const EDITOR_TAB_SIZE = 4
 //    再 layout」的震荡；
 // 3) 显式 layout() 一律经 scheduleWorkspaceLayout() 用 rAF 合并，同一帧内多次调用只执行一次。
 const editorViews = new Map()  // paneId -> monaco editor instance
-const workspaceViewPanes = new Map()  // paneId -> 该 pane 当前绑定的文件 path
+// paneId -> 该 pane 当前绑定的文件 path。
+// 必须是 reactive：模板据此渲染标签高亮（active class），普通 Map 写入不会触发重算，
+// 会出现「内容已切换但高亮不跟随」的问题。
+const workspaceViewPanes = reactive(new Map())
+// 写入 workspaceViewPanes 的统一入口（所有写入点都必须走这里，保证响应式更新）。
+function setPaneViewPath(paneId, path) {
+  if (!paneId) return
+  if (path) {
+    if (workspaceViewPanes.get(paneId) !== path) workspaceViewPanes.set(paneId, path)
+  } else if (workspaceViewPanes.has(paneId)) {
+    workspaceViewPanes.delete(paneId)
+  }
+}
 // 自由分割：每个 diff pane 一个独立 Monaco DiffEditor 实例（paneId -> { editor, originalModel, modifiedModel, oldText, newText }）。
 const diffEditorViews = new Map()
 const diffContainerRefs = ref(new Map())  // paneId -> 容器元素
@@ -957,7 +969,7 @@ function applyEditorViewModel(paneId, view) {
   }
   const modelData = editorModels.get(path)
   if (!modelData) {
-    workspaceViewPanes.delete(paneId)
+    setPaneViewPath(paneId, null)
     if (view.getModel()) view.setModel(null)
     return
   }
@@ -1011,7 +1023,7 @@ function ensureSplitMonacoEditors() {
     if (!splitWorkspaceContainerRefs.value.has(paneId)) {
       view.dispose()
       editorViews.delete(paneId)
-      workspaceViewPanes.delete(paneId)
+      setPaneViewPath(paneId, null)
     }
   }
 }
@@ -1111,7 +1123,7 @@ function activateWorkspaceTab(path) {
   if (activeView) {
     // 该文件登记到激活 pane 的标签列表（点击标签/打开文件都走这里）
     addPaneTab(activePaneId.value, path)
-    workspaceViewPanes.set(activePaneId.value, path)
+    setPaneViewPath(activePaneId.value, path)
     if (activeView.getModel() !== model) activeView.setModel(model)
     restoreEditorViewState(activeView, path)
     activeView.updateOptions({ readOnly: !isWorkspaceEditable.value })
@@ -2404,7 +2416,7 @@ async function closeWorkspaceTab(path, paneId = null, skipDirtyConfirm = false) 
       if (nextPath) {
         activateWorkspaceTab(nextPath)
       } else {
-        workspaceViewPanes.delete(paneId)
+        setPaneViewPath(paneId, null)
         const view = editorViews.get(paneId)
         if (view) view.setModel(null)
       }
@@ -2450,7 +2462,7 @@ async function closeWorkspaceTab(path, paneId = null, skipDirtyConfirm = false) 
       // 仅清空模型即可（所有 pane 的实例一并清空）。
       for (const [pid, view] of editorViews) {
         view.setModel(null)
-        workspaceViewPanes.delete(pid)
+        setPaneViewPath(pid, null)
       }
     }
   }
@@ -2683,5 +2695,7 @@ function openWorkspaceGlobalSearch(mode = 'content') {
     workspacePaneTabsVersion,
     workspacePanelStyle,
     workspaceViewPanes,
+    // 供 useWorkspacePane 侧写入 pane -> 文件 绑定（如首次分割时补登）
+    syncPaneViewPath: setPaneViewPath,
   }
 }

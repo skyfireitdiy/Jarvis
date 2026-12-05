@@ -41,7 +41,6 @@ export function useWorkspacePane({
   getWorkspaceTabByPath: getWorkspaceTabByPathGetter,
   activeWorkspaceTab: activeWorkspaceTabGetter,
   editorViews: editorViewsGetter,
-  workspaceViewPanes: workspaceViewPanesGetter,
   diffEditorViews: diffEditorViewsGetter,
   workspacePaneTabs: workspacePaneTabsGetter,
   workspacePaneTabsVersion: workspacePaneTabsVersionGetter,
@@ -66,6 +65,11 @@ export function useWorkspacePane({
   restoreTerminalSessions,
   onTerminalUnavailable,
   focusFirstIn,
+  // pane -> 绑定文件（useWorkspaceEditor 内的 reactive Map）。
+  // 编辑器侧所有写入都经 setPaneViewPath 写这份 Map，模板直读即可响应式更新标签高亮。
+  workspaceViewPanes: workspaceViewPanesGetter,
+  // 写入 pane -> 文件 绑定的统一入口（来自 useWorkspaceEditor 的 setPaneViewPath，保证响应式更新）
+  syncPaneViewPath: syncPaneViewPathGetter,
   // 预览 pane 标题生成器（App 侧按当前预览内容提供；未提供时标题回退「预览」）
   previewPaneTitle: previewPaneTitleGetter = null,
   // 预览 pane 被关闭 / 切走时的回调：宿主据此清掉「停靠记录」，
@@ -80,7 +84,11 @@ export function useWorkspacePane({
   const focusWindow = (...args) => focusWindowGetter()(...args)
   const getWorkspaceTabByPath = (...args) => getWorkspaceTabByPathGetter()(...args)
   const editorViews = () => editorViewsGetter()
+  // paneId -> 该 pane 当前绑定的文件 path。
+  // 由 useWorkspaceEditor 注入（reactive Map）：编辑器侧所有写入都经 setPaneViewPath，
+  // 因此这里直读同一份响应式数据即可，标签高亮会随写入立即重算。
   const workspaceViewPanes = () => workspaceViewPanesGetter()
+  const syncPaneViewPath = (...args) => { const fn = syncPaneViewPathGetter(); if (fn) fn(...args) }
   const diffEditorViews = () => diffEditorViewsGetter()
   const workspacePaneTabs = () => workspacePaneTabsGetter()
   const workspacePaneTabsVersion = () => workspacePaneTabsVersionGetter()
@@ -734,7 +742,7 @@ function splitWorkspacePane(paneId, direction) {
   // 否则两个 pane 的实例都会 setModel(null) → 都看不到文件。
   if (target.view === 'file' && !workspaceViewPanes().has(target.id)) {
     const currentPath = activeWorkspaceTabPath.value
-    if (currentPath) workspaceViewPanes().set(target.id, currentPath)
+    if (currentPath) syncPaneViewPath(target.id, currentPath)
   }
   activePaneId.value = newLeaf.id
   // 分割会改变布局，若此前处于最大化则先还原
@@ -1849,6 +1857,9 @@ watch([workspaceSidebarView, showWorkspaceSidebar], () => {
     setActivePaneViewForPane,
     getWorkspacePaneTitle,
     getWorkspacePaneStatus,
+    // pane -> 绑定文件（reactive Map 的 getter，模板据此判断标签高亮）
+    workspaceViewPanes,
+    syncPaneViewPath,
     getPanePanel,
     isPaneActive,
     paneSessionPanelIds,
