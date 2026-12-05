@@ -66,6 +66,11 @@ export function useWorkspacePane({
   restoreTerminalSessions,
   onTerminalUnavailable,
   focusFirstIn,
+  // 预览 pane 标题生成器（App 侧按当前预览内容提供；未提供时标题回退「预览」）
+  previewPaneTitle: previewPaneTitleGetter = null,
+  // 预览 pane 被关闭 / 切走时的回调：宿主据此清掉「停靠记录」，
+  // 否则预览会误判为仍处于停靠态（浮动弹窗不显示、pane 已不再渲染预览）。
+  onPreviewPaneClosed: onPreviewPaneClosedCb = null,
   // 网关 WebSocket（socket.value 非空即已连接）。内容恢复依赖鉴权能力，
   // 必须等连接就绪；用于在「拉列表早于连接」时于连接建立后补触发恢复。
   socket,
@@ -85,6 +90,11 @@ export function useWorkspacePane({
   const activateWorkspaceTab = (...args) => { const fn = activateWorkspaceTabGetter(); if (fn) return fn(...args) }
   const openWorkspaceFile = (...args) => { const fn = openWorkspaceFileGetter(); if (fn) return fn(...args) }
   const activeWorkspaceTab = () => activeWorkspaceTabGetter()
+  // 预览 pane 标题：App 侧 getter 注入（可选）
+  const previewPaneTitle = typeof previewPaneTitleGetter === 'function' ? previewPaneTitleGetter : null
+  const notifyPreviewPaneClosed = typeof onPreviewPaneClosedCb === 'function'
+    ? (paneId) => { try { onPreviewPaneClosedCb(paneId) } catch (e) { console.warn('[workspace-pane] onPreviewPaneClosed failed', e) } }
+    : () => {}
 
 const EDITOR_PANEL_MIN_WIDTH = 360
 const EDITOR_PANEL_MIN_HEIGHT = 260
@@ -741,6 +751,8 @@ function closeWorkspacePane(paneId) {
   workspacePaneTabsVersion().value += 1
   // 该 pane 若承载 diff，释放其独立 diff 实例
   disposeDiffEditorForPane()(paneId)
+  // 该 pane 若承载预览，通知宿主清掉停靠记录（预览状态一并关闭）
+  if (!findWorkspacePaneById(workspacePaneTree.value, paneId)) notifyPreviewPaneClosed(paneId)
   // 父节点只剩一个 child 时，用该 child 顶替父节点（压缩冗余层级）
   if (parent.children.length === 1) {
     const only = parent.children[0]
@@ -1088,6 +1100,13 @@ function ensurePaneForView(view, sessionPanelId, direction) {
       activateWorkspacePane(existing.id)
       return existing.id
     }
+  } else if (view === 'preview') {
+    // 预览 pane：全局单例（Markdown / 图片预览共用同一个停靠区域），已存在则复用
+    const existing = findWorkspacePaneByView('preview')
+    if (existing) {
+      activateWorkspacePane(existing.id)
+      return existing.id
+    }
   }
   // 已统一为 pane 树：未分割时 activePane 就是唯一 leaf，逻辑与已分割一致。
   const active = activePane.value
@@ -1163,6 +1182,10 @@ function setActivePaneViewForPane(pane, view, sessionPanelId = null) {
     disposeDiffEditorForPane()(pane.id)
     pane.diff = null
   }
+  // 从 preview 切走时通知宿主清掉停靠记录（预览内容随之关闭）
+  if (pane.view === 'preview' && view !== 'preview') {
+    notifyPreviewPaneClosed(pane.id)
+  }
   pane.view = view
   pane.sessionPanelId = view === 'session' ? sessionPanelId : null
   // 非 session 视图：清空多 tab 字段，避免残留脏数据（sessionPanelIds 只在 session 视图有效）
@@ -1193,6 +1216,10 @@ function getWorkspacePaneTitle(pane) {
   if (pane.view === 'diff') {
     const path = pane.diff?.filePath
     return path ? `diff: ${path.split('/').pop() || path}` : 'diff'
+  }
+  if (pane.view === 'preview') {
+    // 预览 pane：标题由 App 侧按当前预览内容生成（getPreviewPaneTitle），未提供时回退通用文案
+    return (typeof previewPaneTitle === 'function' && previewPaneTitle(pane)) || '预览'
   }
   if (pane.view === 'session') {
     const panel = panels().value.find(p => p.id === paneActiveSessionPanelId(pane))
@@ -1326,7 +1353,7 @@ function sanitizeWorkspacePaneNode(raw) {
     return node
   }
   if (raw.type === 'leaf') {
-    const validViews = ['file', 'session', 'chat', 'terminal', 'diff', 'empty']
+    const validViews = ['file', 'session', 'chat', 'terminal', 'diff', 'preview', 'empty']
     // 插件 pane 视图：view 形如 plugin-pane:<id>，格式合法即保留（插件未安装时由渲染层降级）
     const isPluginPane = typeof raw.view === 'string' && raw.view.startsWith('plugin-pane:')
     if (!validViews.includes(raw.view) && !isPluginPane) return null
@@ -1367,6 +1394,12 @@ function sanitizeWorkspacePaneNode(raw) {
       // 终端 pane：持久化终端会话 id（刷新后由 restoreTerminalSessions 恢复的会话列表中匹配）。
       const terminalId = typeof content?.terminalId === 'string' && content.terminalId ? content.terminalId : null
       return { type: 'leaf', id: raw.id, view: 'terminal', sessionPanelId: null, agentId: null, content: terminalId ? { terminalId } : null }
+    }
+    if (raw.view === 'preview') {
+      // 预览 pane：只恢复「预览类型」（markdown / image），不恢复具体内容
+      // （Markdown HTML 与图片 data URL 体积大且随文件变化，刷新后由用户重新触发预览）。
+      const kind = content?.previewKind === 'image' ? 'image' : 'markdown'
+      return { type: 'leaf', id: raw.id, view: 'preview', sessionPanelId: null, agentId: null, content: { previewKind: kind } }
     }
     // chat / empty：无内容恢复信息
     return { type: 'leaf', id: raw.id, view: raw.view, sessionPanelId: null, agentId: null, content: null }
@@ -1474,6 +1507,9 @@ function serializeWorkspacePaneTree(tree) {
     } else if (node.view === 'terminal') {
       // 运行时优先用 leaf.terminalId（内容恢复后写入），兜底用全局激活终端 id
       content = { terminalId: node.terminalId || activeTerminalId().value || null }
+    } else if (node.view === 'preview') {
+      // 预览 pane：只记录预览类型，刷新后由 App 侧决定是否重新打开预览
+      content = { previewKind: node.previewKind === 'image' ? 'image' : 'markdown' }
     }
     return { type: 'leaf', id: node.id, view: node.view, sessionPanelId: node.sessionPanelId, agentId: node.agentId, content }
   }

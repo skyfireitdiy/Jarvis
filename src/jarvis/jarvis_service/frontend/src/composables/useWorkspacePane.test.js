@@ -450,6 +450,76 @@ describe('useWorkspacePane', () => {
     expect(api.workspacePaneCount.value).toBe(2)
   })
 
+  it('ensurePaneForView：preview 视图全局单例复用', () => {
+    const { api } = makeHarness()
+    // 首次停靠预览：当前区域为空 → 原地承载，不分割
+    const id1 = api.ensurePaneForView('preview')
+    expect(id1).toBeTruthy()
+    expect(api.workspacePaneCount.value).toBe(1)
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, id1).view).toBe('preview')
+    // 再次停靠（Markdown / 图片共用）：复用同一 pane，不新增
+    const id2 = api.ensurePaneForView('preview')
+    expect(id2).toBe(id1)
+    expect(api.workspacePaneCount.value).toBe(1)
+  })
+  it('ensurePaneForView：已有会话时停靠预览会分割出新 pane 并保留会话', () => {
+    const { api } = makeHarness()
+    // 模拟当前区域正在显示 Agent 会话
+    const rootId = api.workspacePaneTree.value.id
+    // 模拟当前区域正在显示 Agent 会话（setActivePaneViewForPane 的 session 视图需带 panel id）
+    api.workspacePaneTree.value.view = 'session'
+    api.workspacePaneTree.value.sessionPanelId = 'panel-1'
+    expect(api.workspacePaneTree.value.view).toBe('session')
+    const previewId = api.ensurePaneForView('preview')
+    expect(previewId).toBeTruthy()
+    expect(previewId).not.toBe(rootId)
+    expect(api.workspacePaneCount.value).toBe(2)
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, previewId).view).toBe('preview')
+    // 原会话 pane 仍在（预览与会话并排共存）
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, rootId).view).toBe('session')
+  })
+  it('setActivePaneViewForPane：从 preview 切走时通知宿主清掉停靠记录', () => {
+    const onPreviewPaneClosed = vi.fn()
+    // 该依赖是「回调」而非 getter：直接传函数本体
+    const { api } = makeHarness({ onPreviewPaneClosed })
+    const pane = api.workspacePaneTree.value
+    api.setActivePaneViewForPane(pane, 'preview')
+    expect(onPreviewPaneClosed).not.toHaveBeenCalled()
+    api.setActivePaneViewForPane(pane, 'file')
+    expect(onPreviewPaneClosed).toHaveBeenCalledWith(pane.id)
+  })
+  it('closeWorkspacePane：关闭 preview pane 时通知宿主清掉停靠记录', () => {
+    const onPreviewPaneClosed = vi.fn()
+    // 该依赖是「回调」而非 getter：直接传函数本体
+    const { api } = makeHarness({ onPreviewPaneClosed })
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    const previewId = api.activePaneId.value
+    api.setActivePaneViewForPane(api.findWorkspacePaneById(api.workspacePaneTree.value, previewId), 'preview')
+    onPreviewPaneClosed.mockClear()
+    api.closeWorkspacePane(previewId)
+    expect(api.workspacePaneCount.value).toBe(1)
+    expect(onPreviewPaneClosed).toHaveBeenCalledWith(previewId)
+  })
+  it('restoreWorkspacePaneLayout：preview pane 只恢复类型不恢复内容', () => {
+    localStorage.setItem('jarvis_workspace_pane_layout', JSON.stringify({
+      version: 3,
+      activePaneId: 'pane-2',
+      tree: {
+        type: 'split', direction: 'row', ratio: 0.5,
+        children: [
+          { type: 'leaf', id: 'pane-1', view: 'file' },
+          { type: 'leaf', id: 'pane-2', view: 'preview', content: { previewKind: 'image' } },
+        ],
+      },
+    }))
+    const { api } = makeHarness()
+    api.restoreWorkspacePaneLayout()
+    expect(api.workspacePaneCount.value).toBe(2)
+    const pane = api.findWorkspacePaneById(api.workspacePaneTree.value, 'pane-2')
+    expect(pane.view).toBe('preview')
+    expect(pane.content).toEqual({ previewKind: 'image' })
+  })
   it('getWorkspacePaneTitle：plugin-pane 视图标题', () => {
     const { api } = makeHarness()
     const pane = api.workspacePaneTree.value

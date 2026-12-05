@@ -234,3 +234,16 @@ test("SPACE_COMMANDS：m.u 映射到 admin-update-system", () => {
 test("SPACE_COMMAND_ACTIONS：'mu' 指向 admin-update-system", () => {
   assert.equal(SPACE_COMMAND_ACTIONS["mu"], "admin-update-system");
 });
+test("SPACE_COMMANDS：p.d 映射到 dock-preview-pane（停靠预览到面板）", () => {
+  assert.equal(SPACE_COMMANDS.p.children.d.actionId, "dock-preview-pane");
+  assert.equal(SPACE_COMMAND_ACTIONS["pd"], "dock-preview-pane");
+});
+test("dock-preview-pane：run 调用 ctx.dockPreview", () => {
+  const action = ACTIONS.find((a) => a.id === "dock-preview-pane");
+  assert.ok(action, "ACTIONS 中必须存在 dock-preview-pane");
+  let called = 0;
+  action.run({ dockPreview: () => called++ });
+  assert.equal(called, 1, "run 必须调用 ctx.dockPreview");
+  // 无 dockPreview 时不应抛错
+  assert.doesNotThrow(() => action.run({}));
+});
