@@ -70,6 +70,11 @@
           @click.stop="togglePetSfx"
         >{{ petSfxOn ? '🔊' : '🔇' }}</button>
         <button
+          class="pet-hide-btn"
+          title="隐藏宠物（可从命令面板或 🐾 还原按钮唤回）"
+          @click.stop="petHide"
+        >👁</button>
+        <button
           class="pet-pin-btn"
           :class="{ 'is-on': petPinned }"
           :title="petPinned ? '取消固定（允许随机移动）' : '固定宠物（禁止随机移动）'"
@@ -1688,10 +1693,11 @@ onMounted(() => {
   } catch (e) {
     petTopoOn.value = true
   }
+  // 默认隐藏：仅在用户显式唤回（写入 '0'）后才显示
   try {
-    petHidden.value = localStorage.getItem(PET_HIDDEN_KEY) === '1'
+    petHidden.value = localStorage.getItem(PET_HIDDEN_KEY) !== '0'
   } catch (e) {
-    petHidden.value = false
+    petHidden.value = true
   }
   try {
     petPowerSave.value = localStorage.getItem(PET_POWER_SAVE_KEY) === '1'
@@ -2277,7 +2283,34 @@ defineExpose({
   filter: grayscale(1);
 }
 
-/* 固定宠物开关（置于省电模式按钮正上方） */
+/* 隐藏宠物按钮（置于固定按钮正上方） */
+.pet-hide-btn {
+  position: absolute;
+  right: 8px;
+  bottom: 88px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  border: none;
+  border-radius: 50%;
+  background: rgba(32, 200, 255, 0.12);
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 5;
+  opacity: 0.5;
+  transition: opacity 0.2s ease, background 0.2s ease, transform 0.2s ease;
+}
+.pet-hide-btn:hover {
+  opacity: 1;
+  background: rgba(255, 120, 120, 0.28);
+  transform: scale(1.12);
+}
+/* 固定宠物开关（置于隐藏按钮正下方、省电模式按钮正上方） */
 .pet-pin-btn {
   position: absolute;
   right: 8px;
@@ -2752,33 +2785,32 @@ defineExpose({
   50% { transform: translateX(-50%) scale(1.12); }
 }
 
-/* 隐藏后的还原按钮 */
+/* 隐藏后的还原按钮：默认隐藏时只显示一枚低干扰的「小爪印」，
+   悬停才展开为完整按钮，避免常驻挂件占用视觉与注意力 */
 .pet-restore {
   position: fixed;
   z-index: 900;
-  width: 40px;
-  height: 40px;
+  width: 28px;
+  height: 28px;
   padding: 0;
-  font-size: 18px;
+  font-size: 14px;
   line-height: 1;
-  border: 1px solid rgba(32, 200, 255, 0.4);
+  border: 1px solid rgba(32, 200, 255, 0.22);
   border-radius: 50%;
-  background: rgba(15, 30, 48, 0.9);
+  background: rgba(15, 30, 48, 0.55);
   cursor: grab;
   touch-action: none;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45), 0 0 12px rgba(32, 200, 255, 0.3);
-  animation: pet-restore-in 0.25s ease-out;
-  transition: background 0.18s ease;
+  opacity: 0.45;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  transition: opacity 0.18s ease, background 0.18s ease, transform 0.18s ease;
 }
 .pet-restore:hover {
-  transform: scale(1.1);
+  opacity: 1;
+  transform: scale(1.15);
   background: rgba(32, 200, 255, 0.22);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45), 0 0 12px rgba(32, 200, 255, 0.3);
 }
 
-@keyframes pet-restore-in {
-  from { opacity: 0; transform: scale(0.6); }
-  to { opacity: 1; transform: scale(1); }
-}
 
 /* ZZZ 睡眠标识 */
 .pet-zzz {
