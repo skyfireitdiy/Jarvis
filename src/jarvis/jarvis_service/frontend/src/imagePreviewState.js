@@ -108,3 +108,17 @@ export function formatFileSize(bytes) {
 export function formatScalePercent(scale) {
   return `${Math.round(clampScale(scale) * 100)}%`
 }
+// 预览停靠 pane 的标题：优先文件名（title），其次路径末段，最后给默认文案。
+// preview 为当前停靠的预览状态（Markdown / 图片共用），kind 决定默认文案。
+export function previewPaneTitle(preview, kind = 'markdown') {
+  const fallback = kind === 'image' ? '图片预览' : 'Markdown 预览'
+  if (!preview || typeof preview !== 'object') return fallback
+  const title = String(preview.title || '').trim()
+  if (title) return title
+  const path = String(preview.path || '').trim()
+  if (path) {
+    const name = path.split('/').filter(Boolean).pop()
+    if (name) return name
+  }
+  return fallback
+}

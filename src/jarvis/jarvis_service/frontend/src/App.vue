@@ -750,6 +750,7 @@
             @close-session-tab="onCloseSessionTab"
             @add-session-tab="onAddSessionTab"
             @session-tab-context-menu="openSessionTabContextMenu"
+            @float-preview="floatPreviewPane"
           >
             <template #pane-content="{ pane }">
               <div class="workspace-pane-content-slot">
@@ -916,6 +917,64 @@
                       @setHostRef="setTerminalHostRef"
                       @startResize="startTerminalPanelResize"
                     />
+                  </div>
+                </template>
+                <template v-else-if="pane.view === 'preview'">
+                  <!-- 预览 leaf：承载 Markdown / 图片预览（停靠形态，可与 Agent 面板并排共存）。
+                       预览自带头部（标题 + 操作按钮），故不占 pane 标题栏；浮动按钮浮在右上角。 -->
+                  <div class="workspace-pane-preview-wrap" @mousedown="activateWorkspacePane(pane.id)">
+                    <template v-if="isPreviewPaneShowingMarkdown(pane)">
+                      <div class="workspace-pane-preview-head">
+                        <h3>Markdown 预览<span v-if="mdPreview.title" class="diff-modal-count">（{{ mdPreview.title }}）</span></h3>
+                        <div class="diff-modal-header-actions">
+                          <MdPreviewActions
+                            :mdPreview="mdPreview"
+                            :docked="true"
+                            :showDock="false"
+                            @copy-text="copyMarkdownPreviewText"
+                            @export-image="exportMarkdownPreviewImage($event)"
+                            @export-pdf="exportMarkdownPreviewPdf"
+                            @undock="floatMarkdownPreview"
+                            @close="closePreviewPane"
+                          />
+                        </div>
+                      </div>
+                      <div class="diff-modal-body md-preview-body">
+                        <MdPreviewContent :mdPreview="mdPreview" />
+                      </div>
+                    </template>
+                    <template v-else-if="isPreviewPaneShowingImage(pane)">
+                      <div class="workspace-pane-preview-head">
+                        <h3>图片预览<span v-if="imagePreview.title" class="diff-modal-count">（{{ imagePreview.title }}）</span></h3>
+                        <div class="diff-modal-header-actions">
+                          <ImagePreviewActions
+                            :imagePreview="imagePreview"
+                            :docked="true"
+                            :showDock="false"
+                            @zoom-in="zoomImagePreview(1)"
+                            @zoom-out="zoomImagePreview(-1)"
+                            @fit="fitImagePreviewToWindow"
+                            @reset="resetImagePreviewZoom"
+                            @rotate="rotateImagePreview"
+                            @copy-image="copyImagePreviewToClipboard"
+                            @export-pdf="exportImagePreviewPdf"
+                            @undock="floatImagePreview"
+                            @close="closePreviewPane"
+                          />
+                        </div>
+                      </div>
+                      <ImagePreviewStage
+                        :imagePreview="imagePreview"
+                        @update-view="applyImagePreviewView"
+                        @load-size="onImagePreviewImgLoad"
+                      />
+                      <ImagePreviewFooter :imagePreview="imagePreview" />
+                    </template>
+                    <div v-else class="workspace-pane-placeholder">
+                      <div class="workspace-placeholder-icon">👁</div>
+                      <div class="workspace-placeholder-title">预览区域</div>
+                      <div class="workspace-placeholder-text">在目录树右键文件选择「预览」，即可在此区域查看 Markdown 或图片。</div>
+                    </div>
                   </div>
                 </template>
                 <template v-else-if="isPluginPaneView(pane.view)">
@@ -1426,106 +1485,65 @@
       </div>
     </div>
 
-    <!-- Markdown 预览浮动窗口（目录树右键菜单插件回调，复用会话渲染管线） -->
-    <div v-if="mdPreview" class="diff-modal-overlay md-preview-overlay" @click.self="closeMarkdownPreview">
+    <!-- Markdown 预览（目录树右键菜单插件回调，复用会话渲染管线）。
+         两种形态：浮动（全屏模态）/ 停靠（嵌入工作区 pane，可与 Agent 面板并排共存）。 -->
+    <div
+      v-if="mdPreview && !mdPreviewPaneId"
+      class="diff-modal-overlay md-preview-overlay"
+      @click.self="closeMarkdownPreview"
+    >
       <div class="diff-modal md-preview-modal">
         <div class="diff-modal-header">
           <h3>Markdown 预览<span v-if="mdPreview.title" class="diff-modal-count">（{{ mdPreview.title }}）</span></h3>
           <div class="diff-modal-header-actions">
-            <button class="icon-btn" @click="copyMarkdownPreviewText" title="复制文字" v-if="mdPreview.html">
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-              </svg>
-            </button>
-            <button class="icon-btn" @click="exportMarkdownPreviewImage($event)" title="复制为图片" v-if="mdPreview.html">
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                <circle cx="8.5" cy="8.5" r="1.5"></circle>
-                <path d="M21 15l-5-5L5 21"></path>
-              </svg>
-            </button>
-            <button class="icon-btn" @click="exportMarkdownPreviewPdf" title="导出 PDF（浏览器打印）" v-if="mdPreview.html && !mdPreview.loading">
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M6 9V2h12v7"></path>
-                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-                <rect x="6" y="14" width="12" height="8"></rect>
-              </svg>
-            </button>
-            <button class="icon-btn" @click="closeMarkdownPreview" title="关闭">✕</button>
+            <MdPreviewActions
+              :mdPreview="mdPreview"
+              :docked="false"
+              @copy-text="copyMarkdownPreviewText"
+              @export-image="exportMarkdownPreviewImage($event)"
+              @export-pdf="exportMarkdownPreviewPdf"
+              @dock="dockMarkdownPreview"
+              @close="closeMarkdownPreview"
+            />
           </div>
         </div>
         <div class="diff-modal-body md-preview-body">
-          <div v-if="mdPreview.loading" class="diff-loading">加载中...</div>
-          <div v-else-if="mdPreview.error" class="diff-error">{{ mdPreview.error }}</div>
-          <div v-else class="message-body markdown-content md-preview-content" v-html="mdPreview.html"></div>
+          <MdPreviewContent :mdPreview="mdPreview" />
         </div>
       </div>
     </div>
-    <!-- 图片预览浮动窗口（目录树右键 / 会话文件路径 插件回调，display: preview + kind: image） -->
-    <div v-if="imagePreview" class="diff-modal-overlay image-preview-overlay" @click.self="closeImagePreview">
+    <!-- 图片预览（目录树右键 / 会话文件路径 插件回调，display: preview + kind: image）。
+         两种形态：浮动（全屏模态）/ 停靠（嵌入工作区 pane）。 -->
+    <div
+      v-if="imagePreview && !imagePreviewPaneId"
+      class="diff-modal-overlay image-preview-overlay"
+      @click.self="closeImagePreview"
+    >
       <div class="diff-modal image-preview-modal">
         <div class="diff-modal-header">
           <h3>图片预览<span v-if="imagePreview.title" class="diff-modal-count">（{{ imagePreview.title }}）</span></h3>
           <div class="diff-modal-header-actions">
-            <button class="icon-btn" @click="zoomImagePreview(-1)" title="缩小">－</button>
-            <button class="icon-btn image-preview-scale" @click="resetImagePreviewZoom" title="重置为 1:1">{{ formatScalePercent(imagePreview.scale) }}</button>
-            <button class="icon-btn" @click="zoomImagePreview(1)" title="放大">＋</button>
-            <button class="icon-btn" @click="fitImagePreviewToWindow" title="适应窗口" :class="{ active: imagePreview.fitMode }">适应</button>
-            <button class="icon-btn" @click="rotateImagePreview(-90)" title="向左旋转">⟲</button>
-            <button class="icon-btn" @click="rotateImagePreview(90)" title="向右旋转">⟳</button>
-            <button class="icon-btn" @click="copyImagePreviewToClipboard" title="复制图片" v-if="imagePreview.src">
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                <circle cx="8.5" cy="8.5" r="1.5"></circle>
-                <path d="M21 15l-5-5L5 21"></path>
-              </svg>
-            </button>
-            <button class="icon-btn" @click="exportImagePreviewPdf" title="导出 PDF（浏览器打印）" v-if="imagePreview.src">
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M6 9V2h12v7"></path>
-                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-                <rect x="6" y="14" width="12" height="8"></rect>
-              </svg>
-            </button>
-            <button class="icon-btn" @click="closeImagePreview" title="关闭">✕</button>
-          </div>
-        </div>
-        <div
-          class="diff-modal-body image-preview-body"
-          :class="{ 'is-dragging': imagePreview.dragging }"
-          ref="imagePreviewBodyRef"
-          @wheel.prevent="onImagePreviewWheel"
-          @mousedown="onImagePreviewMouseDown"
-          @dblclick="toggleImagePreviewFit"
-        >
-          <div v-if="imagePreview.loading" class="diff-loading">加载中...</div>
-          <div v-else-if="imagePreview.error" class="diff-error">{{ imagePreview.error }}</div>
-          <!-- 两层结构：stage 负责「平移」，img 负责「旋转 + 缩放」。
-               坐标系以容器中心为原点（stage 用 left/top:50% + translate(-50%,-50%)
-               把图片中心对齐容器中心，再加上 offsetX/offsetY 像素偏移），
-               与 imagePreviewState.zoomAt 的锚点推导保持一致：
-                 图片像素点 p 在容器上的位置 = offset + p * scale
-               因此缩放时锚点不动，拖拽位移也不会被 scale 放大。 -->
-          <div v-else class="image-preview-stage" :style="imagePreviewStageStyle">
-            <img
-              class="image-preview-img"
-              :src="imagePreview.src"
-              :alt="imagePreview.title"
-              :style="imagePreviewImgStyle"
-              draggable="false"
-              @load="onImagePreviewImgLoad"
+            <ImagePreviewActions
+              :imagePreview="imagePreview"
+              :docked="false"
+              @zoom-in="zoomImagePreview(1)"
+              @zoom-out="zoomImagePreview(-1)"
+              @fit="fitImagePreviewToWindow"
+              @reset="resetImagePreviewZoom"
+              @rotate="rotateImagePreview"
+              @copy-image="copyImagePreviewToClipboard"
+              @export-pdf="exportImagePreviewPdf"
+              @dock="dockImagePreview"
+              @close="closeImagePreview"
             />
           </div>
         </div>
-        <div class="image-preview-footer">
-          <span class="image-preview-path" :title="imagePreview.path">{{ imagePreview.path }}</span>
-          <span class="image-preview-meta">
-            <span v-if="imagePreview.naturalWidth">{{ imagePreview.naturalWidth }}×{{ imagePreview.naturalHeight }}</span>
-            <span v-if="imagePreview.size">{{ formatFileSize(imagePreview.size) }}</span>
-            <span v-if="imagePreview.rotation">旋转 {{ imagePreview.rotation }}°</span>
-          </span>
-        </div>
+        <ImagePreviewStage
+          :imagePreview="imagePreview"
+          @update-view="applyImagePreviewView"
+          @load-size="onImagePreviewImgLoad"
+        />
+        <ImagePreviewFooter :imagePreview="imagePreview" />
       </div>
     </div>
 
@@ -2200,13 +2218,9 @@ import {
 import {
   isImagePreviewData,
   clampScale,
-  computeFitScale,
   zoomAt,
   normalizeRotation,
-  rotatedDimensions,
-  formatFileSize,
-  formatScalePercent,
-  stageTransform,
+  previewPaneTitle,
 } from './imagePreviewState.js'
 import { useSession } from './composables/useSession.js'
 import { useChat } from './composables/useChat.js'
@@ -2226,6 +2240,11 @@ import { usePanel } from './composables/usePanel.js'
 import { useSessionPanel } from './composables/useSessionPanel.js'
 import { useFocus } from './composables/useFocus.js'
 import { useUserAgreement } from './composables/useUserAgreement.js'
+import MdPreviewActions from './components/preview/MdPreviewActions.vue'
+import MdPreviewContent from './components/preview/MdPreviewContent.vue'
+import ImagePreviewActions from './components/preview/ImagePreviewActions.vue'
+import ImagePreviewStage from './components/preview/ImagePreviewStage.vue'
+import ImagePreviewFooter from './components/preview/ImagePreviewFooter.vue'
 import UserAgreementModal from './components/UserAgreementModal.vue'
 import ForcePasswordChangeModal from './components/ForcePasswordChangeModal.vue'
 
@@ -3809,6 +3828,10 @@ const {
   focusFirstIn: () => focusFirstIn,
   // getter 注入：网关 WebSocket（socket 定义在 2269 行，早于本调用点，仍以 getter 传入保持一致）
   socket: () => socket,
+  // 预览 pane 标题：按当前停靠的预览内容生成（Markdown 文件名 / 图片文件名）
+  previewPaneTitle: () => getPreviewPaneTitle,
+  // 预览 pane 被关闭 / 切走：清掉停靠记录与预览状态
+  onPreviewPaneClosed: (paneId) => onPreviewPaneClosed(paneId),
 })
 
 // ===== 工作区编辑器 / 文件操作（从 App.vue 拆出到 composables/useWorkspaceEditor.js）=====
@@ -6141,6 +6164,14 @@ const commandPaletteCtx = computed(() => ({
   saveActiveWorkspaceTab: () => saveActiveWorkspaceTab(),
   // 全局：左右/上下分割编辑器工作区（与 Ctrl+\ / Ctrl+Shift+\ 分支行为一致）
   splitWorkspacePane: (paneId, direction) => splitWorkspacePane(paneId, direction),
+  // 停靠当前预览到工作区面板（Space p d / 命令面板「停靠预览到面板」）。
+  // 优先停靠已打开的图片预览，其次 Markdown 预览；都没有时提示。
+  dockPreview: () => {
+    if (imagePreview.value) return dockImagePreview()
+    if (mdPreview.value) return dockMarkdownPreview()
+    showToast('当前没有打开的预览', 'error')
+    return null
+  },
   activePaneId: activePaneId.value,
   // 全局：折叠/展开当前激活区域、展开全部折叠区域（与 Space p c / Space p u 行为一致）
   toggleCollapseWorkspacePane: () => togglePaneCollapse(activePaneId.value),
@@ -7061,42 +7092,107 @@ const {
 })
 // Markdown 预览弹窗状态（目录树右键菜单插件回调填充）
 const mdPreview = ref(null) // { title, path, content, html, loading, error } | null
+// ===== 预览停靠（嵌入工作区 pane，与 Agent 面板并排共存）=====
+// 记录当前承载预览的 pane id：非空表示处于停靠态（浮动弹窗隐藏），
+// 为空表示浮动态。Markdown 与图片共用同一个 preview pane（单例）。
+const mdPreviewPaneId = ref(null)
+const imagePreviewPaneId = ref(null)
+// ImagePreviewStage 组件实例（读取容器尺寸做「适应窗口」）
+const imagePreviewStageRef = ref(null)
+const IMAGE_PREVIEW_ZOOM_STEP = 1.25
+// 把预览停靠到工作区：确保存在 preview pane 并切到该视图，记录 pane id。
+// 已有 preview pane 时复用（ensurePaneForView 内部单例），不重复创建。
+function dockPreviewToPane(kind) {
+  // ensurePaneForView 返回 pane id（已存在则复用并激活；否则分割出新 pane）
+  const paneId = ensurePaneForView('preview')
+  if (!paneId) return null
+  const pane = findWorkspacePaneById(workspacePaneTree.value, paneId)
+  if (pane && pane.view !== 'preview') setActivePaneViewForPane(pane, 'preview')
+  persistWorkspacePaneLayout()
+  if (kind === 'image') imagePreviewPaneId.value = paneId
+  else mdPreviewPaneId.value = paneId
+  return pane
+}
+function dockMarkdownPreview() {
+  if (!mdPreview.value) return
+  // 同一时间只停靠一种预览，避免 pane 内容与记录不一致
+  imagePreviewPaneId.value = null
+  dockPreviewToPane('markdown')
+}
+function dockImagePreview() {
+  if (!imagePreview.value) return
+  mdPreviewPaneId.value = null
+  dockPreviewToPane('image')
+}
+// 从停靠态切回浮动态（pane 保留为空预览区，不销毁布局）
+function floatMarkdownPreview() {
+  mdPreviewPaneId.value = null
+  persistWorkspacePaneLayout()
+}
+function floatImagePreview() {
+  imagePreviewPaneId.value = null
+  persistWorkspacePaneLayout()
+}
+// 关闭预览：清预览状态与停靠记录（浮动/停靠两态通用）
 function closeMarkdownPreview() {
   mdPreview.value = null
+  mdPreviewPaneId.value = null
 }
-// ===== 图片预览弹窗（display: preview 且回调 data.kind === 'image'） =====
+// 预览 pane 标题（供 pane 头部/标签显示）
+function getPreviewPaneTitle() {
+  if (imagePreviewPaneId.value && imagePreview.value) {
+    return previewPaneTitle(imagePreview.value, 'image')
+  }
+  if (mdPreviewPaneId.value && mdPreview.value) {
+    return previewPaneTitle(mdPreview.value, 'markdown')
+  }
+  return '预览'
+}
+// 判断某个 preview pane 当前应渲染哪种预览（用于模板分支）
+function isPreviewPaneShowingImage(pane) {
+  return !!imagePreview.value && imagePreviewPaneId.value === pane.id
+}
+function isPreviewPaneShowingMarkdown(pane) {
+  return !!mdPreview.value && mdPreviewPaneId.value === pane.id
+}
+// 关闭整个预览 pane（pane 内关闭按钮）：清两个预览状态与停靠记录
+function closePreviewPane() {
+  mdPreview.value = null
+  imagePreview.value = null
+  mdPreviewPaneId.value = null
+  imagePreviewPaneId.value = null
+  persistWorkspacePaneLayout()
+}
+// 预览 pane 被关闭 / 切走（由 useWorkspacePane 回调）：清停靠记录与预览状态
+function onPreviewPaneClosed(paneId) {
+  if (mdPreviewPaneId.value === paneId) {
+    mdPreviewPaneId.value = null
+    mdPreview.value = null
+  }
+  if (imagePreviewPaneId.value === paneId) {
+    imagePreviewPaneId.value = null
+    imagePreview.value = null
+  }
+}
+// pane 上的「浮动」按钮：把停靠中的预览切回浮动弹窗
+function floatPreviewPane(paneId) {
+  if (mdPreviewPaneId.value === paneId) mdPreviewPaneId.value = null
+  if (imagePreviewPaneId.value === paneId) imagePreviewPaneId.value = null
+  persistWorkspacePaneLayout()
+}
+// ===== 图片预览（display: preview 且回调 data.kind === 'image'） =====
 // 状态：src 为图片 data URL（经节点 /file-content-base64 读字节后组装），
 // scale 相对原始像素（1 = 1:1），offset 为图片中心相对容器中心的像素偏移，
 // rotation 顺时针角度，fitMode 表示当前是否处于「适应窗口」状态。
+// 几何计算与滚轮/拖拽交互已抽到 components/preview/ImagePreviewStage.vue，
+// 这里只保留状态与「由外部触发的视图操作」（工具栏按钮、旋转、加载完成）。
 const imagePreview = ref(null)
-const imagePreviewBodyRef = ref(null)
-// 拖拽平移的临时状态（不放进 ref，避免高频 mousemove 触发重渲染）
-let imagePreviewDrag = null
-const IMAGE_PREVIEW_ZOOM_STEP = 1.25
 function closeImagePreview() {
   imagePreview.value = null
-  imagePreviewDrag = null
-}
-// 图片固有尺寸（用于适应窗口/旋转后重新适应）
-function getImagePreviewNaturalSize() {
-  const state = imagePreview.value
-  if (!state) return { width: 0, height: 0 }
-  return rotatedDimensions(state.naturalWidth, state.naturalHeight, state.rotation)
-}
-// 图片容器可用尺寸（扣掉 padding）
-function getImagePreviewBoxSize() {
-  const el = imagePreviewBodyRef.value
-  if (!el) return { width: 0, height: 0 }
-  return { width: el.clientWidth, height: el.clientHeight }
-}
-// 按当前旋转后的尺寸计算「适应窗口」缩放倍数
-function computeImagePreviewFitScale() {
-  const { width, height } = getImagePreviewNaturalSize()
-  const box = getImagePreviewBoxSize()
-  return computeFitScale(width, height, box.width, box.height)
+  imagePreviewPaneId.value = null
 }
 // 应用一组视图参数（统一入口，保证 fitMode 与 offset 一致）
-function applyImagePreviewView({ scale, offsetX = 0, offsetY = 0, fitMode = false }) {
+function applyImagePreviewView({ scale, offsetX = 0, offsetY = 0, fitMode = false, dragging }) {
   const state = imagePreview.value
   if (!state) return
   imagePreview.value = {
@@ -7105,69 +7201,29 @@ function applyImagePreviewView({ scale, offsetX = 0, offsetY = 0, fitMode = fals
     offsetX,
     offsetY,
     fitMode,
+    ...(dragging === undefined ? {} : { dragging }),
   }
 }
-// 适应窗口：居中显示
+// 适应窗口：由 ImagePreviewStage 依据自身容器尺寸计算后回传
 function fitImagePreviewToWindow() {
   const state = imagePreview.value
   if (!state || !state.src) return
-  applyImagePreviewView({ scale: computeImagePreviewFitScale(), fitMode: true })
+  const stage = imagePreviewStageRef.value
+  const scale = stage ? stage.fitScale() : 1
+  applyImagePreviewView({ scale, fitMode: true })
 }
 // 重置为 1:1（原始像素），居中
 function resetImagePreviewZoom() {
   if (!imagePreview.value) return
   applyImagePreviewView({ scale: 1, fitMode: false })
 }
-// 缩放（factor > 0 放大，< 0 缩小），以容器中心为锚点
+// 缩放（direction > 0 放大，< 0 缩小），以容器中心为锚点
 function zoomImagePreview(direction) {
   const state = imagePreview.value
   if (!state || !state.src) return
   const factor = direction > 0 ? IMAGE_PREVIEW_ZOOM_STEP : 1 / IMAGE_PREVIEW_ZOOM_STEP
   const next = zoomAt(state, state.scale * factor, 0, 0)
   applyImagePreviewView({ ...next, fitMode: false })
-}
-// 滚轮缩放：以鼠标位置为锚点，缩放时鼠标下的图片像素保持不动
-function onImagePreviewWheel(event) {
-  const state = imagePreview.value
-  if (!state || !state.src) return
-  const el = imagePreviewBodyRef.value
-  const rect = el ? el.getBoundingClientRect() : null
-  const anchorX = rect ? event.clientX - (rect.left + rect.width / 2) : 0
-  const anchorY = rect ? event.clientY - (rect.top + rect.height / 2) : 0
-  const factor = event.deltaY < 0 ? IMAGE_PREVIEW_ZOOM_STEP : 1 / IMAGE_PREVIEW_ZOOM_STEP
-  const next = zoomAt(state, state.scale * factor, anchorX, anchorY)
-  applyImagePreviewView({ ...next, fitMode: false })
-}
-// 拖拽平移：按住左键拖动图片
-function onImagePreviewMouseDown(event) {
-  const state = imagePreview.value
-  if (!state || !state.src || event.button !== 0) return
-  event.preventDefault()
-  imagePreviewDrag = {
-    startX: event.clientX,
-    startY: event.clientY,
-    offsetX: state.offsetX,
-    offsetY: state.offsetY,
-  }
-  imagePreview.value = { ...state, dragging: true }
-  window.addEventListener('mousemove', onImagePreviewMouseMove)
-  window.addEventListener('mouseup', onImagePreviewMouseUp)
-}
-function onImagePreviewMouseMove(event) {
-  const state = imagePreview.value
-  if (!state || !imagePreviewDrag) return
-  imagePreview.value = {
-    ...state,
-    offsetX: imagePreviewDrag.offsetX + (event.clientX - imagePreviewDrag.startX),
-    offsetY: imagePreviewDrag.offsetY + (event.clientY - imagePreviewDrag.startY),
-    fitMode: false,
-  }
-}
-function onImagePreviewMouseUp() {
-  window.removeEventListener('mousemove', onImagePreviewMouseMove)
-  window.removeEventListener('mouseup', onImagePreviewMouseUp)
-  imagePreviewDrag = null
-  if (imagePreview.value) imagePreview.value = { ...imagePreview.value, dragging: false }
 }
 // 旋转（±90°）：旋转后若处于适应模式则重新适应，否则保持缩放
 function rotateImagePreview(delta) {
@@ -7177,40 +7233,13 @@ function rotateImagePreview(delta) {
   imagePreview.value = { ...state, rotation, offsetX: 0, offsetY: 0 }
   if (state.fitMode) fitImagePreviewToWindow()
 }
-// 双击在「适应窗口」与「1:1」之间切换
-function toggleImagePreviewFit() {
-  const state = imagePreview.value
-  if (!state || !state.src) return
-  if (state.fitMode) resetImagePreviewZoom()
-  else fitImagePreviewToWindow()
-}
 // 图片加载完成：记录固有尺寸，默认按「适应窗口」展示（大图不溢出、小图不放大到失真）
-function onImagePreviewImgLoad(event) {
+function onImagePreviewImgLoad({ naturalWidth = 0, naturalHeight = 0 } = {}) {
   const state = imagePreview.value
   if (!state) return
-  const img = event?.target
-  const naturalWidth = img?.naturalWidth || 0
-  const naturalHeight = img?.naturalHeight || 0
   imagePreview.value = { ...state, naturalWidth, naturalHeight }
   fitImagePreviewToWindow()
 }
-// 外层 stage 的样式：只负责平移（像素偏移），图片中心 = 容器中心 + offset。
-// translate(-50%, -50%) 让 stage（即图片）中心对齐容器中心，再叠加 offset。
-const imagePreviewStageStyle = computed(() => {
-  const state = imagePreview.value
-  if (!state) return {}
-  return { transform: stageTransform(state.offsetX, state.offsetY) }
-})
-// 图片自身的变换：只做旋转与缩放，transform-origin 为图片中心（CSS 中已设），
-// 因此缩放围绕图片中心进行，平移由外层 stage 承担（不被 scale 放大）。
-const imagePreviewImgStyle = computed(() => {
-  const state = imagePreview.value
-  if (!state) return {}
-  return {
-    transform: `rotate(${state.rotation}deg) scale(${state.scale})`,
-    cursor: state.dragging ? 'grabbing' : 'grab',
-  }
-})
 // 复制图片到剪贴板：canvas 转 PNG（SVG 也能复制），失败提示
 async function copyImagePreviewToClipboard() {
   const state = imagePreview.value

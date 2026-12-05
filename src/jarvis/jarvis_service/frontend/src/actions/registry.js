@@ -178,6 +178,18 @@ export const ACTIONS = [
       ctx.splitWorkspacePane && ctx.splitWorkspacePane(ctx.activePaneId, "row"),
   },
   {
+    // 全局动作：把当前预览（Markdown / 图片）停靠到工作区面板，与 Agent 面板并排共存
+    id: "dock-preview-pane",
+    label: "停靠预览到面板",
+    shortcut: "Space p d",
+    condition: "需有打开的 Markdown / 图片预览",
+    en: "Dock Preview to Pane",
+    group: "界面",
+    icon: "👁",
+    keywords: ["预览", "停靠", "面板", "preview", "dock", "pane", "markdown", "image"],
+    run: (ctx) => ctx.dockPreview && ctx.dockPreview(),
+  },
+  {
     // 全局动作：上下分割编辑器工作区
     id: "split-workspace-pane-column",
     label: "上下分割编辑器",
@@ -1263,6 +1275,7 @@ export const SPACE_COMMANDS = {
       h: { label: "上下分割", actionId: "split-workspace-pane-column" },
       c: { label: "折叠/展开当前区域", actionId: "toggle-collapse-workspace-pane" },
       u: { label: "展开所有折叠区域", actionId: "expand-all-collapsed-panes" },
+      d: { label: "停靠预览到面板", actionId: "dock-preview-pane" },
     },
   },
   a: {

@@ -17,6 +17,7 @@ import {
   rotatedDimensions,
   formatFileSize,
   formatScalePercent,
+  previewPaneTitle,
   stageTransform,
 } from './imagePreviewState.js'
 
@@ -198,5 +199,22 @@ describe('formatScalePercent', () => {
   })
   it('非法输入按 1 处理', () => {
     expect(formatScalePercent(0)).toBe('100%')
+  })
+})
+
+describe('previewPaneTitle（停靠预览 pane 标题）', () => {
+  it('优先使用 title', () => {
+    expect(previewPaneTitle({ title: 'README.md', path: '/a/b/README.md' })).toBe('README.md')
+  })
+  it('无 title 时回退到路径末段', () => {
+    expect(previewPaneTitle({ path: '/a/b/logo.png' }, 'image')).toBe('logo.png')
+  })
+  it('无 title 与 path 时按类型给默认文案', () => {
+    expect(previewPaneTitle(null, 'image')).toBe('图片预览')
+    expect(previewPaneTitle({}, 'markdown')).toBe('Markdown 预览')
+    expect(previewPaneTitle(undefined)).toBe('Markdown 预览')
+  })
+  it('空白 title 视为缺失', () => {
+    expect(previewPaneTitle({ title: '   ', path: '/x/y.md' })).toBe('y.md')
   })
 })

@@ -72,6 +72,7 @@
     @mousedown="$emit('activate', node.id)"
   >
     <WorkspacePaneHeader
+      v-if="node.view !== 'preview'"
       :node="node"
       :canSplit="canSplit"
       :canClose="canClose"
@@ -94,6 +95,15 @@
     <div class="workspace-pane-leaf-body">
       <slot name="pane-content" :pane="node" :active="node.id === activePaneId" />
     </div>
+    <!-- 预览 pane 的浮动按钮：浮在内容右上角（预览 pane 不渲染标题栏，头部由预览自身提供） -->
+    <button
+      v-if="node.view === 'preview'"
+      class="workspace-pane-preview-float"
+      tabindex="-1"
+      title="浮动显示预览（退出面板停靠）"
+      @mousedown.prevent
+      @click.stop="$emit('float-preview', node.id)"
+    >⧉</button>
   </div>
 </template>
 
@@ -114,7 +124,7 @@ const props = defineProps({
   getSessionTabs: { type: Function, default: null },
 })
 
-defineEmits(['activate', 'split', 'close', 'startResize', 'maximize', 'collapse', 'toggle-collapse', 'activate-session-tab', 'close-session-tab', 'add-session-tab', 'session-tab-context-menu'])
+defineEmits(['activate', 'split', 'close', 'startResize', 'maximize', 'collapse', 'toggle-collapse', 'activate-session-tab', 'close-session-tab', 'add-session-tab', 'session-tab-context-menu', 'float-preview'])
 
 // 折叠窄条的尺寸（与 CSS 保持一致）
 const COLLAPSED_BAR_SIZE = '26px'
@@ -173,6 +183,7 @@ const VIEW_ICONS = {
   file: '📄',
   chat: '💬',
   diff: '±',
+  preview: '👁',
   empty: '·',
 }
 const VIEW_LABELS = {
@@ -181,6 +192,7 @@ const VIEW_LABELS = {
   file: '编辑器',
   chat: '聊天',
   diff: 'diff',
+  preview: '预览',
   empty: '空区域',
 }
 function collapsedBarIcon(index) {
@@ -301,6 +313,7 @@ function collapsedBarTitle(index) {
   opacity: 0.8;
 }
 .workspace-pane-leaf {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -330,5 +343,26 @@ function collapsedBarTitle(index) {
   min-width: 0;
   display: flex;
   overflow: hidden;
+}
+/* 预览 pane 浮动按钮：绝对定位于 leaf 右上角（预览内容自带头部，不占标题栏） */
+.workspace-pane-preview-float {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  z-index: 5;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.workspace-pane-preview-float:hover {
+  background: var(--color-bg-hover, rgba(255, 255, 255, 0.08));
+  color: var(--color-text-primary);
 }
 </style>

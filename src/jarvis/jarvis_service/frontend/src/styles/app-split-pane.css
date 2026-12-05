@@ -191,7 +191,68 @@
   min-height: 0;
   min-width: 0;
 }
-
+/* 自由分割：预览 leaf 内的容器（停靠形态的 Markdown / 图片预览）。
+   与浮动弹窗共用同一套正文/舞台组件，这里只把「弹窗尺寸 + 遮罩」换成撑满 pane。 */
+.workspace-pane-preview-wrap {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-bg-tertiary);
+}
+/* 停靠态自带头部（标题 + 操作按钮），样式对齐 diff-modal-header */
+.workspace-pane-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 0.5px solid var(--color-border-subtle);
+  flex: 0 0 auto;
+}
+.workspace-pane-preview-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary, #e0e0e0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-pane-preview-head .diff-modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+/* 停靠态正文/舞台：占满剩余高度 */
+.workspace-pane-preview-wrap .md-preview-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.workspace-pane-preview-wrap .image-preview-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* 停靠态底部信息条：不换行挤压 */
+.workspace-pane-preview-wrap .image-preview-footer {
+  flex: 0 0 auto;
+  justify-content: flex-start;
+  gap: 12px;
+  overflow: hidden;
+}
+.workspace-pane-preview-wrap .image-preview-footer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-pane-preview-wrap .image-preview-footer-meta {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
 /* diff pane 内的 diff 视图（与 WorkspacePanel.vue 的 .workspace-diff-* 同款，此处为 App.vue 作用域副本） */
 .workspace-pane-diff-wrap .workspace-diff-view {
   flex: 1;
