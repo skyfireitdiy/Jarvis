@@ -368,6 +368,16 @@
   outline-offset: -1px;
 }
 
+/* 工作目录根路径显示：与目录树节点字号一致（12px），避免比节点明显偏大 */
+.workspace-file-tree-root {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-text-secondary, #8ba3b8);
+  padding: 2px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* 目录树拖放：合法放置目标高亮（拖到目录节点/工作目录根时显示） */
 .tree-node-content.drag-drop-target,
 .workspace-file-tree-root.drag-drop-target {
