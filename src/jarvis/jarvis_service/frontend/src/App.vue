@@ -3785,6 +3785,7 @@ const {
   findWorkspacePaneBySessionPanelId, findWorkspacePaneByView, findEmptyWorkspacePane, ensureAgentEditorPane,
   ensureEditorPaneForFileOpen, setMainViewOnLeaf, ensurePaneForView, setActivePaneView,
   setActivePaneViewForPane, getWorkspacePaneTitle, getWorkspacePaneStatus, getPanePanel,
+  syncPaneViewPath,
   isPaneActive, paneSessionPanelIds, paneActiveSessionPanelId,
   addSessionTabToPane, activateSessionTabInPane, closeSessionTabInPane,
   startWorkspacePaneResize, persistWorkspacePaneLayout,
