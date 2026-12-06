@@ -131,9 +131,15 @@ function scrollActiveTabIntoView() {
 }
 defineExpose({ scrollActiveTabIntoView })
 
-// 标签数量或激活项变化后，重算溢出并把激活标签滚入可视区
+// 标签集合或激活项变化后，重算溢出并把激活标签滚入可视区。
+// 注意：必须比较「标签集合 + 激活标签」，不能只看标签数量。
+// 标签数量不变但内容变化（如 Agent 状态刷新导致 label 更新）时不应触发滚动，
+// 否则会把用户手动滚到的位置强行拉回激活标签（表现为「滚一下就自动滚回来」）。
 watch(
-  () => [props.sessionTabs && props.sessionTabs.length, props.activeSessionPanelId],
+  () => {
+    const ids = (props.sessionTabs || []).map(t => t.panelId).join('\n')
+    return `${props.activeSessionPanelId || ''}\u0000${ids}`
+  },
   () => {
     nextTick(() => {
       updateOverflow()

@@ -4802,18 +4802,36 @@ function collectFilePaneIds(node, out = []) {
 }
 // 标签集合 / 激活标签变化后：重算溢出状态，并把激活标签滚入可视区。
 // 这样无论「点击标签」「点击编辑器内容」「关闭标签后落到相邻标签」，高亮标签都不会藏在视野外。
+// 注意：必须按 pane 精确比较，只在「该 pane 的标签集合或激活标签」真正变化时才滚动。
+// 若只依赖标签数量，标签重命名/Agent 状态刷新等会改变标签内容却不改变数量，
+// 每次都会触发 scrollActiveIntoView 把用户手动滚到的位置强行拉回激活标签。
+const paneTabSignatures = new Map()  // paneId -> 标签集合 + 激活标签签名
 watch(
   () => {
-    const parts = []
-    for (const paneId of collectFilePaneIds(workspacePaneTree.value)) {
+    const ids = collectFilePaneIds(workspacePaneTree.value)
+    const sigs = new Map()
+    for (const paneId of ids) {
       const tabs = workspacePaneTabs.has(paneId) ? workspacePaneTabs.get(paneId) : []
-      parts.push(paneId, workspaceViewPanes.get(paneId) || '', tabs.length)
+      const paths = tabs.map(t => t.path).join('\n')
+      sigs.set(paneId, `${workspaceViewPanes.get(paneId) || ''}\u0000${paths}`)
     }
-    return parts.join('|')
+    return sigs
   },
-  () => {
+  (sigs) => {
+    const changed = []
+    for (const [paneId, sig] of sigs) {
+      if (paneTabSignatures.get(paneId) !== sig) changed.push(paneId)
+    }
+    // 清理已不存在的 pane，避免 Map 无限增长
+    for (const paneId of [...paneTabSignatures.keys()]) {
+      if (!sigs.has(paneId)) paneTabSignatures.delete(paneId)
+    }
+    for (const [paneId, sig] of sigs) paneTabSignatures.set(paneId, sig)
+    if (changed.length === 0) return
     nextTick(() => {
-      for (const strip of paneTabStrips.values()) {
+      for (const paneId of changed) {
+        const strip = paneTabStrips.get(paneId)
+        if (!strip) continue
         strip.updateOverflow()
         strip.scrollActiveIntoView()
       }
@@ -4846,7 +4864,6 @@ function onPaneContentMousedown(paneId) {
   const strip = paneTabStrips.get(paneId)
   if (strip) strip.scrollActiveIntoView()
   const header = paneHeaderRefs.get(paneId)
-  console.log('[DBG] content-mousedown', paneId, 'headerRefs:', [...paneHeaderRefs.keys()], 'header?', !!header, 'fn?', !!(header && typeof header.scrollActiveTabIntoView === 'function'))
   if (header && typeof header.scrollActiveTabIntoView === 'function') header.scrollActiveTabIntoView()
 }
 
