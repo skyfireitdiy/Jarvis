@@ -356,7 +356,7 @@ YAML 编排流水线，配合 `OrganizeAgents` 与 `jca -n --task-file` 消费�
 | `admin_tabs` | 管理面板 tab | 在管理面板（AdminPanel）新增一个 tab |
 | `sidebar_views` | 工作区侧边栏 | 在活动栏新增入口，view 名为 `plugin:<id>` |
 | `tool_panels` | 工作区侧边栏 | 在活动栏新增入口，view 名为 `plugin-tool:<id>`，与 `sidebar_views` 独立 |
-| `pane_views` | 工作区 pane | 插件 UI 作为工作区自由分割 pane 承载，view 名为 `plugin-pane:<id>`（host 单例，同 id 至多一个 pane） |
+| `pane_views` | 工作区 pane | 插件 UI 作为工作区自由分割 pane 承载，view 名为 `plugin-pane:<id>`（host 单例，同 id 至多一个 pane）。声明后活动栏「更多」菜单自动出现入口，点击在工作区打开该 pane（已存在则复用激活，否则在当前区域承载或分割出新 pane）；也可调用 `window.__jarvisOpenPane('plugin-pane:<id>')` 主动打开 |
 | `context_menu_items` | 目录树右键菜单 | 在目录树右键菜单新增动作条目，点击后调用插件私有功能（`plugin/api.py` 的 `PUBLIC_FUNCTIONS` 白名单函数） |
 | `file_link_handlers` | 消息中的文件路径 | 点击会话/终端消息里的文件路径时优先交给插件处理，未注册则默认在编辑器中打开 |
 | `file_link_menu_items` | 消息文件路径右键菜单 | 右键会话消息里的文件路径时，在菜单中追加插件条目（内置项为「在编辑器中打开」） |
@@ -526,6 +526,7 @@ export default {
 | `__jarvisShowToast` | `(message, type='success')` | 显示 toast 通知 |
 | `__jarvisSwitchSidebarView` | `(view) => {success}` | 切换工作区侧边栏视图（内置或 `plugin:<id>`/`plugin-tool:<id>`） |
 | `__jarvisOpenPanel` | `(kind) => {success}` | 打开面板/导航（admin/settings/workspace/git/plugins/topology/docs） |
+| `__jarvisOpenPane` | `(view) => {success}` | 在工作区打开插件 pane（`view` 为 `plugin-pane:<id>`）。已存在则复用激活，否则在当前区域承载或分割出新 pane |
 | `__jarvisOpenFile` | `(path, options) => Promise<{success, path, agentId}>` | 在工作区编辑器中打开文件。`options` 可选 `{agentId}` 或 `{nodeId, workingDir}`（未指定时按路径反查已打开目录，或按节点+目录建立虚拟会话） |
 | `__jarvisGetGatewayInfo` | `() => {host, port, protocol}` | 获取当前网关信息 |
 
