@@ -30,6 +30,50 @@
 .workspace-pane-content-slot > .workspace-pane-tabs {
   flex: 0 0 auto;
   border-bottom: 1px solid var(--color-border-subtle);
+  /* 标签栏自身不再滚动：滚动交给内层 .workspace-tabs-strip，
+     这样保存/只读按钮与溢出箭头可以固定在两侧不随标签滚动。 */
+  overflow: hidden;
+  align-items: stretch;
+}
+
+/* 标签滚动容器：只在标签溢出时横向滚动，隐藏原生滚动条（滚轮/箭头操作） */
+.workspace-tabs-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+}
+
+.workspace-tabs-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.workspace-tabs-strip > .workspace-tab {
+  flex: 0 0 auto;
+}
+
+/* 标签溢出箭头：与 session 标签栏同款 */
+.workspace-pane-tab-arrow {
+  flex: 0 0 auto;
+  align-self: center;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 3px;
+}
+
+.workspace-pane-tab-arrow:hover {
+  background: var(--color-bg-hover, rgba(255, 255, 255, 0.08));
+  color: var(--color-text-primary);
 }
 
 /* 自由分割：每个 pane 自己的保存 / 只读按钮，固定在标签栏右侧不随标签滚动 */

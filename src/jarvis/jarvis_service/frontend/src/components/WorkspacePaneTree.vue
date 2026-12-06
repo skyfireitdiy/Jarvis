@@ -44,6 +44,8 @@
         @close-session-tab="(id, panelId) => $emit('close-session-tab', id, panelId)"
         @add-session-tab="(id) => $emit('add-session-tab', id)"
         @session-tab-context-menu="(id, panelId, ev) => $emit('session-tab-context-menu', id, panelId, ev)"
+        @content-mousedown="(id) => $emit('content-mousedown', id)"
+        @header-ref="(id, comp) => $emit('header-ref', id, comp)"
       >
         <template #pane-content="slotProps">
           <slot name="pane-content" v-bind="slotProps" />
@@ -72,6 +74,7 @@
     @mousedown="$emit('activate', node.id)"
   >
     <WorkspacePaneHeader
+      :ref="el => setHeaderRef(node.id, el)"
       :node="node"
       :canSplit="canSplit"
       :canClose="canClose"
@@ -91,7 +94,7 @@
       @add-session-tab="(id) => $emit('add-session-tab', id)"
       @session-tab-context-menu="(id, panelId, ev) => $emit('session-tab-context-menu', id, panelId, ev)"
     />
-    <div class="workspace-pane-leaf-body">
+    <div class="workspace-pane-leaf-body" @mousedown.capture="$emit('content-mousedown', node.id)">
       <slot name="pane-content" :pane="node" :active="node.id === activePaneId" />
     </div>
   </div>
@@ -114,7 +117,11 @@ const props = defineProps({
   getSessionTabs: { type: Function, default: null },
 })
 
-defineEmits(['activate', 'split', 'close', 'startResize', 'maximize', 'collapse', 'toggle-collapse', 'activate-session-tab', 'close-session-tab', 'add-session-tab', 'session-tab-context-menu'])
+const emit = defineEmits(['activate', 'split', 'close', 'startResize', 'maximize', 'collapse', 'toggle-collapse', 'activate-session-tab', 'close-session-tab', 'add-session-tab', 'session-tab-context-menu', 'content-mousedown', 'header-ref'])
+// 把 WorkspacePaneHeader 实例上抛给 App（App 据此在点击内容区时让 session 标签滚入可视区）
+function setHeaderRef(paneId, comp) {
+  emit('header-ref', paneId, comp)
+}
 
 // 折叠窄条的尺寸（与 CSS 保持一致）
 const COLLAPSED_BAR_SIZE = '26px'

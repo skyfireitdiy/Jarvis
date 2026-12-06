@@ -123,6 +123,14 @@ const {
   scrollActiveIntoView,
 } = useTabStripScroll({ activeKey: () => props.activeSessionPanelId })
 
+// 点击内容区（会话正文/编辑器）时，把当前激活标签滚入可视区，
+// 避免激活标签藏在标签栏视野外（标签多时尤其明显）。
+function scrollActiveTabIntoView() {
+  if (!props.sessionTabs || props.sessionTabs.length === 0) return
+  scrollActiveIntoView()
+}
+defineExpose({ scrollActiveTabIntoView })
+
 // 标签数量或激活项变化后，重算溢出并把激活标签滚入可视区
 watch(
   () => [props.sessionTabs && props.sessionTabs.length, props.activeSessionPanelId],

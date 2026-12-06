@@ -16,14 +16,22 @@ import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 const SCROLL_STEP = 160
 
 export function useTabStripScroll(options = {}) {
-  const { activeKey = null } = options
+  // getElement：可选的容器获取函数。宿主在模板里用函数 ref 管理多个标签栏时，
+  // 无法把 ref 绑定到本组合式函数，可通过它提供当前 DOM 元素（优先级高于 stripRef）。
+  const { activeKey = null, getElement = null } = options
   const stripRef = ref(null)
   const hiddenLeft = ref(false)
   const hiddenRight = ref(false)
 
+  // 取当前标签栏容器：优先 getElement()，回退 stripRef
+  function resolveEl() {
+    if (getElement) return getElement()
+    return stripRef.value
+  }
+
   // 依据 scrollLeft / scrollWidth / clientWidth 计算左右溢出状态
   function updateOverflow() {
-    const el = stripRef.value
+    const el = resolveEl()
     if (!el) {
       hiddenLeft.value = false
       hiddenRight.value = false
@@ -37,7 +45,7 @@ export function useTabStripScroll(options = {}) {
 
   // 鼠标滚轮 → 横向滚动；垂直滚轮也映射为横向（VS Code 行为）
   function onWheel(event) {
-    const el = stripRef.value
+    const el = resolveEl()
     if (!el) return
     const maxScroll = el.scrollWidth - el.clientWidth
     if (maxScroll <= 0) return // 未溢出：不拦截，交给外层
@@ -53,7 +61,7 @@ export function useTabStripScroll(options = {}) {
 
   // 箭头按钮：按固定步长滚动
   function scrollByStep(direction) {
-    const el = stripRef.value
+    const el = resolveEl()
     if (!el) return
     const maxScroll = el.scrollWidth - el.clientWidth
     const next = Math.max(0, Math.min(maxScroll, el.scrollLeft + direction * SCROLL_STEP))
@@ -64,7 +72,7 @@ export function useTabStripScroll(options = {}) {
 
   // 把当前激活标签滚入可视区（尽量居中，靠近边界时贴边）
   function scrollActiveIntoView() {
-    const el = stripRef.value
+    const el = resolveEl()
     if (!el) return
     const key = typeof activeKey === 'function' ? activeKey() : activeKey
     let target = null
@@ -88,9 +96,10 @@ export function useTabStripScroll(options = {}) {
   onMounted(() => {
     updateOverflow()
     nextTick(updateOverflow)
-    if (typeof ResizeObserver !== 'undefined' && stripRef.value) {
+    const el = resolveEl()
+    if (typeof ResizeObserver !== 'undefined' && el) {
       resizeObserver = new ResizeObserver(() => updateOverflow())
-      resizeObserver.observe(stripRef.value)
+      resizeObserver.observe(el)
     }
   })
   onBeforeUnmount(() => {

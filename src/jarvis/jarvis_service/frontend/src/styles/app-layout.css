@@ -105,6 +105,12 @@
   background: transparent;
   overflow-x: auto;
 }
+/* 文件 pane 标签栏：滚动下沉到内层 .workspace-tabs-strip，
+   外层只负责布局（箭头 / 滚动区 / 保存按钮三段式）。 */
+.workspace-pane-tabs {
+  overflow: hidden;
+  gap: 0;
+}
 
 .workspace-tab {
   display: inline-flex;

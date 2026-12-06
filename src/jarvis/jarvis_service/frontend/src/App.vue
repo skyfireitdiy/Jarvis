@@ -766,6 +766,8 @@
             @close-session-tab="onCloseSessionTab"
             @add-session-tab="onAddSessionTab"
             @session-tab-context-menu="openSessionTabContextMenu"
+            @content-mousedown="onPaneContentMousedown"
+            @header-ref="setPaneHeaderRef"
           >
             <template #pane-content="{ pane }">
               <div class="workspace-pane-content-slot">
@@ -782,25 +784,49 @@
                   <!-- 文件标签：渲染在本 pane 内部顶部（不再横跨整个工作区）。
                        已分割时每个 pane 用自己独立的标签列表（getPaneTabs），
                        关闭某个 pane 的标签不会影响其他 pane。 -->
+                  <!-- 标签栏：标签多时横向滚动（滚轮/溢出箭头），保存/只读按钮固定在最右侧不随滚动 -->
                   <div
                     v-if="getPaneTabs(pane.id).length > 0"
                     class="workspace-tabs workspace-pane-tabs"
                     @mousedown="activateWorkspacePane(pane.id)"
-                    @wheel="onPaneTabsWheel"
                   >
+                    <button
+                      v-if="paneTabStrip(pane.id).hiddenLeft.value"
+                      class="workspace-pane-tab-arrow"
+                      tabindex="-1"
+                      title="向左滚动标签"
+                      @mousedown.prevent
+                      @click.stop="paneTabStrip(pane.id).scrollByStep(-1)"
+                    >‹</button>
                     <div
-                      v-for="tab in getPaneTabs(pane.id)"
-                      :key="tab.path"
-                      class="workspace-tab"
-                      :class="{ active: workspaceViewPanes.get(pane.id) === tab.path }"
-                      :title="tab.path"
-                      @click="activateWorkspacePane(pane.id); activateWorkspaceTab(tab.path)"
-                      @contextmenu.prevent.stop="openTabContextMenu(pane.id, tab.path, $event)"
+                      :ref="el => setPaneTabStripRef(pane.id, el)"
+                      class="workspace-tabs-strip"
+                      @wheel="paneTabStrip(pane.id).onWheel"
+                      @scroll="paneTabStrip(pane.id).updateOverflow"
                     >
-                      <span class="workspace-tab-name">{{ tab.name }}</span>
-                      <span v-if="tab.isDirty" class="workspace-tab-dirty">●</span>
-                      <button class="workspace-tab-close" tabindex="-1" @mousedown.prevent @click.stop="closeWorkspaceTab(tab.path, pane.id)">✕</button>
+                      <div
+                        v-for="tab in getPaneTabs(pane.id)"
+                        :key="tab.path"
+                        class="workspace-tab"
+                        :class="{ active: workspaceViewPanes.get(pane.id) === tab.path }"
+                        :title="tab.path"
+                        :data-tab-key="tab.path"
+                        @click="activateWorkspacePane(pane.id); activateWorkspaceTab(tab.path)"
+                        @contextmenu.prevent.stop="openTabContextMenu(pane.id, tab.path, $event)"
+                      >
+                        <span class="workspace-tab-name">{{ tab.name }}</span>
+                        <span v-if="tab.isDirty" class="workspace-tab-dirty">●</span>
+                        <button class="workspace-tab-close" tabindex="-1" @mousedown.prevent @click.stop="closeWorkspaceTab(tab.path, pane.id)">✕</button>
+                      </div>
                     </div>
+                    <button
+                      v-if="paneTabStrip(pane.id).hiddenRight.value"
+                      class="workspace-pane-tab-arrow"
+                      tabindex="-1"
+                      title="向右滚动标签"
+                      @mousedown.prevent
+                      @click.stop="paneTabStrip(pane.id).scrollByStep(1)"
+                    >›</button>
                     <!-- 每个 pane 自己的保存 / 只读开关：作用于本 pane 当前文件 -->
                     <div class="workspace-pane-actions">
                       <button
@@ -2248,6 +2274,7 @@ import { useOrchestrate } from './composables/useOrchestrate.js'
 import { useGitView } from './composables/useGitView.js'
 import { useWorkspacePane } from './composables/useWorkspacePane.js'
 import { useWorkspaceEditor } from './composables/useWorkspaceEditor.js'
+import { useTabStripScroll } from './composables/useTabStripScroll.js'
 import { useMessage } from './composables/useMessage.js'
 import { usePanel } from './composables/usePanel.js'
 import { useSessionPanel } from './composables/useSessionPanel.js'
@@ -4743,20 +4770,56 @@ function getPanelAgent(panel) {
   return agentList.value.find(a => a.agent_id === panel.agentId) || null
 }
 
-// 文件标签栏：鼠标滚轮 → 横向滚动（与 session 标签栏一致，避免右侧标签被裁掉点不到）。
-// 未溢出或已到边界时不拦截，把滚动交还给外层。
-function onPaneTabsWheel(event) {
-  const el = event.currentTarget
-  if (!el) return
-  const maxScroll = el.scrollWidth - el.clientWidth
-  if (maxScroll <= 0) return
-  const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX
-  if (!delta) return
-  const next = Math.max(0, Math.min(maxScroll, el.scrollLeft + delta))
-  if (next === el.scrollLeft) return
-  event.preventDefault()
-  el.scrollLeft = next
+// 文件标签栏：每个 pane 一个独立的滚动控制器（与 session 标签栏共用 useTabStripScroll）。
+// 标签多时支持滚轮横向滚动 + 左右溢出箭头，并保证「激活标签始终在可视区内」。
+// 控制器按 paneId 惰性创建并缓存在普通 Map 中（内部状态是 ref，模板读取仍响应式）。
+const paneTabStrips = new Map()  // paneId -> useTabStripScroll 实例
+const paneTabStripRefs = new Map()  // paneId -> 标签滚动容器 DOM
+function paneTabStrip(paneId) {
+  let strip = paneTabStrips.get(paneId)
+  if (!strip) {
+    strip = useTabStripScroll({
+      activeKey: () => workspaceViewPanes.get(paneId) || null,
+      getElement: () => paneTabStripRefs.get(paneId) || null,
+    })
+    paneTabStrips.set(paneId, strip)
+  }
+  return strip
 }
+function setPaneTabStripRef(paneId, el) {
+  if (el) paneTabStripRefs.set(paneId, el)
+  else paneTabStripRefs.delete(paneId)
+}
+// 收集所有 file pane 的 id（深度优先）
+function collectFilePaneIds(node, out = []) {
+  if (!node) return out
+  if (node.type === 'split') {
+    for (const child of node.children || []) collectFilePaneIds(child, out)
+  } else if (node.view === 'file') {
+    out.push(node.id)
+  }
+  return out
+}
+// 标签集合 / 激活标签变化后：重算溢出状态，并把激活标签滚入可视区。
+// 这样无论「点击标签」「点击编辑器内容」「关闭标签后落到相邻标签」，高亮标签都不会藏在视野外。
+watch(
+  () => {
+    const parts = []
+    for (const paneId of collectFilePaneIds(workspacePaneTree.value)) {
+      const tabs = workspacePaneTabs.has(paneId) ? workspacePaneTabs.get(paneId) : []
+      parts.push(paneId, workspaceViewPanes.get(paneId) || '', tabs.length)
+    }
+    return parts.join('|')
+  },
+  () => {
+    nextTick(() => {
+      for (const strip of paneTabStrips.values()) {
+        strip.updateOverflow()
+        strip.scrollActiveIntoView()
+      }
+    })
+  },
+)
 
 // ===== session 多 tab：tab 栏数据与事件 =====
 // 生成某 pane 的 session tab 列表（[{ panelId, label }]），供 WorkspacePaneHeader 渲染。
@@ -4769,6 +4832,22 @@ function getPaneSessionTabs(pane) {
       return { panelId, label: agent ? (agent.name || agent.agent_id) : '会话' }
     })
     .filter(tab => tab.panelId)
+}
+
+// 点击 pane 内容区（编辑器 / 会话正文）时，把该 pane 的激活标签滚入标签栏可视区。
+// 编辑器标签栏由 App 侧的 paneTabStrip 管理；session 标签栏在 WorkspacePaneHeader 内部，
+// 通过 ref 直接调用其暴露的 scrollActiveTabIntoView。
+const paneHeaderRefs = new Map()  // paneId -> WorkspacePaneHeader 组件实例
+function setPaneHeaderRef(paneId, comp) {
+  if (comp) paneHeaderRefs.set(paneId, comp)
+  else paneHeaderRefs.delete(paneId)
+}
+function onPaneContentMousedown(paneId) {
+  const strip = paneTabStrips.get(paneId)
+  if (strip) strip.scrollActiveIntoView()
+  const header = paneHeaderRefs.get(paneId)
+  console.log('[DBG] content-mousedown', paneId, 'headerRefs:', [...paneHeaderRefs.keys()], 'header?', !!header, 'fn?', !!(header && typeof header.scrollActiveTabIntoView === 'function'))
+  if (header && typeof header.scrollActiveTabIntoView === 'function') header.scrollActiveTabIntoView()
 }
 
 // 点击 tab：激活该 pane 的对应 tab，并同步 activePanelId / switchAgent
