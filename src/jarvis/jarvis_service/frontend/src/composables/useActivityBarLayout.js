@@ -137,7 +137,7 @@ function writeLayout(layout) {
   }
 }
 
-export function useActivityBarLayout({ pluginSidebarViews, pluginToolPanels, isAdmin }) {
+export function useActivityBarLayout({ pluginSidebarViews, pluginToolPanels, pluginPaneViews, isAdmin }) {
   const layout = ref(readLayout())
 
   // 合并内置 + 插件图标（插件图标默认收纳 defaultHidden=true）
@@ -162,6 +162,17 @@ export function useActivityBarLayout({ pluginSidebarViews, pluginToolPanels, isA
         id: 'plugin-tool-' + ext.id,
         title: ext.title || ext.id,
         action: { kind: 'sidebar', view: 'plugin-tool:' + ext.id },
+        icon: ext.iconSvg || PLUGIN_FALLBACK_ICON,
+        isPlugin: true,
+        defaultHidden: true,
+      })
+    }
+    // pane_views 扩展点：点击在工作区打开插件 pane（plugin-pane:<id>，同 id 单例复用）
+    for (const ext of pluginPaneViews?.value || []) {
+      icons.push({
+        id: 'plugin-pane-' + ext.id,
+        title: ext.title || ext.id,
+        action: { kind: 'pane', view: 'plugin-pane:' + ext.id },
         icon: ext.iconSvg || PLUGIN_FALLBACK_ICON,
         isPlugin: true,
         defaultHidden: true,
@@ -216,6 +227,7 @@ export function useActivityBarLayout({ pluginSidebarViews, pluginToolPanels, isA
     const a = icon.action
     if (a.kind === 'sidebar') emit('setSidebarView', a.view)
     else if (a.kind === 'main') emit('setMainView', a.view)
+    else if (a.kind === 'pane') emit('openPane', a.view)
     else if (a.kind === 'open') emit('open' + a.target)
   }
 

@@ -209,7 +209,8 @@ const props = defineProps({
   isEditable: { type: Boolean, default: false },
   hasActiveTab: { type: Boolean, default: false },
   pluginSidebarViews: { type: Array, default: () => [] },
-  pluginToolPanels: { type: Array, default: () => [] }
+  pluginToolPanels: { type: Array, default: () => [] },
+  pluginPaneViews: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits([
@@ -224,6 +225,7 @@ const emit = defineEmits([
   'toggleEditable',
   'setSidebarView',
   'setMainView',
+  'openPane',
   'startResize',
   'closeSidebar',
   'openSettings',
@@ -239,6 +241,7 @@ const editorContainerRef = ref(null)
 const activityLayout = useActivityBarLayout({
   pluginSidebarViews: computed(() => props.pluginSidebarViews),
   pluginToolPanels: computed(() => props.pluginToolPanels),
+  pluginPaneViews: computed(() => props.pluginPaneViews),
   isAdmin: computed(() => props.isAdmin),
 })
 const { mainIcons, moreIcons, orderedIcons, hiddenIds, isActive, dispatch, move, moveTo, reset, maxVisible, visibleIcons } = activityLayout

@@ -14,7 +14,7 @@ const localStorageMock = {
 }
 vi.stubGlobal('localStorage', localStorageMock)
 
-function makeHarness({ sidebarViews = [], toolPanels = [], isAdmin = true, layout = null } = {}) {
+function makeHarness({ sidebarViews = [], toolPanels = [], paneViews = [], isAdmin = true, layout = null } = {}) {
   if (layout) {
     store['jarvis_activity_bar_layout'] = JSON.stringify(layout)
   } else {
@@ -22,13 +22,15 @@ function makeHarness({ sidebarViews = [], toolPanels = [], isAdmin = true, layou
   }
   const pluginSidebarViews = ref(sidebarViews)
   const pluginToolPanels = ref(toolPanels)
+  const pluginPaneViews = ref(paneViews)
   const admin = ref(isAdmin)
   const api = useActivityBarLayout({
     pluginSidebarViews,
     pluginToolPanels,
+    pluginPaneViews,
     isAdmin: admin,
   })
-  return { api, pluginSidebarViews, pluginToolPanels, admin }
+  return { api, pluginSidebarViews, pluginToolPanels, pluginPaneViews, admin }
 }
 
 function makeExt({ id, title, iconSvg }) {
@@ -54,6 +56,20 @@ describe('useActivityBarLayout', () => {
     expect(pluginIcon.defaultHidden).toBe(true)
     // 插件默认未隐藏（defaultHidden 仅表示默认收纳，不自动进 hidden）
     expect(api.hiddenIds.value.has('plugin-view-p1')).toBe(false)
+  })
+
+  it('pane_views 扩展生成 pane 图标，dispatch 触发 openPane', () => {
+    const { api } = makeHarness({
+      paneViews: [makeExt({ id: 'pv1', title: '插件面板' })],
+    })
+    const icon = api.allIcons.value.find((i) => i.id === 'plugin-pane-pv1')
+    expect(icon).toBeTruthy()
+    expect(icon.isPlugin).toBe(true)
+    expect(icon.defaultHidden).toBe(true)
+    expect(icon.action).toEqual({ kind: 'pane', view: 'plugin-pane:pv1' })
+    const emit = vi.fn()
+    api.dispatch(icon, emit)
+    expect(emit).toHaveBeenCalledWith('openPane', 'plugin-pane:pv1')
   })
 
   it('非管理员不显示 adminOnly 图标', () => {

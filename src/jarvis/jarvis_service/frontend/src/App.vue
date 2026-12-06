@@ -65,6 +65,7 @@
         :hasActiveTab="!!activeWorkspaceTabPath"
         :pluginSidebarViews="pluginSidebarViews"
         :pluginToolPanels="pluginToolPanels"
+        :pluginPaneViews="pluginPaneViews"
         @focus="focusWindow('workspace')"
         @startMove="startWorkspacePanelMove"
         @toggleMaximize="toggleWorkspaceMaximize"
@@ -76,6 +77,7 @@
         @toggleEditable="toggleWorkspaceEditable"
         @setSidebarView="toggleWorkspaceSidebarView"
         @setMainView="toggleWorkspaceMainView"
+        @openPane="openPluginPane"
         @startResize="startWorkspacePanelResize"
         @openSettings="showSettingsModal = true; pushOverlayState()"
         @openDocs="openDocs()"
@@ -2977,6 +2979,21 @@ try {
       default:
         return { success: false, error: `未知面板: ${target}` }
     }
+  }
+} catch (e) {
+  /* ignore */
+}
+
+// 在工作区打开插件 pane（pane_views 扩展点）。
+// view: 'plugin-pane:<id>'（须为已声明的 pane_views 扩展）。
+// 已存在则复用并激活，否则在当前区域承载或分割出新 pane。
+// 返回 { success } 或 { success: false, error }。
+try {
+  window.__jarvisOpenPane = (view) => {
+    const target = String(view || '').trim()
+    if (!isPluginPaneView(target)) return { success: false, error: `非法插件 pane 视图: ${target}` }
+    openPluginPane(target)
+    return { success: true }
   }
 } catch (e) {
   /* ignore */
@@ -9457,6 +9474,20 @@ const openWorkspaceAgentList = () => {
     }
   }
   setWorkspaceSidebarView('agents')
+}
+
+// 在工作区打开插件 pane（pane_views 扩展点，view 形如 plugin-pane:<id>）。
+// 确保工作区面板已打开，再交给 ensurePaneForView 定位承载 pane
+// （已存在则复用并激活，否则在当前区域承载或分割出新 pane）。
+const openPluginPane = (view) => {
+  if (!isPluginPaneView(view)) return
+  if (!showWorkspacePanel.value) {
+    showWorkspacePanel.value = true
+    if (windowWidth.value <= 768) {
+      pushOverlayState()
+    }
+  }
+  ensurePaneForView(view)
 }
 
 // 打开/关闭终端面板（移动端处理history）
