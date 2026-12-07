@@ -6734,10 +6734,16 @@ def create_app(
         try:
             # 检查是否是本地节点
             if node_id in (node_runtime.local_node_id, "master"):
-                # 本地节点直接执行更新
+                # 本地节点直接执行更新。
+                # 必须显式指定 cwd 为 Jarvis 源码目录：网关进程的工作目录是用户
+                # 启动时的目录（可能是任意非仓库目录），不指定 cwd 会让 git 在
+                # 非仓库目录下执行并报 "不是git仓库"。
+                from jarvis.jarvis_utils.template_utils import get_jarvis_src_dir
+                src_dir = get_jarvis_src_dir()
                 try:
                     result = subprocess.run(
                         ["git", "pull", "origin", "main"],
+                        cwd=src_dir,
                         capture_output=True,
                         text=True,
                         timeout=60,
