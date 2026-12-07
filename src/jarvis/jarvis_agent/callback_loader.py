@@ -125,9 +125,6 @@ class CallbackLoader:
                                 )
 
                         module = __import__(module_name)
-                        PrettyOutput.auto_print(
-                            f"📦 从配置文件加载回调文件：{file_path}"
-                        )
 
                         candidates: List[Callable[[Any], None]] = []
 
@@ -445,9 +442,6 @@ class CallbackLoader:
                                 )
 
                         module = __import__(module_name)
-                        PrettyOutput.auto_print(
-                            f"📦 从配置文件加载回调文件：{file_path}"
-                        )
 
                         candidates: List[Callable] = []
 
