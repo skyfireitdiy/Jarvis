@@ -46,6 +46,12 @@
         @session-tab-context-menu="(id, panelId, ev) => $emit('session-tab-context-menu', id, panelId, ev)"
         @content-mousedown="(id) => $emit('content-mousedown', id)"
         @header-ref="(id, comp) => $emit('header-ref', id, comp)"
+        @pane-drag-start="(id) => $emit('pane-drag-start', id)"
+        @pane-drag-end="() => $emit('pane-drag-end')"
+        @pane-drop="(src, tgt, pos) => $emit('pane-drop', src, tgt, pos)"
+        @pane-drop-commit="(src, tgt, pos) => $emit('pane-drop-commit', src, tgt, pos)"
+        :dragSourceId="dragSourceId"
+        :dropTarget="dropTarget"
       >
         <template #pane-content="slotProps">
           <slot name="pane-content" v-bind="slotProps" />
@@ -66,15 +72,31 @@
   <div
     v-else
     class="workspace-pane-leaf"
-    :class="{
-      'workspace-pane-leaf-active': node.id === activePaneId,
-      'workspace-pane-leaf-maximized': node.id === maximizedPaneId,
-    }"
+    :class="[
+      {
+        'workspace-pane-leaf-active': node.id === activePaneId,
+        'workspace-pane-leaf-maximized': node.id === maximizedPaneId,
+        'workspace-pane-leaf-dragging': dragSourceId === node.id,
+        'workspace-pane-leaf-drop-target': dropTarget && dropTarget.paneId === node.id,
+      },
+    ]"
     :data-pane-id="node.id"
     @mousedown="$emit('activate', node.id)"
+    @dragover="onLeafDragOver"
+    @dragleave="onLeafDragLeave"
+    @drop="onLeafDrop"
   >
+    <!-- 拖动吸附落点高亮：按落点方向显示半透明遮罩（左/右/上/下为分割预览，中间为互换） -->
+    <div
+      v-if="dropTarget && dropTarget.paneId === node.id"
+      class="workspace-pane-drop-indicator"
+      :class="`workspace-pane-drop-indicator-${dropTarget.position}`"
+    ></div>
     <WorkspacePaneHeader
       :ref="el => setHeaderRef(node.id, el)"
+      draggable="true"
+      @dragstart="onHeaderDragStart"
+      @dragend="onHeaderDragEnd"
       :node="node"
       :canSplit="canSplit"
       :canClose="canClose"
@@ -115,12 +137,69 @@ const props = defineProps({
   getTitle: { type: Function, default: null },
   getStatus: { type: Function, default: null },
   getSessionTabs: { type: Function, default: null },
+  // 拖动吸附：当前被拖动的 pane id 与落点 { paneId, position }（由 App 统一维护，递归透传）
+  dragSourceId: { type: String, default: null },
+  dropTarget: { type: Object, default: null },
 })
 
-const emit = defineEmits(['activate', 'split', 'close', 'startResize', 'maximize', 'collapse', 'toggle-collapse', 'activate-session-tab', 'close-session-tab', 'add-session-tab', 'session-tab-context-menu', 'content-mousedown', 'header-ref'])
+const emit = defineEmits(['activate', 'split', 'close', 'startResize', 'maximize', 'collapse', 'toggle-collapse', 'activate-session-tab', 'close-session-tab', 'add-session-tab', 'session-tab-context-menu', 'content-mousedown', 'header-ref', 'pane-drag-start', 'pane-drag-end', 'pane-drop', 'pane-drop-commit'])
 // 把 WorkspacePaneHeader 实例上抛给 App（App 据此在点击内容区时让 session 标签滚入可视区）
 function setHeaderRef(paneId, comp) {
   emit('header-ref', paneId, comp)
+}
+
+// ===== 拖动吸附（VS Code 式：拖动标题栏到另一 pane 的边缘/中心）=====
+// 只允许从标题栏发起拖动：内容区（Monaco / xterm / 会话正文）自身的拖拽不受影响。
+const PANE_DRAG_MIME = 'application/x-jarvis-workspace-pane'
+// 落点判定：距边缘 25% 以内视为该方向分割，否则视为中心互换
+const DROP_EDGE_RATIO = 0.25
+function onHeaderDragStart(event) {
+  if (!event.dataTransfer) return
+  event.dataTransfer.effectAllowed = 'move'
+  try {
+    event.dataTransfer.setData(PANE_DRAG_MIME, props.node.id)
+    // 兼容：部分浏览器要求存在 text/plain 才允许 drop
+    event.dataTransfer.setData('text/plain', props.node.id)
+  } catch (e) { /* 忽略：dataTransfer 受限时仍可通过 dragSourceId 传递 */ }
+  emit('pane-drag-start', props.node.id)
+}
+function onHeaderDragEnd() {
+  emit('pane-drag-end')
+}
+function computeDropPosition(event) {
+  const rect = event.currentTarget?.getBoundingClientRect?.()
+  if (!rect || !rect.width || !rect.height) return 'center'
+  const x = (event.clientX - rect.left) / rect.width
+  const y = (event.clientY - rect.top) / rect.height
+  const dists = [
+    { position: 'left', d: x },
+    { position: 'right', d: 1 - x },
+    { position: 'up', d: y },
+    { position: 'down', d: 1 - y },
+  ]
+  dists.sort((a, b) => a.d - b.d)
+  return dists[0].d <= DROP_EDGE_RATIO ? dists[0].position : 'center'
+}
+function onLeafDragOver(event) {
+  const src = props.dragSourceId
+  if (!src || src === props.node.id) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  emit('pane-drop', src, props.node.id, computeDropPosition(event))
+}
+function onLeafDragLeave(event) {
+  // 仅在真正离开 leaf 时清除（进入子元素会触发 dragleave，需用 relatedTarget 判断）
+  const related = event.relatedTarget
+  if (related && event.currentTarget?.contains?.(related)) return
+  emit('pane-drop', null, null, null)
+}
+function onLeafDrop(event) {
+  const src = props.dragSourceId || (event.dataTransfer?.getData?.(PANE_DRAG_MIME) || '')
+  if (!src || src === props.node.id) return
+  event.preventDefault()
+  event.stopPropagation()
+  emit('pane-drop-commit', src, props.node.id, computeDropPosition(event))
+  emit('pane-drag-end')
 }
 
 // 折叠窄条的尺寸（与 CSS 保持一致）
@@ -340,5 +419,37 @@ function collapsedBarTitle(index) {
   min-width: 0;
   display: flex;
   overflow: hidden;
+}
+/* 拖动吸附：被拖动的 pane 半透明；落点 pane 高亮边框 */
+.workspace-pane-leaf-dragging {
+  opacity: 0.5;
+}
+.workspace-pane-leaf-drop-target {
+  border-color: var(--color-accent);
+}
+/* 落点遮罩：左/右/上/下为分割预览（占一半），center 为整块互换提示 */
+.workspace-pane-drop-indicator {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
+  border: 1px solid var(--color-accent);
+  border-radius: 2px;
+}
+.workspace-pane-drop-indicator-left {
+  inset: 0 50% 0 0;
+}
+.workspace-pane-drop-indicator-right {
+  inset: 0 0 0 50%;
+}
+.workspace-pane-drop-indicator-up {
+  inset: 0 0 50% 0;
+}
+.workspace-pane-drop-indicator-down {
+  inset: 50% 0 0 0;
+}
+.workspace-pane-drop-indicator-center {
+  inset: 0;
+  opacity: 0.6;
 }
 </style>

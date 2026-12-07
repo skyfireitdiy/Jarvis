@@ -989,6 +989,87 @@ describe('useWorkspacePane', () => {
     expect(splitNode.ratio).toBeCloseTo(0.6, 5)
   })
 
+  // ===== 拖动吸附换位（moveWorkspacePane）=====
+  it('moveWorkspacePane：拖到目标右侧 → 目标所在位置变为 row split，源在右', () => {
+    const { api } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    const rightId = api.activePaneId.value
+    // 把右侧 pane 拖到左侧 pane 的右边：结构仍是 row split，但顺序变为 [root, right]
+    expect(api.moveWorkspacePane(rightId, rootId, 'right')).toBe(true)
+    const tree = api.workspacePaneTree.value
+    expect(tree.type).toBe('split')
+    expect(tree.direction).toBe('row')
+    expect(tree.children.map(c => c.id)).toEqual([rootId, rightId])
+    expect(api.activePaneId.value).toBe(rightId)
+  })
+  it('moveWorkspacePane：拖到目标上方 → column split，源在上', () => {
+    const { api } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    const rightId = api.activePaneId.value
+    expect(api.moveWorkspacePane(rightId, rootId, 'up')).toBe(true)
+    const tree = api.workspacePaneTree.value
+    expect(tree.type).toBe('split')
+    expect(tree.direction).toBe('column')
+    expect(tree.children[0].id).toBe(rightId)
+    expect(tree.children[1].id).toBe(rootId)
+  })
+  it('moveWorkspacePane：center 与目标互换位置', () => {
+    const { api } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    const rightId = api.activePaneId.value
+    const r = api.moveWorkspacePane(rightId, rootId, 'center')
+    expect(r).toBe(true)
+    const tree = api.workspacePaneTree.value
+    expect(tree.type).toBe('split')
+    expect(tree.children.map(c => c.id)).toEqual([rightId, rootId])
+    expect(api.workspacePaneCount.value).toBe(2)
+  })
+  it('moveWorkspacePane：pane 级状态（标签列表）随 leaf 一起迁移', () => {
+    const { api, workspacePaneTabs } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    const rightId = api.activePaneId.value
+    workspacePaneTabs.set(rightId, ['/a.js'])
+    api.moveWorkspacePane(rightId, rootId, 'down')
+    expect(workspacePaneTabs.get(rightId)).toEqual(['/a.js'])
+    expect(api.workspacePaneCount.value).toBe(2)
+  })
+  it('moveWorkspacePane：非法参数 / 同一 pane / 移动端返回 false', () => {
+    const { api, windowWidth } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    const rightId = api.activePaneId.value
+    expect(api.moveWorkspacePane(rootId, rootId, 'left')).toBe(false)
+    expect(api.moveWorkspacePane(rootId, rightId, 'diagonal')).toBe(false)
+    expect(api.moveWorkspacePane('pane-not-exist', rightId, 'left')).toBe(false)
+    windowWidth.value = 600
+    expect(api.moveWorkspacePane(rightId, rootId, 'left')).toBe(false)
+  })
+  it('moveWorkspacePane：三 pane 时摘除源 pane 会压缩冗余 split 层级', () => {
+    const { api } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    const rightId = api.activePaneId.value
+    api.splitWorkspacePane(rightId, 'column')
+    const bottomId = api.activePaneId.value
+    expect(api.workspacePaneCount.value).toBe(3)
+    // 把底部 pane 拖到最左 pane 的左侧
+    const r2 = api.moveWorkspacePane(bottomId, rootId, 'left')
+    expect(r2).toBe(true)
+    // 三个 pane 全部保留（不丢失）
+    const collectIds = (node) => (node.type === 'leaf' ? [node.id] : node.children.flatMap(collectIds))
+    const tree = api.workspacePaneTree.value
+    expect(collectIds(tree).sort()).toEqual([bottomId, rightId, rootId].sort())
+    expect(api.workspacePaneCount.value).toBe(3)
+    // 源 pane 落在根 split 的最左侧
+    expect(tree.type).toBe('split')
+    expect(tree.direction).toBe('row')
+    expect(tree.children[0].id).toBe(bottomId)
+  })
+
   // ===== session 多 tab（Issue #287）=====
   it('addSessionTabToPane：非 session pane 返回 false', () => {
     const { api } = makeHarness()

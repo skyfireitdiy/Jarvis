@@ -802,6 +802,157 @@ function closeWorkspacePane(paneId) {
     layoutGitDiffEditor()()
   })
 }
+// 从树中摘除指定 leaf，并把因此只剩一个子项的 split 压缩为兄弟节点。
+// 与 closeWorkspacePane 的区别：只做结构变更，不清理该 leaf 的运行时状态（调用方负责迁移/释放）。
+// 返回是否成功摘除。
+function detachWorkspacePaneLeaf(paneId) {
+  const parent = findWorkspacePaneParent(workspacePaneTree.value, paneId)
+  if (!parent) return false
+  const index = parent.children.findIndex(child => child.type === 'leaf' && child.id === paneId)
+  if (index < 0) return false
+  parent.children.splice(index, 1)
+  if (parent.children.length === 1) {
+    const only = parent.children[0]
+    if (parent === workspacePaneTree.value) {
+      workspacePaneTree.value = only
+    } else {
+      const replaceNode = (node) => {
+        if (!node || node.type === 'leaf') return false
+        const idx = node.children.indexOf(parent)
+        if (idx >= 0) {
+          node.children.splice(idx, 1, only)
+          return true
+        }
+        return (node.children || []).some(replaceNode)
+      }
+      replaceNode(workspacePaneTree.value)
+    }
+  }
+  return true
+}
+// 节点是否仍在树中（按对象引用判断；用于识别摘除 leaf 后被压缩脱离树的 split）
+function isNodeInTree(root, node) {
+  if (!root || !node) return false
+  if (root === node) return true
+  if (root.type === 'leaf') return false
+  return (root.children || []).some(child => isNodeInTree(child, node))
+}
+// 把 leaf 插入到目标 leaf 的指定方向（left/right/up/down）：目标 leaf 被替换为 split，
+// 原目标保留在首位，插入的 leaf 放在对应一侧。
+function insertWorkspacePaneBeside(leafNode, targetId, position) {
+  const parent = findWorkspacePaneParent(workspacePaneTree.value, targetId)
+  const target = findWorkspacePaneById(workspacePaneTree.value, targetId)
+  if (!target) return false
+  const horizontal = position === 'left' || position === 'right'
+  const splitNode = {
+    type: 'split',
+    direction: horizontal ? 'row' : 'column',
+    ratio: 0.5,
+    children: position === 'left' || position === 'up' ? [leafNode, target] : [target, leafNode],
+  }
+  if (!parent) {
+    workspacePaneTree.value = splitNode
+  } else {
+    const index = parent.children.indexOf(target)
+    parent.children.splice(index, 1, splitNode)
+  }
+  return true
+}
+// 拖动 pane 吸附换位（VS Code 式）：把 sourcePaneId 的 leaf 移动到 targetPaneId 的
+// left/right/up/down 一侧（分割），或 center（与目标互换位置）。
+// 说明：leaf 对象整体移动（id 不变），因此 pane 级状态（标签列表、绑定文件、session tab、
+// agentId、diff/terminal 等）随 leaf 一起迁移，无需逐项复制；Monaco 实例按 paneId 复用，
+// 容器被 Vue 重建后由 scheduleWorkspaceLayout 差分重建。
+// 返回是否发生了移动。
+function moveWorkspacePane(sourcePaneId, targetPaneId, position) {
+  if (windowWidth.value <= 768) return false
+  if (!sourcePaneId || !targetPaneId || sourcePaneId === targetPaneId) return false
+  if (!['left', 'right', 'up', 'down', 'center'].includes(position)) return false
+  const source = findWorkspacePaneById(workspacePaneTree.value, sourcePaneId)
+  const target = findWorkspacePaneById(workspacePaneTree.value, targetPaneId)
+  if (!source || !target) return false
+  // 目标位于源 pane 的子树内？leaf 无子项，此处仅防御性校验
+  // 记录源 pane 摘除前的位置（父 split + 下标），center 互换时把 target 放回这里
+  const sourceParent = findWorkspacePaneParent(workspacePaneTree.value, sourcePaneId)
+  const sourceIndex = sourceParent ? sourceParent.children.indexOf(source) : -1
+  // 目标在源摘除前的位置：用于 center 互换时把 target 放回源原来的位置。
+  // 必须在 detach 之前按对象引用记录，因为 detach 可能压缩掉 target 的父 split。
+  const targetParentBefore = findWorkspacePaneParent(workspacePaneTree.value, targetPaneId)
+  const targetIndexBefore = targetParentBefore ? targetParentBefore.children.indexOf(target) : -1
+  // 同父 center（如相邻两个 pane）：直接交换两者在父 split 中的位置，无需 detach/重新插入，
+  // 避免 detach 压缩父 split 导致结构被破坏。
+  if (position === 'center' && sourceParent && sourceParent === targetParentBefore && sourceIndex >= 0 && targetIndexBefore >= 0) {
+    sourceParent.children[sourceIndex] = target
+    sourceParent.children[targetIndexBefore] = source
+  } else {
+    if (!detachWorkspacePaneLeaf(sourcePaneId)) return false
+    if (!placeMovedWorkspacePane(source, targetPaneId, position, sourceParent, sourceIndex, targetParentBefore, targetIndexBefore)) return false
+  }
+  // 移动后源 pane 处于新位置，保持其激活态；布局变化会取消最大化
+  activePaneId.value = sourcePaneId
+  maximizedPaneId.value = null
+  persistWorkspacePaneLayout()
+  nextTick(() => {
+    remountMonacoEditor()
+    layoutGitDiffEditor()()
+  })
+  return true
+}
+// 摘除 source 之后的落位：center 互换 / 四向分割。
+// sourceParent/targetParentBefore 为 detach 前记录的父 split 引用，用于判断是否已被压缩脱离树。
+function placeMovedWorkspacePane(source, targetPaneId, position, sourceParent, sourceIndex, targetParentBefore, targetIndexBefore) {
+  // 摘除后目标可能被压缩替换，但 leaf 对象本身仍在树中，按 id 重新定位
+  const targetAfter = findWorkspacePaneById(workspacePaneTree.value, targetPaneId)
+  if (!targetAfter) {
+    // 理论上不会发生（摘除 source 不会移除 target）；兜底把 source 放回根
+    workspacePaneTree.value = { type: 'split', direction: 'row', ratio: 0.5, children: [workspacePaneTree.value, source] }
+    return true
+  }
+  if (position !== 'center') {
+    if (!insertWorkspacePaneBeside(source, targetPaneId, position)) return false
+    // 插入后新 split 可能与其父 split 同向（如三 pane 场景：根为 row，插入 source 后又套一层
+    // row split），此时把新 split 展开合并进父 split，消除冗余嵌套层级（对齐 VS Code 行为）。
+    const newParent = findWorkspacePaneParent(workspacePaneTree.value, targetPaneId)
+    if (newParent && newParent.type === 'split') {
+      const findParentOf = (node, child) => {
+        if (!node || node.type === 'leaf') return null
+        if ((node.children || []).includes(child)) return node
+        for (const c of node.children || []) {
+          const found = findParentOf(c, child)
+          if (found) return found
+        }
+        return null
+      }
+      const grandParent = findParentOf(workspacePaneTree.value, newParent)
+      if (grandParent && grandParent.type === 'split' && grandParent.direction === newParent.direction) {
+        const idx = grandParent.children.indexOf(newParent)
+        if (idx >= 0) grandParent.children.splice(idx, 1, ...newParent.children)
+      }
+    }
+    return true
+  }
+  // 异父 center：source 放到 target 原位，target 放回 source 原位。
+  // 两个父 split 都按 detach 前的引用记录；若某个父 split 已被压缩脱离树，
+  // 则退化为把对应 leaf 插到另一侧，保证两个 leaf 都不丢失。
+  const targetParentAlive = !!targetParentBefore && targetIndexBefore >= 0 && isNodeInTree(workspacePaneTree.value, targetParentBefore)
+  if (!targetParentAlive) {
+    // 目标父 split 已脱离树（理论上不会发生）：退化为把 source 插到目标右侧
+    return insertWorkspacePaneBeside(source, targetPaneId, 'right')
+  }
+  targetParentBefore.children.splice(targetIndexBefore, 1, source)
+  const sourceParentAlive = !!sourceParent && sourceIndex >= 0 && isNodeInTree(workspacePaneTree.value, sourceParent)
+  if (sourceParentAlive) {
+    sourceParent.children.splice(Math.min(sourceIndex, sourceParent.children.length), 0, targetAfter)
+    return true
+  }
+  // 源父 split 已压缩：把 target 插到 source 右侧
+  if (!insertWorkspacePaneBeside(targetAfter, source.id, 'right')) {
+    // 兜底：插入失败时把 source 放回 target 原位，避免丢失
+    targetParentBefore.children.splice(targetIndexBefore, 1, targetAfter)
+    return false
+  }
+  return true
+}
 // 终端进程已死（terminal_closed 事件 / 恢复时 attach 失败）：把承载该终端的 pane 降级为空。
 // 若该 pane 是唯一 leaf（未分割），降级后只剩一个空 leaf，persist 会直接删除持久化记录，
 // 下次刷新不会再把已死的终端恢复出来。
@@ -1843,6 +1994,7 @@ watch([workspaceSidebarView, showWorkspaceSidebar], () => {
     visibleWorkspacePaneCount,
     moveActivePaneInDirection,
     splitWorkspacePane,
+    moveWorkspacePane,
     closeWorkspacePane,
     closePaneForTerminal,
     collapseWorkspacePanes,

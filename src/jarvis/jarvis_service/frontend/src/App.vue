@@ -757,6 +757,8 @@
             :getTitle="getWorkspacePaneTitle"
             :getStatus="getWorkspacePaneStatus"
             :getSessionTabs="getPaneSessionTabs"
+            :dragSourceId="paneDragSourceId"
+            :dropTarget="paneDropTarget"
             @activate="activateWorkspacePane"
             @split="splitWorkspacePane"
             @close="closeWorkspacePane"
@@ -770,6 +772,10 @@
             @session-tab-context-menu="openSessionTabContextMenu"
             @content-mousedown="onPaneContentMousedown"
             @header-ref="setPaneHeaderRef"
+            @pane-drag-start="onPaneDragStart"
+            @pane-drag-end="onPaneDragEnd"
+            @pane-drop="onPaneDrop"
+            @pane-drop-commit="onPaneDropCommit"
           >
             <template #pane-content="{ pane }">
               <div class="workspace-pane-content-slot">
@@ -3825,7 +3831,7 @@ const {
   workspacePaneTree, activePaneId, maximizedPaneId, workspacePaneCount, activePane,
   findWorkspacePaneById, activateWorkspacePane, toggleMaximizeWorkspacePane,
   togglePaneCollapse, expandAllCollapsedPanes, togglePaneCollapseSide,
-  moveActivePaneInDirection, splitWorkspacePane, closeWorkspacePane, closePaneForTerminal, collapseWorkspacePanes,
+  moveActivePaneInDirection, splitWorkspacePane, moveWorkspacePane, closeWorkspacePane, closePaneForTerminal, collapseWorkspacePanes,
   findWorkspacePaneBySessionPanelId, findWorkspacePaneByView, findEmptyWorkspacePane, ensureAgentEditorPane,
   ensureEditorPaneForFileOpen, setMainViewOnLeaf, ensurePaneForView, setActivePaneView,
   setActivePaneViewForPane, getWorkspacePaneTitle, getWorkspacePaneStatus, getPanePanel,
@@ -4882,6 +4888,36 @@ function onPaneContentMousedown(paneId) {
   if (strip) strip.scrollActiveIntoView()
   const header = paneHeaderRefs.get(paneId)
   if (header && typeof header.scrollActiveTabIntoView === 'function') header.scrollActiveTabIntoView()
+}
+
+// ===== 拖动吸附（VS Code 式）：拖动 pane 标题栏到另一 pane 的边缘/中心 =====
+// 拖动源与落点由 App 统一维护，经 props 递归透传给 WorkspacePaneTree 渲染高亮。
+const paneDragSourceId = ref(null)
+const paneDropTarget = ref(null)
+function onPaneDragStart(paneId) {
+  paneDragSourceId.value = paneId
+  paneDropTarget.value = null
+}
+function onPaneDragEnd() {
+  paneDragSourceId.value = null
+  paneDropTarget.value = null
+}
+// 落点变化（dragover 持续触发）：仅更新高亮，不执行移动（移动只在 drop 时发生）
+function onPaneDrop() {
+  const [sourcePaneId, targetPaneId, position] = arguments
+  if (!sourcePaneId || !targetPaneId) {
+    paneDropTarget.value = null
+    return
+  }
+  const cur = paneDropTarget.value
+  if (cur && cur.paneId === targetPaneId && cur.position === position) return
+  paneDropTarget.value = { paneId: targetPaneId, position }
+}
+// drop：执行移动并清理拖拽状态
+function onPaneDropCommit(sourcePaneId, targetPaneId, position) {
+  onPaneDragEnd()
+  if (!sourcePaneId || !targetPaneId || sourcePaneId === targetPaneId) return
+  moveWorkspacePane(sourcePaneId, targetPaneId, position)
 }
 
 // 点击 tab：激活该 pane 的对应 tab，并同步 activePanelId / switchAgent
