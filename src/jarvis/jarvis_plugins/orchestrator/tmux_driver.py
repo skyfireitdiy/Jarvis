@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import time
@@ -19,6 +20,11 @@ class TmuxError(RuntimeError):
 
 class TmuxDriver:
     """tmux 会话与 pane 的操作封装。"""
+
+    # 视为「空闲默认 shell」的 pane 当前命令名（用于判断能否复用该 pane 跑任务）
+    _SHELLS = frozenset({
+        "sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "ash",
+    })
 
     def __init__(self, session: str, tmux_bin: str = "tmux", timeout: float = 15.0,
                  panes_per_window: int = 6, window_width: int = 268,
@@ -96,6 +102,81 @@ class TmuxDriver:
         # 兜底：new-window 失败时退回当前 window（至少不中断派发）
         return self.session
 
+    def _idle_pane(self, target: str) -> Optional[str]:
+        """返回 target window 里「可复用」的默认 shell pane 的 pane_id。
+
+        new-session / new-window 都会带出一个默认 shell pane（用户 shell），
+        若直接在上面 split，每个 window 就会永远多出一个空 pane。这里找出
+        window 里唯一的、仍在跑 shell 的 pane，让 create_pane 直接 respawn
+        它来跑任务，从而不产生空 pane。
+
+        仅当 window 恰好只有 1 个 pane 且该 pane 未 dead、当前命令是 shell 时
+        才复用；否则返回 None（走原有 split 逻辑），避免误杀正在跑的任务。
+
+        注意：respawn-pane 后 pane_current_command 仍是原 shell（如 fish），
+        无法据此区分「默认空 shell」与「已被 respawn 跑任务的 pane」。真正
+        可靠的判据是 pane_start_command：默认 shell pane 为空，respawn/split
+        出来的 pane 为任务命令。这里用「当前命令是 shell 且 start_command 为空」
+        双重判断，避免把已跑任务的 pane 误判为空闲而反复复用（任务互相覆盖）。
+        """
+        proc = self._run(
+            "list-panes", "-t", target,
+            "-F", "#{pane_id} #{pane_current_command} #{pane_dead} #{pane_start_command}",
+            check=False,
+        )
+        lines = [ln.split(None, 3) for ln in (proc.stdout or "").splitlines() if ln.strip()]
+        if len(lines) != 1 or len(lines[0]) != 4:
+            return None
+        pane_id, current_cmd, dead, start_cmd = lines[0]
+        if dead == "1":
+            return None
+        shell = os.path.basename(current_cmd).lstrip("-")
+        if shell not in self._SHELLS:
+            return None
+        # start_command 非空说明该 pane 已被 respawn/split 跑过任务，不可复用
+        if start_cmd.strip():
+            return None
+        return pane_id
+
+    def _find_idle_pane(self) -> Optional[str]:
+        """在会话内所有 window 中找一个可复用的默认 shell pane（pane_id）。
+
+        每个 window 由 new-session/new-window 带出一个默认 shell pane，复用
+        它跑任务即可避免空 pane。这里跨 window 搜索，优先复用任意未被占用的
+        默认 shell pane；找不到返回 None（由调用方 split 或新建 window）。
+        """
+        proc = self._run(
+            "list-panes", "-s", "-t", self.session,
+            "-F", "#{pane_id} #{pane_current_command} #{pane_dead} #{pane_start_command}",
+            check=False,
+        )
+        for line in (proc.stdout or "").splitlines():
+            parts = line.split(None, 3)
+            if len(parts) < 3:
+                continue
+            pane_id, current_cmd, dead = parts[0], parts[1], parts[2]
+            start_cmd = parts[3] if len(parts) > 3 else ""
+            if dead == "1" or start_cmd.strip():
+                continue
+            shell = os.path.basename(current_cmd).lstrip("-")
+            if shell in self._SHELLS:
+                return pane_id
+        return None
+
+    @staticmethod
+    def _is_no_server(stderr: Optional[str]) -> bool:
+        """判断 tmux 报错是否因会话/服务已销毁（所有 window 都空了）。"""
+        text = (stderr or "").lower()
+        return "no server running" in text or "no such file or directory" in text
+
+    def _respawn_pane(self, pane_id: str, cmd: str, cwd: Optional[str]) -> None:
+        """在已有 pane 上直接跑 cmd（复用默认 shell pane，避免多余空 pane）。"""
+        args = ["respawn-pane", "-k", "-t", pane_id]
+        if cwd:
+            args += ["-c", cwd]
+        args.append(cmd)
+        self._run(*args)
+
     def _pick_or_create_window(self) -> str:
         """选一个未满的 window（pane 数 < panes_per_window），没有就新建。
 
@@ -153,6 +234,16 @@ class TmuxDriver:
         没有就新建 window。这样并发不受单 window 宽度限制，可任意扩展。
         """
         self.ensure_session()
+        # 优先复用会话里已有的默认 shell pane：new-session/new-window 会带出
+        # 一个空 shell pane，若直接 split 就会永远多一个空 pane。这里把它
+        # respawn 成任务命令，任务结束后照常走 remain-on-exit / capture / kill。
+        # 注意：必须跨所有 window 找（而非只看选中的 window），否则当某 window
+        # 已有任务 pane 时，新 window 里的默认 shell pane 会被永久闲置。
+        idle = self._find_idle_pane()
+        if idle is not None:
+            self._respawn_pane(idle, cmd, cwd)
+            self._run("set-option", "-t", idle, "remain-on-exit", "on", check=False)
+            return idle
         target = self._pick_or_create_window()
         # 水平分割（左右排列）：宽度能容纳多个并列 pane，避免并发高时
         # 垂直分割把高度分光导致「no space for new pane」。
@@ -162,11 +253,35 @@ class TmuxDriver:
         args.append(cmd)
         proc = self._run(*args, check=False)
         if proc.returncode != 0:
-            if "no space" in (proc.stderr or "").lower():
+            if self._is_no_server(proc.stderr):
+                # 会话在上一次 kill 后已整体销毁（所有 window 都空了），
+                # 重建会话后重试一次。
+                self.ensure_session()
+                idle = self._find_idle_pane()
+                if idle is not None:
+                    self._respawn_pane(idle, cmd, cwd)
+                    self._run("set-option", "-t", idle, "remain-on-exit", "on",
+                              check=False)
+                    return idle
+                target = self._pick_or_create_window()
+                args = ["split-window", "-h", "-P", "-F", "#{pane_id}", "-t", target]
+                if cwd:
+                    args += ["-c", cwd]
+                args.append(cmd)
+                proc = self._run(*args)
+            elif "no space" in (proc.stderr or "").lower():
                 # 该 window 已放不下更多 pane（panes_per_window 偏大或尺寸偏小）。
                 # 不能靠加宽 window 兜底：加宽会让 window 超出终端尺寸，用户就
                 # 看不全 pane 了。改为新建一个 window 来放这个 pane。
                 target = self._new_window()
+                # 新 window 自带一个默认 shell pane，直接复用它跑任务，
+                # 避免新 window 永久多一个空 pane。
+                idle = self._find_idle_pane()
+                if idle is not None:
+                    self._respawn_pane(idle, cmd, cwd)
+                    self._run("set-option", "-t", idle, "remain-on-exit", "on",
+                              check=False)
+                    return idle
                 args = ["split-window", "-h", "-P", "-F", "#{pane_id}", "-t", target]
                 if cwd:
                     args += ["-c", cwd]
