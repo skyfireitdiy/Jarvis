@@ -953,6 +953,146 @@ function placeMovedWorkspacePane(source, targetPaneId, position, sourceParent, s
   }
   return true
 }
+// ===== tab 拖出/并入（C 方案）=====
+// 判定两种 pane 是否「同类」，仅同类才允许 tab 并入：
+// session tab 只能并入 session pane，file tab 只能并入 file pane。
+function isSameTabPaneKind(pane, kind) {
+  if (!pane || pane.type !== 'leaf') return false
+  if (kind === 'session') return pane.view === 'session'
+  if (kind === 'file') return pane.view === 'file'
+  return false
+}
+// 从源 pane 移除一个 tab（session 或 file）。返回是否成功。
+// 源 pane 若因此变空（session 无 tab / file 无 tab），则降级为 empty。
+function removeTabFromPane(sourcePane, kind, payload) {
+  if (!sourcePane) return false
+  if (kind === 'session') {
+    const panelId = payload.panelId
+    if (!panelId) return false
+    const ids = paneSessionPanelIds(sourcePane)
+    const idx = ids.indexOf(panelId)
+    if (idx < 0) return false
+    ids.splice(idx, 1)
+    if (sourcePane.activeSessionPanelId === panelId) {
+      sourcePane.activeSessionPanelId = ids.length > 0 ? ids[Math.min(idx, ids.length - 1)] : null
+    }
+    if (ids.length === 0) {
+      sourcePane.view = 'empty'
+      sourcePane.sessionPanelIds = []
+      sourcePane.activeSessionPanelId = null
+      sourcePane.sessionPanelId = null
+      sourcePane.agentId = null
+    } else {
+      syncPaneSessionPanelId(sourcePane)
+    }
+    return true
+  }
+  if (kind === 'file') {
+    const path = payload.path
+    if (!path) return false
+    const paths = workspacePaneTabs().get(sourcePane.id)
+    if (!paths) return false
+    const idx = paths.indexOf(path)
+    if (idx < 0) return false
+    paths.splice(idx, 1)
+    workspacePaneTabsVersion().value += 1
+    // 源 pane 绑定的正是被移走的文件：切到剩余 tab（或清空绑定）
+    if (workspaceViewPanes().get(sourcePane.id) === path) {
+      const nextPath = paths.length > 0 ? paths[Math.min(idx, paths.length - 1)] : null
+      syncPaneViewPath(sourcePane.id, nextPath)
+    }
+    if (paths.length === 0) {
+      sourcePane.view = 'empty'
+    }
+    return true
+  }
+  return false
+}
+// 把源 pane 的某个 tab 拆成新 pane：在源 pane 的 position 侧分割出新 leaf 承载该 tab。
+// 仅支持多实例类型（session / file）。返回新 pane 的 id，失败返回 null。
+function detachTabToNewPane(sourcePaneId, kind, payload, position = 'right') {
+  if (windowWidth.value <= 768) return null
+  const source = findWorkspacePaneById(workspacePaneTree.value, sourcePaneId)
+  if (!source) return null
+  if (!isSameTabPaneKind(source, kind)) return null
+  const pos = ['left', 'right', 'up', 'down'].includes(position) ? position : 'right'
+  // 先构造新 leaf 并插入，再从源 pane 移除 tab（保证失败时源 pane 不被破坏）
+  let newLeaf
+  if (kind === 'session') {
+    const panelId = payload.panelId
+    if (!panelId) return null
+    if (!paneSessionPanelIds(source).includes(panelId)) return null
+    newLeaf = createWorkspacePaneLeaf('session', panelId, source.agentId || null)
+  } else {
+    const path = payload.path
+    if (!path) return null
+    const paths = workspacePaneTabs().get(source.id)
+    if (!paths || !paths.includes(path)) return null
+    newLeaf = createWorkspacePaneLeaf('file')
+  }
+  if (!insertWorkspacePaneBeside(newLeaf, sourcePaneId, pos)) return null
+  // 插入成功后再从源 pane 移除该 tab
+  if (!removeTabFromPane(source, kind, payload)) {
+    // 理论上不会发生（前面已校验存在）；兜底回滚新 leaf
+    detachWorkspacePaneLeaf(newLeaf.id)
+    return null
+  }
+  if (kind === 'file') {
+    const path = payload.path
+    workspacePaneTabs().set(newLeaf.id, [path])
+    workspacePaneTabsVersion().value += 1
+    syncPaneViewPath(newLeaf.id, path)
+  }
+  activePaneId.value = newLeaf.id
+  maximizedPaneId.value = null
+  persistWorkspacePaneLayout()
+  nextTick(() => {
+    remountMonacoEditor()
+    layoutGitDiffEditor()()
+  })
+  return newLeaf.id
+}
+// 把源 pane 的某个 tab 并入目标 pane（仅同类）。返回是否成功。
+function moveTabToPane(sourcePaneId, targetPaneId, kind, payload) {
+  if (!sourcePaneId || !targetPaneId || sourcePaneId === targetPaneId) return false
+  const source = findWorkspacePaneById(workspacePaneTree.value, sourcePaneId)
+  const target = findWorkspacePaneById(workspacePaneTree.value, targetPaneId)
+  if (!source || !target) return false
+  // 源与目标都必须是同类 pane
+  if (!isSameTabPaneKind(source, kind) || !isSameTabPaneKind(target, kind)) return false
+  if (kind === 'session') {
+    const panelId = payload.panelId
+    if (!panelId) return false
+    if (!paneSessionPanelIds(source).includes(panelId)) return false
+    // 目标已承载该 panel：忽略（去重）
+    if (paneSessionPanelIds(target).includes(panelId)) return false
+    if (!removeTabFromPane(source, kind, payload)) return false
+    addSessionTabToPane(target, panelId)
+    activateSessionTabInPane(target, panelId)
+  } else if (kind === 'file') {
+    const path = payload.path
+    if (!path) return false
+    const paths = workspacePaneTabs().get(source.id)
+    if (!paths || !paths.includes(path)) return false
+    if (!removeTabFromPane(source, kind, payload)) return false
+    const targetPaths = workspacePaneTabs().get(target.id) || []
+    if (!targetPaths.includes(path)) {
+      targetPaths.push(path)
+      workspacePaneTabs().set(target.id, targetPaths)
+      workspacePaneTabsVersion().value += 1
+    }
+    syncPaneViewPath(target.id, path)
+  } else {
+    return false
+  }
+  activePaneId.value = targetPaneId
+  persistWorkspacePaneLayout()
+  nextTick(() => {
+    remountMonacoEditor()
+    layoutGitDiffEditor()()
+  })
+  return true
+}
 // 终端进程已死（terminal_closed 事件 / 恢复时 attach 失败）：把承载该终端的 pane 降级为空。
 // 若该 pane 是唯一 leaf（未分割），降级后只剩一个空 leaf，persist 会直接删除持久化记录，
 // 下次刷新不会再把已死的终端恢复出来。
@@ -1995,6 +2135,8 @@ watch([workspaceSidebarView, showWorkspaceSidebar], () => {
     moveActivePaneInDirection,
     splitWorkspacePane,
     moveWorkspacePane,
+    detachTabToNewPane,
+    moveTabToPane,
     closeWorkspacePane,
     closePaneForTerminal,
     collapseWorkspacePanes,

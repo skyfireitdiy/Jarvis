@@ -50,8 +50,11 @@
         @pane-drag-end="() => $emit('pane-drag-end')"
         @pane-drop="(src, tgt, pos) => $emit('pane-drop', src, tgt, pos)"
         @pane-drop-commit="(src, tgt, pos) => $emit('pane-drop-commit', src, tgt, pos)"
+        @session-tab-drag-start="(id, panelId) => $emit('session-tab-drag-start', id, panelId)"
+        @session-tab-drag-end="() => $emit('session-tab-drag-end')"
         :dragSourceId="dragSourceId"
         :dropTarget="dropTarget"
+        :tabDragActive="tabDragActive"
       >
         <template #pane-content="slotProps">
           <slot name="pane-content" v-bind="slotProps" />
@@ -115,6 +118,8 @@
       @close-session-tab="(id, panelId) => $emit('close-session-tab', id, panelId)"
       @add-session-tab="(id) => $emit('add-session-tab', id)"
       @session-tab-context-menu="(id, panelId, ev) => $emit('session-tab-context-menu', id, panelId, ev)"
+      @session-tab-drag-start="(id, panelId) => $emit('session-tab-drag-start', id, panelId)"
+      @session-tab-drag-end="() => $emit('session-tab-drag-end')"
     />
     <div class="workspace-pane-leaf-body" @mousedown.capture="$emit('content-mousedown', node.id)">
       <slot name="pane-content" :pane="node" :active="node.id === activePaneId" />
@@ -140,9 +145,11 @@ const props = defineProps({
   // 拖动吸附：当前被拖动的 pane id 与落点 { paneId, position }（由 App 统一维护，递归透传）
   dragSourceId: { type: String, default: null },
   dropTarget: { type: Object, default: null },
+  // 是否正在拖动 pane 内的 tab（session / 编辑器）：为真时 leaf 的 drop 走 tab 落点逻辑
+  tabDragActive: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['activate', 'split', 'close', 'startResize', 'maximize', 'collapse', 'toggle-collapse', 'activate-session-tab', 'close-session-tab', 'add-session-tab', 'session-tab-context-menu', 'content-mousedown', 'header-ref', 'pane-drag-start', 'pane-drag-end', 'pane-drop', 'pane-drop-commit'])
+const emit = defineEmits(['activate', 'split', 'close', 'startResize', 'maximize', 'collapse', 'toggle-collapse', 'activate-session-tab', 'close-session-tab', 'add-session-tab', 'session-tab-context-menu', 'content-mousedown', 'header-ref', 'pane-drag-start', 'pane-drag-end', 'pane-drop', 'pane-drop-commit', 'session-tab-drag-start', 'session-tab-drag-end', 'tab-drop'])
 // 把 WorkspacePaneHeader 实例上抛给 App（App 据此在点击内容区时让 session 标签滚入可视区）
 function setHeaderRef(paneId, comp) {
   emit('header-ref', paneId, comp)
@@ -181,6 +188,12 @@ function computeDropPosition(event) {
   return dists[0].d <= DROP_EDGE_RATIO ? dists[0].position : 'center'
 }
 function onLeafDragOver(event) {
+  // tab 拖动：任何 leaf 都可作为落点（是否并入由 App 按同类判定），仅放行不更新 pane 高亮
+  if (props.tabDragActive) {
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+    return
+  }
   const src = props.dragSourceId
   if (!src || src === props.node.id) return
   event.preventDefault()
@@ -191,9 +204,17 @@ function onLeafDragLeave(event) {
   // 仅在真正离开 leaf 时清除（进入子元素会触发 dragleave，需用 relatedTarget 判断）
   const related = event.relatedTarget
   if (related && event.currentTarget?.contains?.(related)) return
+  if (props.tabDragActive) return
   emit('pane-drop', null, null, null)
 }
 function onLeafDrop(event) {
+  // tab 拖动：把落点交给 App（同类并入 / 否则拆新 pane）
+  if (props.tabDragActive) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('tab-drop', props.node.id, computeDropPosition(event))
+    return
+  }
   const src = props.dragSourceId || (event.dataTransfer?.getData?.(PANE_DRAG_MIME) || '')
   if (!src || src === props.node.id) return
   event.preventDefault()

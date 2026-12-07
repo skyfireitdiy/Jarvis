@@ -26,6 +26,9 @@
           :class="{ active: tab.panelId === activeSessionPanelId }"
           :data-tab-key="tab.panelId"
           :title="tab.label"
+          draggable="true"
+          @dragstart.stop="onSessionTabDragStart($event, tab.panelId)"
+          @dragend.stop="onSessionTabDragEnd"
           @click.stop="$emit('activate-session-tab', node.id, tab.panelId)"
           @contextmenu.prevent.stop="$emit('session-tab-context-menu', node.id, tab.panelId, $event)"
         >
@@ -110,7 +113,22 @@ const props = defineProps({
   activeSessionPanelId: { type: String, default: null },
 })
 
-const emit = defineEmits(['split', 'close', 'maximize', 'collapse', 'activate-session-tab', 'close-session-tab', 'add-session-tab', 'session-tab-context-menu'])
+const emit = defineEmits(['split', 'close', 'maximize', 'collapse', 'activate-session-tab', 'close-session-tab', 'add-session-tab', 'session-tab-context-menu', 'session-tab-drag-start', 'session-tab-drag-end'])
+
+// ===== session tab 拖动（拖出成新 pane / 并入同类 pane）=====
+const SESSION_TAB_DRAG_MIME = 'application/x-jarvis-workspace-session-tab'
+function onSessionTabDragStart(event, panelId) {
+  if (!event.dataTransfer) return
+  event.dataTransfer.effectAllowed = 'move'
+  try {
+    event.dataTransfer.setData(SESSION_TAB_DRAG_MIME, panelId)
+    event.dataTransfer.setData('text/plain', panelId)
+  } catch (e) { /* 忽略：dataTransfer 受限时仍可通过 App 状态传递 */ }
+  emit('session-tab-drag-start', props.node.id, panelId)
+}
+function onSessionTabDragEnd() {
+  emit('session-tab-drag-end')
+}
 
 // ===== session 标签栏横向滚动 / 溢出箭头 =====
 const {

@@ -759,6 +759,7 @@
             :getSessionTabs="getPaneSessionTabs"
             :dragSourceId="paneDragSourceId"
             :dropTarget="paneDropTarget"
+            :tabDragActive="!!tabDragInfo"
             @activate="activateWorkspacePane"
             @split="splitWorkspacePane"
             @close="closeWorkspacePane"
@@ -776,6 +777,9 @@
             @pane-drag-end="onPaneDragEnd"
             @pane-drop="onPaneDrop"
             @pane-drop-commit="onPaneDropCommit"
+            @session-tab-drag-start="onSessionTabDragStart"
+            @session-tab-drag-end="onTabDragEnd"
+            @tab-drop="onTabDrop"
           >
             <template #pane-content="{ pane }">
               <div class="workspace-pane-content-slot">
@@ -819,6 +823,9 @@
                         :class="{ active: workspaceViewPanes.get(pane.id) === tab.path }"
                         :title="tab.path"
                         :data-tab-key="tab.path"
+                        draggable="true"
+                        @dragstart="onEditorTabDragStart($event, pane.id, tab.path)"
+                        @dragend="onTabDragEnd"
                         @click="activateWorkspacePane(pane.id); activateWorkspaceTab(tab.path)"
                         @contextmenu.prevent.stop="openTabContextMenu(pane.id, tab.path, $event)"
                       >
@@ -3831,7 +3838,7 @@ const {
   workspacePaneTree, activePaneId, maximizedPaneId, workspacePaneCount, activePane,
   findWorkspacePaneById, activateWorkspacePane, toggleMaximizeWorkspacePane,
   togglePaneCollapse, expandAllCollapsedPanes, togglePaneCollapseSide,
-  moveActivePaneInDirection, splitWorkspacePane, moveWorkspacePane, closeWorkspacePane, closePaneForTerminal, collapseWorkspacePanes,
+  moveActivePaneInDirection, splitWorkspacePane, moveWorkspacePane, detachTabToNewPane, moveTabToPane, closeWorkspacePane, closePaneForTerminal, collapseWorkspacePanes,
   findWorkspacePaneBySessionPanelId, findWorkspacePaneByView, findEmptyWorkspacePane, ensureAgentEditorPane,
   ensureEditorPaneForFileOpen, setMainViewOnLeaf, ensurePaneForView, setActivePaneView,
   setActivePaneViewForPane, getWorkspacePaneTitle, getWorkspacePaneStatus, getPanePanel,
@@ -4918,6 +4925,41 @@ function onPaneDropCommit(sourcePaneId, targetPaneId, position) {
   onPaneDragEnd()
   if (!sourcePaneId || !targetPaneId || sourcePaneId === targetPaneId) return
   moveWorkspacePane(sourcePaneId, targetPaneId, position)
+}
+
+// ===== tab 拖动（拖出成新 pane / 并入同类 pane）=====
+// tabDragInfo: { kind: 'session'|'file', sourcePaneId, payload: { panelId }|{ path } }
+const tabDragInfo = ref(null)
+function onEditorTabDragStart(event, paneId, path) {
+  if (!event.dataTransfer) return
+  event.dataTransfer.effectAllowed = 'move'
+  try {
+    event.dataTransfer.setData('application/x-jarvis-workspace-file-tab', path)
+    event.dataTransfer.setData('text/plain', path)
+  } catch (e) { /* 忽略：dataTransfer 受限时仍可通过 tabDragInfo 传递 */ }
+  tabDragInfo.value = { kind: 'file', sourcePaneId: paneId, payload: { path } }
+}
+function onSessionTabDragStart(paneId, panelId) {
+  tabDragInfo.value = { kind: 'session', sourcePaneId: paneId, payload: { panelId } }
+}
+function onTabDragEnd() {
+  tabDragInfo.value = null
+}
+// tab 落点：拖到同类 pane 上并入其 tab 列表；否则（非同类/空白）拆成新 pane。
+function onTabDrop(targetPaneId, position) {
+  const info = tabDragInfo.value
+  onTabDragEnd()
+  if (!info || !targetPaneId) return
+  const { kind, sourcePaneId, payload } = info
+  const target = findWorkspacePaneById(workspacePaneTree.value, targetPaneId)
+  // 同类 pane 且非源 pane 自身 → 并入；否则拆新 pane（默认分割到源 pane 右侧）
+  const sameKind = target && target.type === 'leaf' && target.view === (kind === 'session' ? 'session' : 'file')
+  if (sameKind && targetPaneId !== sourcePaneId) {
+    if (moveTabToPane(sourcePaneId, targetPaneId, kind, payload)) return
+  }
+  // 拖回源 pane 自身：不处理
+  if (targetPaneId === sourcePaneId) return
+  detachTabToNewPane(sourcePaneId, kind, payload, 'right')
 }
 
 // 点击 tab：激活该 pane 的对应 tab，并同步 activePanelId / switchAgent

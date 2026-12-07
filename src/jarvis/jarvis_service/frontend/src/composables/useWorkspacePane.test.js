@@ -1070,6 +1070,114 @@ describe('useWorkspacePane', () => {
     expect(tree.children[0].id).toBe(bottomId)
   })
 
+  // ===== tab 拖出/并入（detachTabToNewPane / moveTabToPane）=====
+  it('detachTabToNewPane：session tab 拆出新 session pane，源 pane 保留剩余 tab', () => {
+    const { api, panels } = makeHarness()
+    panels.value = [{ id: 'panel-1', agentId: 'agent-1' }, { id: 'panel-2', agentId: 'agent-2' }]
+    api.setActivePaneView('session', 'panel-1')
+    const source = api.workspacePaneTree.value
+    api.addSessionTabToPane(source, 'panel-2')
+    const newId = api.detachTabToNewPane(source.id, 'session', { panelId: 'panel-2' }, 'right')
+    expect(newId).toBeTruthy()
+    // 源 pane 只剩 panel-1
+    expect(source.sessionPanelIds).toEqual(['panel-1'])
+    expect(source.view).toBe('session')
+    // 新 pane 承载 panel-2
+    const newPane = api.findWorkspacePaneById(api.workspacePaneTree.value, newId)
+    expect(newPane.view).toBe('session')
+    expect(newPane.sessionPanelIds).toEqual(['panel-2'])
+    expect(api.workspacePaneCount.value).toBe(2)
+    expect(api.activePaneId.value).toBe(newId)
+  })
+
+  it('detachTabToNewPane：session 源 pane 唯一 tab 被拆出后降级为 empty', () => {
+    const { api, panels } = makeHarness()
+    panels.value = [{ id: 'panel-1', agentId: 'agent-1' }]
+    api.setActivePaneView('session', 'panel-1')
+    const source = api.workspacePaneTree.value
+    const newId = api.detachTabToNewPane(source.id, 'session', { panelId: 'panel-1' }, 'right')
+    expect(newId).toBeTruthy()
+    expect(source.view).toBe('empty')
+    expect(source.sessionPanelIds).toEqual([])
+    const newPane = api.findWorkspacePaneById(api.workspacePaneTree.value, newId)
+    expect(newPane.sessionPanelIds).toEqual(['panel-1'])
+  })
+
+  it('detachTabToNewPane：file tab 拆出新 file pane，绑定文件迁移', () => {
+    const { api, workspacePaneTabs, workspaceViewPanes } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    const source = api.findWorkspacePaneById(api.workspacePaneTree.value, rootId)
+    workspacePaneTabs.set(rootId, ['/a.js', '/b.js'])
+    workspaceViewPanes.set(rootId, '/a.js')
+    const newId = api.detachTabToNewPane(rootId, 'file', { path: '/b.js' }, 'right')
+    expect(newId).toBeTruthy()
+    // 源 pane 移除 /b.js，绑定仍是 /a.js
+    expect(workspacePaneTabs.get(rootId)).toEqual(['/a.js'])
+    expect(workspaceViewPanes.get(rootId)).toBe('/a.js')
+    // 新 pane 承载 /b.js
+    expect(workspacePaneTabs.get(newId)).toEqual(['/b.js'])
+    expect(workspaceViewPanes.get(newId)).toBe('/b.js')
+    const newPane = api.findWorkspacePaneById(api.workspacePaneTree.value, newId)
+    expect(newPane.view).toBe('file')
+  })
+
+  it('detachTabToNewPane：非同类 pane / 不存在的 tab 返回 null', () => {
+    const { api, workspacePaneTabs } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    // 根是 file pane，用 session kind 拆出应失败
+    expect(api.detachTabToNewPane(rootId, 'session', { panelId: 'p' }, 'right')).toBeNull()
+    // file kind 但 tab 不存在
+    expect(api.detachTabToNewPane(rootId, 'file', { path: '/nope.js' }, 'right')).toBeNull()
+    expect(workspacePaneTabs.has(rootId)).toBe(false)
+  })
+
+  it('moveTabToPane：session tab 并入同类 session pane', () => {
+    const { api, panels } = makeHarness()
+    panels.value = [{ id: 'panel-1', agentId: 'agent-1' }, { id: 'panel-2', agentId: 'agent-2' }]
+    api.setActivePaneView('session', 'panel-1')
+    const source = api.workspacePaneTree.value
+    api.addSessionTabToPane(source, 'panel-2')
+    // 拆出一个 session pane 作为目标
+    const targetId = api.detachTabToNewPane(source.id, 'session', { panelId: 'panel-2' }, 'right')
+    const target = api.findWorkspacePaneById(api.workspacePaneTree.value, targetId)
+    // 再把 panel-2 从 target 移回 source
+    expect(api.moveTabToPane(targetId, source.id, 'session', { panelId: 'panel-2' })).toBe(true)
+    expect(source.sessionPanelIds).toEqual(['panel-1', 'panel-2'])
+    expect(source.activeSessionPanelId).toBe('panel-2')
+    // 目标 pane 变空
+    expect(target.view).toBe('empty')
+  })
+
+  it('moveTabToPane：file tab 并入同类 file pane', () => {
+    const { api, workspacePaneTabs, workspaceViewPanes } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    const rightId = api.activePaneId.value
+    // 分割出的新 pane 默认 empty，显式设为 file 视图作为并入目标
+    api.findWorkspacePaneById(api.workspacePaneTree.value, rightId).view = 'file'
+    workspacePaneTabs.set(rootId, ['/a.js'])
+    workspacePaneTabs.set(rightId, ['/b.js'])
+    workspaceViewPanes.set(rightId, '/b.js')
+    expect(api.moveTabToPane(rootId, rightId, 'file', { path: '/a.js' })).toBe(true)
+    expect(workspacePaneTabs.get(rightId)).toEqual(['/b.js', '/a.js'])
+    expect(workspaceViewPanes.get(rightId)).toBe('/a.js')
+    // 源 pane 无 tab → 变空
+    const source = api.findWorkspacePaneById(api.workspacePaneTree.value, rootId)
+    expect(source.view).toBe('empty')
+  })
+
+  it('moveTabToPane：非同类 pane 返回 false 且不改动', () => {
+    const { api, workspacePaneTabs } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    const rightId = api.activePaneId.value
+    workspacePaneTabs.set(rootId, ['/a.js'])
+    // 目标 right 是 empty pane，非 file → 失败
+    expect(api.moveTabToPane(rootId, rightId, 'file', { path: '/a.js' })).toBe(false)
+    expect(workspacePaneTabs.get(rootId)).toEqual(['/a.js'])
+  })
+
   // ===== session 多 tab（Issue #287）=====
   it('addSessionTabToPane：非 session pane 返回 false', () => {
     const { api } = makeHarness()
