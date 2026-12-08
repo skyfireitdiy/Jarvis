@@ -202,8 +202,6 @@ dependencies = [
     jservice = "jarvis.jarvis_service.cli:app"
     # 内置插件 orchestrator（通用编排器）：实现见 src/jarvis/jarvis_plugins/orchestrator/
     orchestrator = "jarvis.jarvis_plugins.orchestrator.cli:main"
-    # 内置插件 rainyun（雨云 API）：实现见 src/jarvis/jarvis_plugins/rainyun/
-    rainyun = "jarvis.jarvis_plugins.rainyun.cli:main"
     jarvis-quick-config = "jarvis.jarvis_utils.quick_config:app"
     jqc = "jarvis.jarvis_utils.quick_config:app"
     jarvis-rules-index = "jarvis.jarvis_rules_index.cli:main"
