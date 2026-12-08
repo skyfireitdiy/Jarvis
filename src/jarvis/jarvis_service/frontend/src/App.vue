@@ -5027,7 +5027,7 @@ function closeSessionTabContextMenu() {
 function openSessionTabContextMenu(paneId, panelId, event) {
   if (!panelId) return
   const MENU_W = 220
-  const MENU_H = 160
+  const MENU_H = 200
   let x = event?.clientX || 0
   let y = event?.clientY || 0
   if (x + MENU_W > window.innerWidth) x = Math.max(window.innerWidth - MENU_W, 0)
@@ -5056,12 +5056,21 @@ const sessionTabContextActions = computed(() => {
   const index = ids.indexOf(sessionTabContextMenu.value.panelId)
   const hasRight = index >= 0 && index < ids.length - 1
   const hasOthers = ids.length > 1
+  const hasStopped = ids.some(pid => isSessionPanelAgentStopped(pid))
   return [
     { id: 'close-right', icon: '⇥', label: '关闭右侧所有', enabled: hasRight },
     { id: 'close-others', icon: '◎', label: '关闭除当前所有', enabled: hasOthers },
+    { id: 'close-stopped', icon: '⏹', label: '关闭已停止', enabled: hasStopped },
     { id: 'close-all', icon: '✕', label: '关闭所有', enabled: hasOthers },
   ]
 })
+
+// 判断某个 session panel 对应的 Agent 是否已停止（用于「关闭已停止」）
+function isSessionPanelAgentStopped(panelId) {
+  const panel = panels.value.find(p => p.id === panelId)
+  const agent = panel ? getPanelAgent(panel) : null
+  return Boolean(agent) && getStatusClass(agent) === 'stopped'
+}
 
 function runSessionTabContextAction(act) {
   if (!act || act.enabled === false) return
@@ -5083,6 +5092,8 @@ function runSessionTabContextAction(act) {
     targets = ids.slice(index + 1)
   } else if (act.id === 'close-others') {
     targets = ids.filter(p => p !== menu.panelId)
+  } else if (act.id === 'close-stopped') {
+    targets = ids.filter(pid => isSessionPanelAgentStopped(pid))
   } else if (act.id === 'close-all') {
     targets = ids.slice()
   }
