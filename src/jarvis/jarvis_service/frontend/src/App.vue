@@ -987,6 +987,7 @@
                           :mdPreview="mdPreview"
                           :docked="true"
                           :showDock="false"
+                          @refresh="refreshMarkdownPreview"
                           @copy-text="copyMarkdownPreviewText"
                           @export-image="exportMarkdownPreviewImage($event)"
                           @export-pdf="exportMarkdownPreviewPdf"
@@ -1004,6 +1005,7 @@
                           :imagePreview="imagePreview"
                           :docked="true"
                           :showDock="false"
+                          @refresh="refreshImagePreview"
                           @zoom-in="zoomImagePreview(1)"
                           @zoom-out="zoomImagePreview(-1)"
                           @fit="fitImagePreviewToWindow"
@@ -1552,6 +1554,7 @@
             <MdPreviewActions
               :mdPreview="mdPreview"
               :docked="false"
+              @refresh="refreshMarkdownPreview"
               @copy-text="copyMarkdownPreviewText"
               @export-image="exportMarkdownPreviewImage($event)"
               @export-pdf="exportMarkdownPreviewPdf"
@@ -1579,6 +1582,7 @@
             <ImagePreviewActions
               :imagePreview="imagePreview"
               :docked="false"
+              @refresh="refreshImagePreview"
               @zoom-in="zoomImagePreview(1)"
               @zoom-out="zoomImagePreview(-1)"
               @fit="fitImagePreviewToWindow"
@@ -7555,6 +7559,12 @@ async function openImagePreview({ data, node_id: explicitNodeId } = {}) {
     imagePreview.value = { ...imagePreview.value, loading: false, error: '插件未返回图片路径' }
     return
   }
+  await loadImagePreviewSource(absPath, nodeId)
+}
+
+// 按 path+nodeId 读取图片字节并写入 imagePreview.src（openImagePreview 与刷新共用）。
+// 读取期间若预览被关闭/替换（path 变化），丢弃结果避免覆盖。
+async function loadImagePreviewSource(absPath, nodeId) {
   try {
     const { host, port } = getGatewayAddress()
     const response = await fetchWithAuth(
@@ -7588,6 +7598,17 @@ async function openImagePreview({ data, node_id: explicitNodeId } = {}) {
       error: err?.message || '读取图片失败',
     }
   }
+}
+
+// 刷新图片预览：磁盘文件可能已变更，用已保存的 path+nodeId 重新读取并重新渲染。
+// 保留当前缩放/旋转/偏移等视图状态，仅替换图片源。
+async function refreshImagePreview() {
+  const state = imagePreview.value
+  if (!state || !state.path || state.loading) return
+  const absPath = state.path
+  const nodeId = state.nodeId
+  imagePreview.value = { ...state, loading: true, error: null }
+  await loadImagePreviewSource(absPath, nodeId)
 }
 // 复制预览原始 Markdown 文本（照 SessionPanel 复制文字逻辑：clipboard 优先，降级 textarea+execCommand）
 async function copyMarkdownPreviewText() {
@@ -7761,6 +7782,8 @@ async function openMarkdownPreview({ data }) {
   const explicitNodeId = (data && data.node_id) || null
   // Markdown 文件所在目录，用于解析图片相对路径
   const baseDir = mdPath ? mdPath.replace(/\/[^/]*$/, '') : ''
+  // 解析实际访问节点，供刷新时重读文件复用（与图片加载同一套解析）
+  const nodeId = resolvePreviewNodeId(agentId, explicitNodeId)
   // 收敛上一次预览的残留状态（停靠记录/另一类预览），保证新预览形态明确
   preparePreviewOpen('markdown')
   // 默认嵌入工作区 pane（preview pane 已存在时）
@@ -7772,6 +7795,9 @@ async function openMarkdownPreview({ data }) {
     html: '',
     loading: true,
     error: null,
+    agentId,
+    nodeId,
+    baseDir,
   }
 
   // 先把本地图片读成 data URL，再渲染（避免图片 404）
@@ -7798,8 +7824,77 @@ async function openMarkdownPreview({ data }) {
     html: openLinksInNewTab(marked.parse(renderSource, { breaks: true })),
     loading: false,
     error: null,
+    agentId,
+    nodeId,
+    baseDir,
   }
   // 弹窗 DOM 挂载后渲染 mermaid/dot 图表（与会话消息一致）
+  nextTick(() => {
+    const el = document.querySelector('.md-preview-content')
+    if (!el) return
+    if (el.querySelector('.mermaid-container[data-mermaid-source]')) {
+      renderMermaidDiagrams(el)
+    }
+    if (el.querySelector('.dot-container[data-dot-source]')) {
+      renderDotDiagrams(el)
+    }
+  })
+}
+
+// 刷新 Markdown 预览：磁盘文件可能已变更，用已保存的 path+nodeId 重新从磁盘读取，
+// 再走与 openMarkdownPreview 一致的渲染管线（本地图片内联 + marked + 图表）。
+async function refreshMarkdownPreview() {
+  const state = mdPreview.value
+  if (!state || !state.path || state.loading) return
+  const mdPath = state.path
+  const { agentId, nodeId, baseDir } = state
+  mdPreview.value = { ...state, loading: true, error: null }
+  let content
+  try {
+    const { host, port } = getGatewayAddress()
+    const response = await fetchWithAuth(
+      buildNodeHttpUrl(host, port, nodeId, 'file-content'),
+      {
+        method: 'POST',
+        body: JSON.stringify({ path: mdPath, node_id: nodeId }),
+      },
+    )
+    const result = await response.json()
+    if (!response.ok || !result.success || !result.data) {
+      const err = (result && result.error) || {}
+      throw new Error(err.message || err.code || `读取文件失败（HTTP ${response.status}）`)
+    }
+    content = result.data.content || ''
+  } catch (err) {
+    console.error('[md-preview] 刷新读取失败:', mdPath, err)
+    if (!mdPreview.value || mdPreview.value.path !== mdPath) return
+    mdPreview.value = { ...mdPreview.value, loading: false, error: err?.message || '读取文件失败' }
+    return
+  }
+
+  // 先把本地图片读成 data URL，再渲染（避免图片 404）
+  let renderSource = content
+  const { urls } = collectLocalImageUrls(content)
+  if (urls.length > 0) {
+    const replacements = new Map()
+    await Promise.all(
+      urls.map(async (url) => {
+        const dataUrl = await loadLocalImageAsDataUrl(url, baseDir, agentId, nodeId)
+        if (dataUrl) replacements.set(url, dataUrl)
+      }),
+    )
+    renderSource = replaceLocalImageUrls(content, replacements)
+  }
+
+  // 预览可能在加载期间被关闭/替换，避免旧请求覆盖新内容
+  if (!mdPreview.value || mdPreview.value.path !== mdPath) return
+  mdPreview.value = {
+    ...mdPreview.value,
+    content,
+    html: openLinksInNewTab(marked.parse(renderSource, { breaks: true })),
+    loading: false,
+    error: null,
+  }
   nextTick(() => {
     const el = document.querySelector('.md-preview-content')
     if (!el) return

@@ -2,6 +2,12 @@
   <!-- 图片预览头部操作按钮：浮动弹窗与停靠 pane 共用。
        docked 为 true 时「停靠」按钮改为「浮动」。
        图标统一为内联 SVG（24×24 viewBox，与其它操作按钮同一套线性风格）。 -->
+  <button class="icon-btn" @click="$emit('refresh')" title="重新加载（磁盘文件可能已变更）" v-if="imagePreview?.path && !imagePreview?.loading">
+    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+      <path d="M21 3v6h-6"></path>
+    </svg>
+  </button>
   <button class="icon-btn" @click="$emit('zoom-out')" title="缩小" v-if="imagePreview?.src">
     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="11" cy="11" r="7"></circle>
@@ -94,5 +100,5 @@ defineProps({
   // 是否显示「停靠」按钮（停靠态下恒显示「浮动」按钮；浮动态可按需隐藏）
   showDock: { type: Boolean, default: true },
 })
-defineEmits(['zoom-in', 'zoom-out', 'fit', 'reset', 'rotate', 'copy-image', 'export-pdf', 'dock', 'undock', 'close'])
+defineEmits(['refresh', 'zoom-in', 'zoom-out', 'fit', 'reset', 'rotate', 'copy-image', 'export-pdf', 'dock', 'undock', 'close'])
 </script>

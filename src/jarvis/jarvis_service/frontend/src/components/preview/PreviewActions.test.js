@@ -64,6 +64,25 @@ describe('MdPreviewActions', () => {
       expect(btn.text()).toBe('')
     }
   })
+
+  it('有 path 且非加载中时显示刷新按钮，点击 emit refresh', async () => {
+    const wrapper = mount(MdPreviewActions, { props: { mdPreview, docked: false, showDock: true } })
+    const refreshBtn = btnByTitle(wrapper, '重新加载（磁盘文件可能已变更）')
+    expect(refreshBtn).toBeTruthy()
+    await refreshBtn.trigger('click')
+    expect(wrapper.emitted('refresh')).toBeTruthy()
+  })
+
+  it('加载中或无 path 时不显示刷新按钮', () => {
+    const loadingWrapper = mount(MdPreviewActions, {
+      props: { mdPreview: { ...mdPreview, loading: true }, docked: false, showDock: true },
+    })
+    expect(btnByTitle(loadingWrapper, '重新加载（磁盘文件可能已变更）')).toBeFalsy()
+    const noPathWrapper = mount(MdPreviewActions, {
+      props: { mdPreview: { ...mdPreview, path: '' }, docked: false, showDock: true },
+    })
+    expect(btnByTitle(noPathWrapper, '重新加载（磁盘文件可能已变更）')).toBeFalsy()
+  })
 })
 
 describe('ImagePreviewActions', () => {
@@ -115,5 +134,24 @@ describe('ImagePreviewActions', () => {
     expect(btnByTitle(wrapper, '放大')).toBeFalsy()
     expect(btnByTitle(wrapper, '适应窗口')).toBeFalsy()
     expect(btnByTitle(wrapper, '关闭')).toBeTruthy()
+  })
+
+  it('有 path 且非加载中时显示刷新按钮，点击 emit refresh', async () => {
+    const wrapper = mount(ImagePreviewActions, { props: { imagePreview, docked: false, showDock: true } })
+    const refreshBtn = btnByTitle(wrapper, '重新加载（磁盘文件可能已变更）')
+    expect(refreshBtn).toBeTruthy()
+    await refreshBtn.trigger('click')
+    expect(wrapper.emitted('refresh')).toBeTruthy()
+  })
+
+  it('加载中或无 path 时不显示刷新按钮', () => {
+    const loadingWrapper = mount(ImagePreviewActions, {
+      props: { imagePreview: { ...imagePreview, loading: true }, docked: false, showDock: true },
+    })
+    expect(btnByTitle(loadingWrapper, '重新加载（磁盘文件可能已变更）')).toBeFalsy()
+    const noPathWrapper = mount(ImagePreviewActions, {
+      props: { imagePreview: { ...imagePreview, path: '' }, docked: false, showDock: true },
+    })
+    expect(btnByTitle(noPathWrapper, '重新加载（磁盘文件可能已变更）')).toBeFalsy()
   })
 })
