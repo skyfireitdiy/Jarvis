@@ -1,0 +1,37 @@
+---
+id: rainyun
+name: 雨云助手
+description: >-
+  雨云（RainYun）云服务器管理助手。通过雨云 API 查看云服务器列表与详情，
+  执行启动 / 关闭 / 重启，查询历史监控与机器密码。提供 rainyun CLI 命令
+  （list/show/start/stop/reboot/monitor/password）与前端侧边栏视图。
+  API key 从环境变量 RAINYUN_API_KEY 读取。
+  用户说「雨云」「rainyun」「云服务器」「RCS」「查我的服务器」「重启/关机/开机某实例」时使用。
+version: 0.1.0
+license: MIT
+logo: frontend/icon.svg
+# 内置插件标记：随 Jarvis 源码分发，不复制到 data_dir/plugins，不可卸载/升级
+builtin: true
+# --- 扩展点 ---
+rules_load_dirs:
+  - "{{plugin_dir}}/rules"
+frontend:
+  sidebar_views:
+    - id: rainyun
+      title: "雨云"
+      entry: sidebar_view.js
+      icon: frontend/icon.svg
+# --- 自定义能力清单（前端展示用）---
+capabilities:
+  - name: "雨云 CLI"
+    description: >-
+      rainyun 命令：list/show/start/stop/reboot/monitor/password，
+      管理雨云云服务器（RCS）。API key 读环境变量 RAINYUN_API_KEY。
+      CLI 随 Jarvis 安装（pyproject [project.scripts]），无需额外安装。
+  - name: "雨云侧边栏"
+    description: >-
+      工作区侧边栏「雨云」视图：浏览云服务器列表与详情，一键启动/关闭/重启，
+      查看监控与机器密码。经插件私有功能代理端点调用雨云 API。
+  - name: "雨云规则"
+    description: >-
+      rules/rainyun.md：指导 Agent 何时用 rainyun CLI、如何安全执行写操作。
