@@ -52,6 +52,7 @@
         @pane-drop-commit="(src, tgt, pos) => $emit('pane-drop-commit', src, tgt, pos)"
         @session-tab-drag-start="(id, panelId) => $emit('session-tab-drag-start', id, panelId)"
         @session-tab-drag-end="() => $emit('session-tab-drag-end')"
+        @tab-drop="(tgt, pos) => $emit('tab-drop', tgt, pos)"
         :dragSourceId="dragSourceId"
         :dropTarget="dropTarget"
         :tabDragActive="tabDragActive"
