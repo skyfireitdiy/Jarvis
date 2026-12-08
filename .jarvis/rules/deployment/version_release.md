@@ -185,6 +185,36 @@ git diff <base> HEAD
   3. 若仍无法确定，用最近一次 `Bump version` 提交作为基准
 - 若输出过大，可限制行数（如 `| head -n 500`）
 
+### 操作4.1：获取插件市场变更
+
+**执行步骤：**
+
+1. 定位插件市场本地仓库（默认 `~/.jarvis/plugin_market/plugin-market`，若不存在则跳过本操作并在 ReleaseNote 中注明"未检测到插件市场仓库"）：
+
+```bash
+ls -d ~/.jarvis/plugin_market/plugin-market 2>/dev/null
+```
+
+1. 于该仓库获取自上次发布以来之变更（插件条目新增/更新/移除）：
+
+```bash
+cd ~/.jarvis/plugin_market/plugin-market
+git log --oneline -20
+git diff <market_base> HEAD --stat
+git diff <market_base> HEAD -- plugins/
+```
+
+1. 提取变更内容：新增了哪些插件条目、更新了哪些插件描述/版本、移除了哪些插件。
+
+**注意事项：**
+
+- `<market_base>` 为市场仓库变更基准，按以下优先级确定：
+  1. 若市场仓库有 tag，用最近 tag
+  2. 否则用与 Jarvis 主仓库发布基准日期相近之提交（可用 `git log --before=<发布日期>`）
+  3. 若仍无法确定，用最近一次发布提交（如 `git log --oneline | grep -i 'release\|bump'`）
+- 插件市场变更仅作 ReleaseNote 之补充信息，**不**影响主仓库版本号计算
+- 若市场仓库不存在或无变更，则本操作产出为空，ReleaseNote 中不单列市场章节
+
 ### 操作5：学习ReleaseNote格式
 
 **执行步骤：**
