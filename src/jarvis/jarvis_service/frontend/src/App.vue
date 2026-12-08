@@ -4945,16 +4945,17 @@ function onSessionTabDragStart(paneId, panelId) {
 function onTabDragEnd() {
   tabDragInfo.value = null
 }
-// tab 落点：拖到同类 pane 上并入其 tab 列表；否则（非同类/空白）拆成新 pane。
+// tab 落点：拖到同类 pane 或空 pane 上并入；否则（非同类）拆成新 pane。
 function onTabDrop(targetPaneId, position) {
   const info = tabDragInfo.value
   onTabDragEnd()
   if (!info || !targetPaneId) return
   const { kind, sourcePaneId, payload } = info
   const target = findWorkspacePaneById(workspacePaneTree.value, targetPaneId)
-  // 同类 pane 且非源 pane 自身 → 并入；否则拆新 pane（默认分割到源 pane 右侧）
+  // 同类 pane 或空 pane 且非源 pane 自身 → 并入（空 pane 转为对应类型）；否则拆新 pane（默认分割到源 pane 右侧）
+  const targetIsEmpty = target && target.type === 'leaf' && target.view === 'empty'
   const sameKind = target && target.type === 'leaf' && target.view === (kind === 'session' ? 'session' : 'file')
-  if (sameKind && targetPaneId !== sourcePaneId) {
+  if ((sameKind || targetIsEmpty) && targetPaneId !== sourcePaneId) {
     if (moveTabToPane(sourcePaneId, targetPaneId, kind, payload)) return
   }
   // 拖回源 pane 自身：不处理

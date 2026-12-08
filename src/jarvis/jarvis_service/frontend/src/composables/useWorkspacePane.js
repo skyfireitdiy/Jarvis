@@ -1052,14 +1052,16 @@ function detachTabToNewPane(sourcePaneId, kind, payload, position = 'right') {
   })
   return newLeaf.id
 }
-// 把源 pane 的某个 tab 并入目标 pane（仅同类）。返回是否成功。
+// 把源 pane 的某个 tab 并入目标 pane（仅同类或空 pane）。返回是否成功。
 function moveTabToPane(sourcePaneId, targetPaneId, kind, payload) {
   if (!sourcePaneId || !targetPaneId || sourcePaneId === targetPaneId) return false
   const source = findWorkspacePaneById(workspacePaneTree.value, sourcePaneId)
   const target = findWorkspacePaneById(workspacePaneTree.value, targetPaneId)
   if (!source || !target) return false
-  // 源与目标都必须是同类 pane
-  if (!isSameTabPaneKind(source, kind) || !isSameTabPaneKind(target, kind)) return false
+  // 源必须是同类 pane；目标可以是同类 pane，也可以是空 pane（拖入后转为对应类型）
+  if (!isSameTabPaneKind(source, kind)) return false
+  const targetIsEmpty = target.type === 'leaf' && target.view === 'empty'
+  if (!isSameTabPaneKind(target, kind) && !targetIsEmpty) return false
   if (kind === 'session') {
     const panelId = payload.panelId
     if (!panelId) return false
@@ -1067,6 +1069,14 @@ function moveTabToPane(sourcePaneId, targetPaneId, kind, payload) {
     // 目标已承载该 panel：忽略（去重）
     if (paneSessionPanelIds(target).includes(panelId)) return false
     if (!removeTabFromPane(source, kind, payload)) return false
+    // 空 pane 转为 session pane 后再放入
+    if (targetIsEmpty) {
+      target.view = 'session'
+      target.sessionPanelIds = []
+      target.activeSessionPanelId = null
+      target.sessionPanelId = null
+      target.agentId = null
+    }
     addSessionTabToPane(target, panelId)
     activateSessionTabInPane(target, panelId)
   } else if (kind === 'file') {
@@ -1075,6 +1085,8 @@ function moveTabToPane(sourcePaneId, targetPaneId, kind, payload) {
     const paths = workspacePaneTabs().get(source.id)
     if (!paths || !paths.includes(path)) return false
     if (!removeTabFromPane(source, kind, payload)) return false
+    // 空 pane 转为 file pane 后再放入
+    if (targetIsEmpty) target.view = 'file'
     const targetPaths = workspacePaneTabs().get(target.id) || []
     if (!targetPaths.includes(path)) {
       targetPaths.push(path)

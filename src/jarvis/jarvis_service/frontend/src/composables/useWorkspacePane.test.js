@@ -1172,10 +1172,50 @@ describe('useWorkspacePane', () => {
     const rootId = api.workspacePaneTree.value.id
     api.splitWorkspacePane(rootId, 'row')
     const rightId = api.activePaneId.value
+    // 目标 right 设为 session pane（非 file 同类）→ 失败
+    api.findWorkspacePaneById(api.workspacePaneTree.value, rightId).view = 'session'
     workspacePaneTabs.set(rootId, ['/a.js'])
-    // 目标 right 是 empty pane，非 file → 失败
     expect(api.moveTabToPane(rootId, rightId, 'file', { path: '/a.js' })).toBe(false)
     expect(workspacePaneTabs.get(rootId)).toEqual(['/a.js'])
+  })
+
+  it('moveTabToPane：file tab 拖入空 pane，空 pane 转为 file 并承载该 tab', () => {
+    const { api, workspacePaneTabs, workspaceViewPanes } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    const rightId = api.activePaneId.value
+    // 分割出的新 pane 默认 empty
+    const right = api.findWorkspacePaneById(api.workspacePaneTree.value, rightId)
+    expect(right.view).toBe('empty')
+    workspacePaneTabs.set(rootId, ['/a.js'])
+    expect(api.moveTabToPane(rootId, rightId, 'file', { path: '/a.js' })).toBe(true)
+    expect(right.view).toBe('file')
+    expect(workspacePaneTabs.get(rightId)).toEqual(['/a.js'])
+    expect(workspaceViewPanes.get(rightId)).toBe('/a.js')
+    // 源 pane 无 tab → 变空
+    const source = api.findWorkspacePaneById(api.workspacePaneTree.value, rootId)
+    expect(source.view).toBe('empty')
+  })
+
+  it('moveTabToPane：session tab 拖入空 pane，空 pane 转为 session 并承载该 tab', () => {
+    const { api, panels } = makeHarness()
+    panels.value = [{ id: 'panel-1', agentId: 'agent-1' }, { id: 'panel-2', agentId: 'agent-2' }]
+    api.setActivePaneView('session', 'panel-1')
+    const source = api.workspacePaneTree.value
+    api.addSessionTabToPane(source, 'panel-2')
+    // 分割出一个空 pane 作为目标
+    api.splitWorkspacePane(source.id, 'row')
+    const rightId = api.activePaneId.value
+    const right = api.findWorkspacePaneById(api.workspacePaneTree.value, rightId)
+    expect(right.view).toBe('empty')
+    expect(api.moveTabToPane(source.id, rightId, 'session', { panelId: 'panel-2' })).toBe(true)
+    expect(right.view).toBe('session')
+    expect(right.sessionPanelIds).toEqual(['panel-2'])
+    expect(right.activeSessionPanelId).toBe('panel-2')
+    // session pane 的 agentId 字段为 null（与 setActivePaneView 一致）；标题显示由 getPanelAgent(activePanel) 推导
+    expect(right.agentId).toBeNull()
+    // 源 pane 保留 panel-1
+    expect(source.sessionPanelIds).toEqual(['panel-1'])
   })
 
   // ===== session 多 tab（Issue #287）=====
