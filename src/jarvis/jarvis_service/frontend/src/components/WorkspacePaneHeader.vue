@@ -23,7 +23,10 @@
           v-for="tab in sessionTabs"
           :key="tab.panelId"
           class="workspace-pane-session-tab"
-          :class="{ active: tab.panelId === activeSessionPanelId }"
+          :class="[
+            { active: tab.panelId === activeSessionPanelId },
+            tab.status ? `status-${tab.status}` : '',
+          ]"
           :data-tab-key="tab.panelId"
           :title="tab.label"
           draggable="true"
@@ -276,6 +279,51 @@ watch(
 .workspace-pane-session-tab-name {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 状态背景色：不打开侧边栏即可从 tab 颜色判断 Agent 状态。
+   running=绿（运行中）、waiting_*=橙（等待输入/确认）、stopped=红（已退出）。
+   左侧 3px 状态色条强化辨识；等待输入额外脉冲以吸引注意。 */
+.workspace-pane-session-tab.status-running {
+  background: rgba(63, 185, 80, 0.18);
+  box-shadow: inset 3px 0 0 #36ff7c;
+}
+
+.workspace-pane-session-tab.status-waiting_multi,
+.workspace-pane-session-tab.status-waiting_single,
+.workspace-pane-session-tab.status-waiting_confirm {
+  background: rgba(255, 133, 32, 0.22);
+  box-shadow: inset 3px 0 0 #ff8520;
+  animation: session-tab-waiting-pulse 1.6s ease-in-out infinite;
+}
+
+.workspace-pane-session-tab.status-stopped {
+  background: rgba(255, 60, 72, 0.15);
+  box-shadow: inset 3px 0 0 #ff3c48;
+  opacity: 0.85;
+}
+
+/* active 态叠加状态色：保留 accent 下边框与文字高亮，状态背景仍可见 */
+.workspace-pane-session-tab.active.status-running,
+.workspace-pane-session-tab.active.status-waiting_multi,
+.workspace-pane-session-tab.active.status-waiting_single,
+.workspace-pane-session-tab.active.status-waiting_confirm,
+.workspace-pane-session-tab.active.status-stopped {
+  color: var(--color-accent);
+  box-shadow:
+    inset 0 0 0 1px var(--color-border),
+    inset 0 -2px 0 var(--color-accent);
+}
+
+.workspace-pane-session-tab.active.status-running { background: rgba(63, 185, 80, 0.28); }
+.workspace-pane-session-tab.active.status-waiting_multi,
+.workspace-pane-session-tab.active.status-waiting_single,
+.workspace-pane-session-tab.active.status-waiting_confirm { background: rgba(255, 133, 32, 0.32); }
+.workspace-pane-session-tab.active.status-stopped { background: rgba(255, 60, 72, 0.22); }
+
+@keyframes session-tab-waiting-pulse {
+  0%, 100% { background-color: rgba(255, 133, 32, 0.22); }
+  50% { background-color: rgba(255, 133, 32, 0.4); }
 }
 
 .workspace-pane-session-tab-close {

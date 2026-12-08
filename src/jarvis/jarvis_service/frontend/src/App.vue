@@ -4881,7 +4881,12 @@ function getPaneSessionTabs(pane) {
     .map(panelId => {
       const panel = panels.value.find(p => p.id === panelId)
       const agent = panel ? getPanelAgent(panel) : null
-      return { panelId, label: agent ? (agent.name || agent.agent_id) : '会话' }
+      return {
+        panelId,
+        label: agent ? (agent.name || agent.agent_id) : '会话',
+        // 状态用于 tab 背景色：running / stopped / waiting_*（无 agent 时为 null）
+        status: agent ? getStatusClass(agent) : null,
+      }
     })
     .filter(tab => tab.panelId)
 }
