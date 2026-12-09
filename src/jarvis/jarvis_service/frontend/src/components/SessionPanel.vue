@@ -541,11 +541,25 @@ function messageTypeLabel(item) {
   if (t === 'user_input') return '用户'
   if (t === 'stream') return 'Agent'
   if (t === 'execution') return '执行'
+  if (t === 'diff') return 'Diff'
   return item.output_type || '消息'
 }
 
 // 折叠时显示的单行摘要：优先取纯文本首行，execution 无文本时给出提示
 function messagePreview(item) {
+  // DIFF 消息的 text 是 side_by_side 结构化 JSON，直接取首行只会显示一个左花括号，
+  // 这里解析出 file_path 显示文件名（解析失败则回退通用逻辑）。
+  if ((item.output_type || '').toUpperCase() === 'DIFF') {
+    try {
+      const data = JSON.parse(item.text || '{}')
+      if (data && data.file_path) {
+        const stats = (data.additions != null || data.deletions != null)
+          ? ` [+${data.additions || 0} / -${data.deletions || 0}]`
+          : ''
+        return `${data.file_path}${stats}`
+      }
+    } catch (e) { /* 回退到通用逻辑 */ }
+  }
   const raw = (item.text || '').trim()
   if (raw) {
     const firstLine = raw.split('\n').find(line => line.trim()) || raw

@@ -131,4 +131,20 @@ describe('SessionPanel 消息折叠', () => {
     expect(article.find('.message-content').isVisible()).toBe(false)
     wrapper.unmount()
   })
+
+  test('DIFF 消息折叠预览显示文件名而非 JSON 左花括号', () => {
+    const diffText = JSON.stringify({
+      file_path: 'src/foo/bar.py', additions: 3, deletions: 1, diff_type: 'side_by_side', rows: [],
+    })
+    const wrapper = mountPanel({
+      messages: [{ _stableId: 'd1', output_type: 'DIFF', text: diffText }],
+    })
+    const article = wrapper.find('article.message')
+    expect(article.classes()).toContain('message-collapsed')
+    expect(article.find('.message-type-tag').text()).toBe('Diff')
+    const preview = article.find('.message-preview').text()
+    expect(preview).toContain('src/foo/bar.py')
+    expect(preview).not.toBe('{')
+    wrapper.unmount()
+  })
 })
