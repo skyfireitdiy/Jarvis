@@ -43,6 +43,7 @@
           <div class="message-collapse-bar" @click="toggleMessage(item, index)">
             <span class="message-type-tag">{{ messageTypeLabel(item) }}</span>
             <span class="message-preview" v-show="!isExpanded(item, index)">{{ messagePreview(item) }}</span>
+            <span class="message-bar-spacer" v-show="isExpanded(item, index)"></span>
             <button class="icon-btn copy-message-btn" @click.stop="copyToClipboard(item.text, index)" title="复制到剪贴板" v-if="item.text">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
@@ -1268,6 +1269,11 @@ function getTerminalStyle(terminalContent) {
   text-overflow: ellipsis;
   font-size: 11px;
   color: var(--color-text-secondary);
+}
+
+/* 展开态：摘要隐藏时用占位元素撑开，使右侧按钮保持右对齐 */
+.message-bar-spacer {
+  flex: 1;
 }
 
 .message-collapse-btn {
