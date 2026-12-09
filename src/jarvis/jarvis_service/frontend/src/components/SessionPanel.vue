@@ -255,6 +255,8 @@ const props = defineProps({
   // 该 panel 已被编辑器主区域承载时置为 true：不渲染内嵌 xterm host，
   // 避免与编辑器内的同一 execution 终端争抢 host 元素
   suppressTerminal: { type: Boolean, default: false },
+  // 消息默认折叠（仅显示一行摘要）；关闭时消息默认展开。由设置页配置，仅存前端。
+  collapseMessagesByDefault: { type: Boolean, default: true },
 })
 
 // 是否有可展示的运行配置汇总信息（节点 / 模型组 / 代理节点 / 工作目录，Issue #200）
@@ -521,6 +523,8 @@ function isExpanded(item, index) {
   const key = messageKey(item, index)
   if (expandedKeys.value.has(key)) return true
   if (collapsedKeys.value.has(key)) return false
+  // 关闭「默认折叠」时全部默认展开
+  if (!props.collapseMessagesByDefault) return true
   // 含活跃终端 / 正在流式输出 / 等待输入时的最后一条消息默认展开，其余默认折叠
   return hasLiveTerminal(item) || isStreamingMessage(item) || (isWaitingInput() && isLastMessage(index))
 }

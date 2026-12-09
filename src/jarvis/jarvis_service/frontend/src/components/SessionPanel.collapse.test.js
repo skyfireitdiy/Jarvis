@@ -244,4 +244,21 @@ describe('SessionPanel 消息折叠', () => {
     expect(article.find('.message-content').isVisible()).toBe(false)
     wrapper.unmount()
   })
+  test('关闭「消息默认折叠」后全部消息默认展开', () => {
+    const wrapper = mountPanel({ collapseMessagesByDefault: false })
+    wrapper.findAll('article.message').forEach(article => {
+      expect(article.classes()).not.toContain('message-collapsed')
+      expect(article.find('.message-content').isVisible()).toBe(true)
+    })
+    wrapper.unmount()
+  })
+  test('关闭「消息默认折叠」后仍可手动折叠单条消息', async () => {
+    const wrapper = mountPanel({ collapseMessagesByDefault: false })
+    const first = wrapper.findAll('article.message')[0]
+    expect(first.classes()).not.toContain('message-collapsed')
+    await first.find('.message-collapse-bar').trigger('click')
+    expect(first.classes()).toContain('message-collapsed')
+    expect(first.find('.message-content').isVisible()).toBe(false)
+    wrapper.unmount()
+  })
 })

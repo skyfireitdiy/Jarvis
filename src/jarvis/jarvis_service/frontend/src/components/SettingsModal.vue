@@ -92,6 +92,20 @@
         </div>
       </div>
 
+      <!-- 消息默认折叠 -->
+      <div class="form-group">
+        <div class="toggle-wrapper">
+          <label class="toggle-switch">
+            <input type="checkbox" v-model="localCollapseMessagesByDefault" @change="handleCollapseMessagesByDefaultChange" class="toggle-input" />
+            <span class="toggle-slider"></span>
+          </label>
+          <div class="toggle-info">
+            <span class="toggle-label-text">消息默认折叠</span>
+            <span class="form-help">开启后，会话中的每条消息只显示一行摘要，点击可展开；关闭后消息默认全部展开（仅本机浏览器生效）。</span>
+          </div>
+        </div>
+      </div>
+
       <!-- 自动安装/更新浏览器扩展 -->
       <div class="form-group">
         <div class="toggle-wrapper">
@@ -286,6 +300,8 @@ const props = defineProps({
   nodeDisplayNames: { type: Object, default: () => ({}) },
   hideWorkingDir: { type: Boolean, default: false },
   autoInstallBrowserExt: { type: Boolean, default: false },
+  // 会话消息默认折叠（仅显示一行摘要），关闭时默认展开
+  collapseMessagesByDefault: { type: Boolean, default: true },
   terminalName: { type: String, default: '' },
   daemonPort: { type: String, default: '' },
   // 工作区壁纸 URL（网关 /uploads/wallpaper/... 相对路径，空串表示未设置）
@@ -308,6 +324,8 @@ const emit = defineEmits([
   'saveHideWorkingDirSetting',
   'update:autoInstallBrowserExt',
   'saveAutoInstallBrowserExtSetting',
+  'update:collapseMessagesByDefault',
+  'saveCollapseMessagesByDefaultSetting',
   'update:terminalName',
   'saveTerminalNameSetting',
   'update:daemonPort',
@@ -323,6 +341,7 @@ const localNotifyOnExit = ref(props.notifyOnExit)
 const localNotifyOnInput = ref(props.notifyOnInput)
 const localHideWorkingDir = ref(props.hideWorkingDir)
 const localAutoInstallBrowserExt = ref(props.autoInstallBrowserExt)
+const localCollapseMessagesByDefault = ref(props.collapseMessagesByDefault)
 const localTerminalName = ref(props.terminalName)
 const localDaemonPort = ref(props.daemonPort)
 // 壁纸：预览用绝对 URL（相对路径需拼网关地址），上传中标记
@@ -636,6 +655,9 @@ watch(() => props.hideWorkingDir, (newVal) => {
 watch(() => props.autoInstallBrowserExt, (newVal) => {
   localAutoInstallBrowserExt.value = newVal
 })
+watch(() => props.collapseMessagesByDefault, (newVal) => {
+  localCollapseMessagesByDefault.value = newVal
+})
 
 watch(() => props.terminalName, (newVal) => {
   localTerminalName.value = newVal
@@ -687,6 +709,11 @@ function handleHideWorkingDirChange() {
 function handleAutoInstallBrowserExtChange() {
   emit('update:autoInstallBrowserExt', localAutoInstallBrowserExt.value)
   emit('saveAutoInstallBrowserExtSetting', localAutoInstallBrowserExt.value)
+}
+// 消息默认折叠开关变更（父组件负责持久化到 localStorage）
+function handleCollapseMessagesByDefaultChange() {
+  emit('update:collapseMessagesByDefault', localCollapseMessagesByDefault.value)
+  emit('saveCollapseMessagesByDefaultSetting', localCollapseMessagesByDefault.value)
 }
 
 // 节点显示名输入：更新本地副本并向上同步（父组件负责持久化）

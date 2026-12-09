@@ -1066,6 +1066,7 @@
                       :is-waiting-multi-disabled="getPanelWaitingMultiDisabled(getPanePanel(pane))"
                       :has-buffered-input="getPanelHasBufferedInput(getPanePanel(pane))"
                       :agent-status="getPanelAgentStatus(getPanePanel(pane))"
+                      :collapse-messages-by-default="collapseMessagesByDefault"
                       :active="isPaneActive(pane)"
                       :confirm-data="getPanelConfirmData(getPanePanel(pane))"
                       :interaction="{ active: false }"
@@ -1427,6 +1428,7 @@
       :nodeDisplayNames="nodeDisplayNames"
       :hideWorkingDir="hideWorkingDir"
       :autoInstallBrowserExt="autoInstallBrowserExt"
+      :collapseMessagesByDefault="collapseMessagesByDefault"
       :terminalName="terminalName"
       :daemonPort="daemonPort"
       :wallpaperUrl="wallpaperUrl"
@@ -1442,6 +1444,8 @@
       @saveHideWorkingDirSetting="saveHideWorkingDirSetting"
       @update:autoInstallBrowserExt="autoInstallBrowserExt = $event"
       @saveAutoInstallBrowserExtSetting="saveAutoInstallBrowserExtSetting"
+      @update:collapseMessagesByDefault="collapseMessagesByDefault = $event"
+      @saveCollapseMessagesByDefaultSetting="saveCollapseMessagesByDefaultSetting"
       @update:terminalName="terminalName = $event"
       @saveTerminalNameSetting="saveTerminalNameSetting"
       @update:daemonPort="daemonPort = $event"
@@ -7137,6 +7141,25 @@ function saveAutoInstallBrowserExtSetting(nextValue = autoInstallBrowserExt.valu
   }
   // 开关变化后立即重新推送一次给本机 daemon（与终端名称一致的做法）
   syncTokenToDaemon(auth.value.token, window.__jarvisAuthBridge.getGateway())
+}
+// 会话消息默认折叠：开启时每条消息只显示一行摘要，关闭时默认展开（仅本机浏览器生效）
+const COLLAPSE_MESSAGES_STORAGE_KEY = 'jarvis_collapse_messages_by_default'
+function loadCollapseMessagesByDefault() {
+  try {
+    return localStorage.getItem(COLLAPSE_MESSAGES_STORAGE_KEY) !== '0'
+  } catch (error) {
+    console.warn('[SESSION] Failed to load collapse messages setting:', error)
+    return true
+  }
+}
+const collapseMessagesByDefault = ref(loadCollapseMessagesByDefault())
+function saveCollapseMessagesByDefaultSetting(nextValue = collapseMessagesByDefault.value) {
+  collapseMessagesByDefault.value = !!nextValue
+  try {
+    localStorage.setItem(COLLAPSE_MESSAGES_STORAGE_KEY, collapseMessagesByDefault.value ? '1' : '0')
+  } catch (error) {
+    console.warn('[SESSION] Failed to save collapse messages setting:', error)
+  }
 }
 // 工作目录展示：开启隐藏时返回占位符，否则返回原始目录
 const WORKING_DIR_HIDDEN_PLACEHOLDER = '••••••'
