@@ -483,7 +483,8 @@ function messageKey(item, index) {
 }
 
 // ---- 消息折叠：默认折叠，仅显示一行摘要 ----
-// 例外：含活跃 xterm 终端的执行消息默认展开（用户可能需要交互），除非被手动折叠。
+// 例外：含活跃 xterm 终端的执行消息、正在流式输出的消息默认展开，
+// 除非被手动折叠（这些内容用户需要实时查看/交互）。
 // 显式展开/折叠的 key 集合；既不在 expanded 也不在 collapsed 时按默认规则判断。
 // 用两个集合而非单一布尔，保证「全部展开」后新到消息仍按默认规则、单条可独立切换。
 const expandedKeys = ref(new Set())
@@ -498,11 +499,28 @@ function hasLiveTerminal(item) {
     && !item.terminal_content
 }
 
+// 是否正在流式输出（与模板中 stream-caret 的判定保持一致）
+function isStreamingMessage(item) {
+  return item.isStreaming === true && item.output_type === 'STREAM'
+}
+
+// 是否处于等待用户输入状态（多行/单行输入模式）
+function isWaitingInput() {
+  const status = props.agentStatus?.execution_status
+  return status === 'waiting_multi' || status === 'waiting_single'
+}
+
+// 是否为最后一条消息（进入输入模式时最后一条消息默认展开，方便查看上下文）
+function isLastMessage(index) {
+  return index === props.messages.length - 1
+}
+
 function isExpanded(item, index) {
   const key = messageKey(item, index)
   if (expandedKeys.value.has(key)) return true
   if (collapsedKeys.value.has(key)) return false
-  return hasLiveTerminal(item) // 含活跃终端默认展开，其余默认折叠
+  // 含活跃终端 / 正在流式输出 / 等待输入时的最后一条消息默认展开，其余默认折叠
+  return hasLiveTerminal(item) || isStreamingMessage(item) || (isWaitingInput() && isLastMessage(index))
 }
 
 function toggleMessage(item, index) {

@@ -147,4 +147,97 @@ describe('SessionPanel 消息折叠', () => {
     expect(preview).not.toBe('{')
     wrapper.unmount()
   })
+
+  test('正在流式输出的 STREAM 消息默认展开', () => {
+    const wrapper = mountPanel({
+      messages: [{ _stableId: 's1', output_type: 'STREAM', text: '流式内容', isStreaming: true }],
+    })
+    const article = wrapper.find('article.message')
+    expect(article.classes()).not.toContain('message-collapsed')
+    expect(article.find('.message-content').isVisible()).toBe(true)
+    wrapper.unmount()
+  })
+
+  test('非流式（已结束）的 STREAM 消息仍默认折叠', () => {
+    const wrapper = mountPanel({
+      messages: [{ _stableId: 's2', output_type: 'STREAM', text: '已完成内容', isStreaming: false }],
+    })
+    const article = wrapper.find('article.message')
+    expect(article.classes()).toContain('message-collapsed')
+    wrapper.unmount()
+  })
+
+  test('正在流式输出的消息可被手动折叠', async () => {
+    const wrapper = mountPanel({
+      messages: [{ _stableId: 's3', output_type: 'STREAM', text: '流式内容', isStreaming: true }],
+    })
+    const article = wrapper.find('article.message')
+    expect(article.classes()).not.toContain('message-collapsed')
+    await article.find('.message-collapse-bar').trigger('click')
+    expect(article.classes()).toContain('message-collapsed')
+    expect(article.find('.message-content').isVisible()).toBe(false)
+    wrapper.unmount()
+  })
+
+  test('全部折叠对流式输出消息同样生效', async () => {
+    const wrapper = mountPanel({
+      messages: [{ _stableId: 's4', output_type: 'STREAM', text: '流式内容', isStreaming: true }],
+    })
+    const article = wrapper.find('article.message')
+    expect(article.classes()).not.toContain('message-collapsed')
+    await wrapper.findAll('.session-collapse-all-btn')[1].trigger('click') // 全部折叠
+    expect(article.classes()).toContain('message-collapsed')
+    expect(article.find('.message-content').isVisible()).toBe(false)
+    wrapper.unmount()
+  })
+
+  test('进入输入模式（waiting_multi）时最后一条消息默认展开', () => {
+    const wrapper = mountPanel({
+      agentStatus: { execution_status: 'waiting_multi' },
+      messages: [
+        { _stableId: 'w1', output_type: 'user_input', text: '第一行' },
+        { _stableId: 'w2', output_type: 'STREAM', text: '最后一条' },
+      ],
+    })
+    const articles = wrapper.findAll('article.message')
+    // 非最后一条仍默认折叠
+    expect(articles[0].classes()).toContain('message-collapsed')
+    // 最后一条默认展开
+    expect(articles[1].classes()).not.toContain('message-collapsed')
+    expect(articles[1].find('.message-content').isVisible()).toBe(true)
+    wrapper.unmount()
+  })
+
+  test('进入输入模式（waiting_single）时最后一条消息默认展开', () => {
+    const wrapper = mountPanel({
+      agentStatus: { execution_status: 'waiting_single' },
+      messages: [{ _stableId: 'w3', output_type: 'STREAM', text: '最后一条' }],
+    })
+    const article = wrapper.find('article.message')
+    expect(article.classes()).not.toContain('message-collapsed')
+    wrapper.unmount()
+  })
+
+  test('非等待输入状态时最后一条消息仍默认折叠', () => {
+    const wrapper = mountPanel({
+      agentStatus: { execution_status: 'running' },
+      messages: [{ _stableId: 'w4', output_type: 'STREAM', text: '最后一条' }],
+    })
+    const article = wrapper.find('article.message')
+    expect(article.classes()).toContain('message-collapsed')
+    wrapper.unmount()
+  })
+
+  test('等待输入时最后一条消息可被手动折叠', async () => {
+    const wrapper = mountPanel({
+      agentStatus: { execution_status: 'waiting_multi' },
+      messages: [{ _stableId: 'w5', output_type: 'STREAM', text: '最后一条' }],
+    })
+    const article = wrapper.find('article.message')
+    expect(article.classes()).not.toContain('message-collapsed')
+    await article.find('.message-collapse-bar').trigger('click')
+    expect(article.classes()).toContain('message-collapsed')
+    expect(article.find('.message-content').isVisible()).toBe(false)
+    wrapper.unmount()
+  })
 })
