@@ -43,24 +43,24 @@
           <div class="message-collapse-bar" @click="toggleMessage(item, index)">
             <span class="message-type-tag">{{ messageTypeLabel(item) }}</span>
             <span class="message-preview">{{ messagePreview(item) }}</span>
-            <button class="message-collapse-btn" tabindex="-1" @click.stop="toggleMessage(item, index)" :title="isExpanded(item, index) ? '折叠此消息' : '展开此消息'">
-              {{ isExpanded(item, index) ? '▲' : '▼' }}
-            </button>
-          </div>
-          <div class="message-content" v-show="isExpanded(item, index)">
-            <button class="icon-btn copy-message-btn" @click="copyToClipboard(item.text, index)" title="复制到剪贴板" v-if="item.text">
+            <button class="icon-btn copy-message-btn" @click.stop="copyToClipboard(item.text, index)" title="复制到剪贴板" v-if="item.text">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
               </svg>
             </button>
-            <button class="icon-btn export-message-btn" @click="exportMessageAsImage(item, index, $event)" title="导出为图片" v-if="item.text">
+            <button class="icon-btn export-message-btn" @click.stop="exportMessageAsImage(item, index, $event)" title="导出为图片" v-if="item.text">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
                 <circle cx="8.5" cy="8.5" r="1.5"></circle>
                 <path d="M21 15l-5-5L5 21"></path>
               </svg>
             </button>
+            <button class="message-collapse-btn" tabindex="-1" @click.stop="toggleMessage(item, index)" :title="isExpanded(item, index) ? '折叠此消息' : '展开此消息'">
+              {{ isExpanded(item, index) ? '▲' : '▼' }}
+            </button>
+          </div>
+          <div class="message-content" v-show="isExpanded(item, index)">
             <div class="message-body markdown-content" v-html="item.html" @click="onMessageBodyClick"></div>
             <!-- 流式输出打字机光标（宠物缩略图） -->
             <span v-if="item.isStreaming && item.output_type === 'STREAM'" class="stream-caret" aria-hidden="true">
@@ -450,7 +450,8 @@ async function copyToClipboard(text, index) {
 async function exportMessageAsImage(item, index, event) {
   if (!item || !item.text) return
   // 从按钮所在的消息节点内定位 .message-body，避免导出到其它消息
-  const contentEl = event?.currentTarget?.closest('.message-content')?.querySelector('.message-body')
+  // （按钮已移到折叠栏，故从 article.message 向上定位）
+  const contentEl = event?.currentTarget?.closest('article.message')?.querySelector('.message-body')
   if (!contentEl) return
   const result = await exportElementAsImage(contentEl, {
     title: props.agent?.name || props.agent?.agent_id || 'Agent',
@@ -1199,10 +1200,10 @@ function getTerminalStyle(terminalContent) {
   flex: 1;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: 8px;
+  padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   background: var(--color-bg-tile);
   min-height: 0;
   /* 覆盖 .workspace-panel 继承下来的 user-select: none，使消息内容可选中、可 Ctrl+C 复制 */
@@ -1214,7 +1215,7 @@ function getTerminalStyle(terminalContent) {
   position: relative;
   background: rgba(18, 30, 50, 0.45);
   border-radius: var(--tile-radius);
-  padding: 6px 10px;
+  padding: 4px 8px;
   border: 1px solid var(--color-border-subtle);
   border-left: 2px solid var(--color-accent);
   transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
@@ -1243,17 +1244,17 @@ function getTerminalStyle(terminalContent) {
 .message-collapse-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   cursor: pointer;
   user-select: none;
-  min-height: 18px;
+  min-height: 16px;
 }
 
 .message-type-tag {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1;
-  padding: 2px 6px;
+  padding: 1px 5px;
   border-radius: 3px;
   color: var(--color-text-secondary);
   background: var(--color-bg-hover);
@@ -1265,20 +1266,20 @@ function getTerminalStyle(terminalContent) {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--color-text-secondary);
 }
 
 .message-collapse-btn {
   flex-shrink: 0;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border: none;
   border-radius: 3px;
   background: transparent;
   color: var(--color-text-secondary);
   cursor: pointer;
-  font-size: 10px;
+  font-size: 9px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1449,17 +1450,17 @@ function getTerminalStyle(terminalContent) {
 }
 
 .copy-message-btn {
-  position: absolute;
-  top: 0;
-  right: 0;
-  background: var(--color-bg-hover);
+  flex-shrink: 0;
+  background: transparent;
   border: none;
   border-radius: var(--tile-radius-xs);
-  padding: 4px 8px;
+  padding: 2px;
   color: var(--color-text-secondary);
-  opacity: 0;
-  transition: opacity 0.2s ease;
-  z-index: 10;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
 }
 
 .copy-message-btn svg {
@@ -1467,27 +1468,23 @@ function getTerminalStyle(terminalContent) {
   height: 14px;
 }
 
-.message-content:hover .copy-message-btn {
-  opacity: 1;
-}
-
 .copy-message-btn:hover {
-  background: var(--color-bg-tertiary);
+  background: var(--color-bg-hover);
   color: var(--color-text-primary);
 }
 
 .export-message-btn {
-  position: absolute;
-  top: 0;
-  right: 34px;
-  background: var(--color-bg-hover);
+  flex-shrink: 0;
+  background: transparent;
   border: none;
   border-radius: var(--tile-radius-xs);
-  padding: 4px 8px;
+  padding: 2px;
   color: var(--color-text-secondary);
-  opacity: 0;
-  transition: opacity 0.2s ease;
-  z-index: 10;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
 }
 
 .export-message-btn svg {
@@ -1495,12 +1492,8 @@ function getTerminalStyle(terminalContent) {
   height: 14px;
 }
 
-.message-content:hover .export-message-btn {
-  opacity: 1;
-}
-
 .export-message-btn:hover {
-  background: var(--color-bg-tertiary);
+  background: var(--color-bg-hover);
   color: var(--color-text-primary);
 }
 
