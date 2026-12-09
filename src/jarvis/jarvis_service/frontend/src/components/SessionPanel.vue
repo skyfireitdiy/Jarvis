@@ -30,14 +30,24 @@
         <span class="session-agent-status" :class="getStatusClass(agent)">{{ getStatusLabel(agent) }}</span>
         <!-- 操作图标已迁移至 Ctrl+P 命令面板「当前 Agent」组 -->
         <div class="session-header-actions">
+          <button class="session-collapse-all-btn" tabindex="-1" @mousedown.prevent @click.stop="expandAll" title="展开全部消息">全部展开</button>
+          <button class="session-collapse-all-btn" tabindex="-1" @mousedown.prevent @click.stop="collapseAll" title="折叠全部消息">全部折叠</button>
           <button class="session-close-panel-btn" tabindex="-1" @mousedown.prevent @click.stop="$emit('close-panel')" title="关闭面板">✕</button>
         </div>
       </div>
 
       <!-- 消息列表 -->
       <div class="messages" :ref="el => setOutputListRef(el)">
-        <article v-for="(item, index) in messages" :key="item._stableId || index" class="message" :class="`message-${item.output_type?.toLowerCase()}`">
-          <div class="message-content">
+        <article v-for="(item, index) in messages" :key="item._stableId || index" class="message" :class="[`message-${item.output_type?.toLowerCase()}`, { 'message-collapsed': !isExpanded(item, index) }]">
+          <!-- 折叠栏：类型标签 + 单行摘要 + 展开/折叠按钮（始终显示） -->
+          <div class="message-collapse-bar" @click="toggleMessage(item, index)">
+            <span class="message-type-tag">{{ messageTypeLabel(item) }}</span>
+            <span class="message-preview">{{ messagePreview(item) }}</span>
+            <button class="message-collapse-btn" tabindex="-1" @click.stop="toggleMessage(item, index)" :title="isExpanded(item, index) ? '折叠此消息' : '展开此消息'">
+              {{ isExpanded(item, index) ? '▲' : '▼' }}
+            </button>
+          </div>
+          <div class="message-content" v-show="isExpanded(item, index)">
             <button class="icon-btn copy-message-btn" @click="copyToClipboard(item.text, index)" title="复制到剪贴板" v-if="item.text">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
@@ -81,13 +91,13 @@
           </div>
           <!-- 终端嵌入：suppressTerminal 为真时（该 panel 已被编辑器主区域承载）不渲染，
                避免同一 execution 出现两个 xterm host 互相争抢导致反复销毁重建 -->
-          <div v-if="!suppressTerminal && item.output_type === 'execution' && item.execution_id && !item.is_finished && !item.terminal_content" class="terminal-wrapper">
+          <div v-if="!suppressTerminal && item.output_type === 'execution' && item.execution_id && !item.is_finished && !item.terminal_content" class="terminal-wrapper" :class="{ 'message-hidden': !isExpanded(item, index) }">
             <div :ref="el => setTerminalRef(item.execution_id, el, item.agent_id)" class="terminal-host"></div>
           </div>
           <!-- 终端内容（历史记录）：仅在没有 xterm 实例时渲染（已结束，或运行中但 terminal_content 已落盘），
                避免与上方 xterm 分支同时显示；terminal_content 缺失时回退用 execution_chunks 拼接，
                避免刷新后落盘数据不完整导致整块不渲染 -->
-          <div v-if="item.output_type === 'execution' && showTerminalHistory(item)" class="terminal-history" :style="getTerminalStyle(getTerminalHistoryText(item))">
+          <div v-if="item.output_type === 'execution' && showTerminalHistory(item)" class="terminal-history" :class="{ 'message-hidden': !isExpanded(item, index) }" :style="getTerminalStyle(getTerminalHistoryText(item))">
             <div class="terminal-history-header">Terminal Output ({{ item.execution_id }})</div>
             <pre class="terminal-history-content">{{ getTerminalHistoryText(item) }}</pre>
           </div>
@@ -470,6 +480,69 @@ const speakingKey = ref(null)
 
 function messageKey(item, index) {
   return item._stableId != null ? String(item._stableId) : `idx-${index}`
+}
+
+// ---- 消息折叠：默认全部折叠，仅显示一行摘要 ----
+// 显式展开/折叠的 key 集合；既不在 expanded 也不在 collapsed 时视为默认折叠。
+// 用两个集合而非单一布尔，保证「全部展开」后新到消息仍默认折叠、单条可独立切换。
+const expandedKeys = ref(new Set())
+const collapsedKeys = ref(new Set())
+
+function isExpanded(item, index) {
+  const key = messageKey(item, index)
+  if (expandedKeys.value.has(key)) return true
+  if (collapsedKeys.value.has(key)) return false
+  return false // 默认折叠
+}
+
+function toggleMessage(item, index) {
+  const key = messageKey(item, index)
+  const next = !isExpanded(item, index)
+  const exp = new Set(expandedKeys.value)
+  const col = new Set(collapsedKeys.value)
+  if (next) {
+    exp.add(key)
+    col.delete(key)
+  } else {
+    col.add(key)
+    exp.delete(key)
+  }
+  expandedKeys.value = exp
+  collapsedKeys.value = col
+}
+
+function expandAll() {
+  const exp = new Set()
+  props.messages.forEach((item, index) => exp.add(messageKey(item, index)))
+  expandedKeys.value = exp
+  collapsedKeys.value = new Set()
+}
+
+function collapseAll() {
+  const col = new Set()
+  props.messages.forEach((item, index) => col.add(messageKey(item, index)))
+  collapsedKeys.value = col
+  expandedKeys.value = new Set()
+}
+
+// 折叠栏类型标签
+function messageTypeLabel(item) {
+  const t = (item.output_type || '').toLowerCase()
+  if (t === 'user_input') return '用户'
+  if (t === 'stream') return 'Agent'
+  if (t === 'execution') return '执行'
+  return item.output_type || '消息'
+}
+
+// 折叠时显示的单行摘要：优先取纯文本首行，execution 无文本时给出提示
+function messagePreview(item) {
+  const raw = (item.text || '').trim()
+  if (raw) {
+    const firstLine = raw.split('\n').find(line => line.trim()) || raw
+    return firstLine.length > 120 ? firstLine.slice(0, 120) + '…' : firstLine
+  }
+  if (item.output_type === 'execution') return item.execution_id ? `终端输出 ${item.execution_id}` : '终端输出'
+  return ''
 }
 
 function isSpeaking(item) {
@@ -1122,6 +1195,83 @@ function getTerminalStyle(terminalContent) {
 
 .message-content {
   position: relative;
+}
+
+/* 折叠栏：类型标签 + 单行摘要 + 展开/折叠按钮 */
+.message-collapse-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+  min-height: 18px;
+}
+
+.message-type-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 3px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-hover);
+}
+
+.message-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.message-collapse-btn {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.message-collapse-btn:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+/* 折叠态：仅保留折叠栏，隐藏正文与终端 */
+.message-collapsed .message-preview {
+  color: var(--color-text-primary);
+}
+
+.message-hidden {
+  display: none !important;
+}
+
+.session-collapse-all-btn {
+  height: 20px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 11px;
+  transition: all 0.15s ease;
+}
+
+.session-collapse-all-btn:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 
 .message-body {

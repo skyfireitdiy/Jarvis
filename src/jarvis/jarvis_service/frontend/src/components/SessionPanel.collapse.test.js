@@ -1,0 +1,97 @@
+// SessionPanel 消息折叠测试（vitest + @vue/test-utils + jsdom）。
+//
+// 覆盖点：
+// - 默认折叠：每条消息只显示折叠栏，正文隐藏；
+// - 单条展开/折叠切换；
+// - 顶部「全部展开 / 全部折叠」按钮；
+// - 折叠栏显示类型标签与单行摘要。
+import { describe, test, expect } from 'vitest'
+import { mount } from '@vue/test-utils'
+import SessionPanel from './SessionPanel.vue'
+
+const MESSAGES = [
+  { _stableId: 'm1', output_type: 'user_input', text: '你好\n第二行内容' },
+  { _stableId: 'm2', output_type: 'STREAM', text: 'Agent 回复的第一行\n更多内容' },
+]
+
+function mountPanel(overrides = {}) {
+  return mount(SessionPanel, {
+    props: {
+      agent: { agent_id: 'a1', name: 'A1', working_dir: '/work/a' },
+      messages: MESSAGES,
+      embedded: true,
+      active: true,
+      ...overrides,
+    },
+    attachTo: document.body,
+  })
+}
+
+describe('SessionPanel 消息折叠', () => {
+  test('默认全部折叠，正文不显示', () => {
+    const wrapper = mountPanel()
+    const articles = wrapper.findAll('article.message')
+    expect(articles).toHaveLength(2)
+    articles.forEach(article => {
+      expect(article.classes()).toContain('message-collapsed')
+      // 正文容器存在但被 v-show 隐藏
+      const content = article.find('.message-content')
+      expect(content.exists()).toBe(true)
+      expect(content.isVisible()).toBe(false)
+    })
+    wrapper.unmount()
+  })
+
+  test('折叠栏显示类型标签与首行摘要', () => {
+    const wrapper = mountPanel()
+    const tags = wrapper.findAll('.message-type-tag').map(t => t.text())
+    expect(tags).toEqual(['用户', 'Agent'])
+    const previews = wrapper.findAll('.message-preview').map(p => p.text())
+    expect(previews[0]).toBe('你好')
+    expect(previews[1]).toBe('Agent 回复的第一行')
+    wrapper.unmount()
+  })
+
+  test('点击折叠栏展开单条消息，再次点击折叠', async () => {
+    const wrapper = mountPanel()
+    const first = wrapper.findAll('article.message')[0]
+    await first.find('.message-collapse-bar').trigger('click')
+    expect(first.classes()).not.toContain('message-collapsed')
+    expect(first.find('.message-content').isVisible()).toBe(true)
+
+    await first.find('.message-collapse-bar').trigger('click')
+    expect(first.classes()).toContain('message-collapsed')
+    expect(first.find('.message-content').isVisible()).toBe(false)
+    wrapper.unmount()
+  })
+
+  test('全部展开 / 全部折叠按钮生效', async () => {
+    const wrapper = mountPanel()
+    const buttons = wrapper.findAll('.session-collapse-all-btn')
+    expect(buttons).toHaveLength(2)
+
+    await buttons[0].trigger('click') // 全部展开
+    wrapper.findAll('article.message').forEach(a => {
+      expect(a.classes()).not.toContain('message-collapsed')
+      expect(a.find('.message-content').isVisible()).toBe(true)
+    })
+
+    await buttons[1].trigger('click') // 全部折叠
+    wrapper.findAll('article.message').forEach(a => {
+      expect(a.classes()).toContain('message-collapsed')
+      expect(a.find('.message-content').isVisible()).toBe(false)
+    })
+    wrapper.unmount()
+  })
+
+  test('全部展开后新到消息仍默认折叠', async () => {
+    const wrapper = mountPanel()
+    await wrapper.findAll('.session-collapse-all-btn')[0].trigger('click')
+    await wrapper.setProps({
+      messages: [...MESSAGES, { _stableId: 'm3', output_type: 'STREAM', text: '新消息' }],
+    })
+    const articles = wrapper.findAll('article.message')
+    expect(articles[2].classes()).toContain('message-collapsed')
+    wrapper.unmount()
+  })
+})
