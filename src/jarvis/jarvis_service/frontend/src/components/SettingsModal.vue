@@ -809,7 +809,7 @@ async function changePassword() {
   background: rgba(9, 16, 28, 0.86);
   border: 1px solid var(--color-border-subtle);
   border-radius: 14px;
-  padding: 28px;
+  padding: 20px 22px;
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(32, 200, 255, 0.06),
     inset 0 1px 0 rgba(255, 255, 255, 0.04);
   backdrop-filter: blur(14px);
@@ -818,8 +818,8 @@ async function changePassword() {
 
 /* ========== Form Group 样式（从 App.vue 全局样式迁移） ========== */
 .form-group {
-  margin-bottom: 16px;
-  padding: 16px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
   background: var(--color-bg-secondary);
   border: none;
   border-radius: var(--tile-radius-sm);
@@ -837,7 +837,7 @@ async function changePassword() {
 
 .form-group label {
   display: block;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   font-size: 13px;
   font-weight: 600;
   color: var(--color-text-secondary);
@@ -893,8 +893,8 @@ async function changePassword() {
   display: flex !important;
   align-items: center !important;
   justify-content: flex-start;
-  gap: 16px;
-  padding: 16px 20px;
+  gap: 12px;
+  padding: 8px 10px;
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -1035,8 +1035,8 @@ async function changePassword() {
 
 /* ========== SettingsModal 特有样式 ========== */
 .settings-modal {
-  max-width: 640px;
-  max-height: 80vh;
+  max-width: 720px;
+  max-height: 86vh;
   overflow-y: auto;
 }
 
@@ -1052,8 +1052,8 @@ async function changePassword() {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 20px;
-  padding: 10px 14px;
+  margin-bottom: 14px;
+  padding: 8px 12px;
   border-left: 2px solid var(--color-accent);
   border-radius: 10px;
   background: linear-gradient(160deg, rgba(32, 200, 255, 0.10) 0%, transparent 46%),
@@ -1093,7 +1093,7 @@ async function changePassword() {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
-  margin-top: 24px;
+  margin-top: 16px;
 }
 
 .danger-btn {
