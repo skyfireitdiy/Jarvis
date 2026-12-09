@@ -831,8 +831,13 @@ function bindWorkspaceViewEvents(view) {
     if (!path) return
     const tab = getWorkspaceTabByPath(path)
     if (!tab) return
-    tab.content = model.getValue()
-    tab.isDirty = tab.content !== tab.originalContent
+    const value = model.getValue()
+    tab.content = value
+    tab.isDirty = value !== tab.originalContent
+    // 同步到 editorModels：保存时优先取 modelData.content（见 saveWorkspaceTab），
+    // 若不同步会导致保存写回打开时的旧内容，表现为「提示保存成功但文件未变」。
+    const modelData = editorModels.get(path)
+    if (modelData) modelData.content = value
   })
   // 记录光标位置（供 Ctrl+Alt+←/→ 后退/前进导航）：
   // 连续移动（同文件、短时间）合并为一条，跳转（跨文件/间隔）新增记录。

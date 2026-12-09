@@ -644,4 +644,62 @@ describe('useWorkspaceEditor', () => {
       expect(mocks.fetchWithAuth).toHaveBeenCalledTimes(1)
     })
   })
+
+  // 回归：编辑器内容变更后必须同步到 editorModels，否则保存会写回打开时的旧内容，
+  // 表现为「提示保存成功但文件未变」。
+  describe('编辑内容同步到 editorModels（保存正确性回归）', () => {
+    // 构造一个可捕获 onDidChangeModelContent 回调、并让 getModel 返回指定 model 的 view
+    function makeView(path, getValue) {
+      const model = { __jarvisPath: path, getValue }
+      let changeCb = null
+      const view = {
+        getModel: () => model,
+        onDidFocusEditorText: vi.fn(),
+        onDidChangeModelContent: vi.fn((cb) => { changeCb = cb }),
+        onDidChangeCursorPosition: vi.fn(),
+        addAction: vi.fn(),
+      }
+      return { view, triggerChange: () => changeCb({}) }
+    }
+
+    it('onDidChangeModelContent 触发后同步 modelData.content', () => {
+      const { api, refs } = makeHarness()
+      const path = '/abs/file.py'
+      refs.workspaceTabs.value = [{ path, content: 'old', originalContent: 'old', isDirty: false }]
+      refs.editorModels.set(path, { model: null, content: 'old', language: 'python' })
+
+      const { view, triggerChange } = makeView(path, () => 'new content')
+      api.bindWorkspaceViewEvents(view)
+      triggerChange()
+
+      expect(refs.editorModels.get(path).content).toBe('new content')
+      expect(refs.workspaceTabs.value[0].content).toBe('new content')
+      expect(refs.workspaceTabs.value[0].isDirty).toBe(true)
+    })
+
+    it('保存时写入的是编辑后的最新内容而非旧内容', async () => {
+      const { api, refs, mocks } = makeHarness()
+      const path = '/abs/file.py'
+      refs.workspaceTabs.value = [{ path, content: 'old', originalContent: 'old', isDirty: false }]
+      refs.activeWorkspaceTabPath.value = path
+      refs.editorModels.set(path, { model: null, content: 'old', language: 'python' })
+
+      const { view, triggerChange } = makeView(path, () => 'new content')
+      api.bindWorkspaceViewEvents(view)
+      triggerChange()
+
+      mocks.fetchWithAuth.mockImplementation(async (url) => {
+        if (String(url).includes('file-write')) {
+          return { ok: true, json: async () => ({ success: true, data: {} }) }
+        }
+        return { ok: true, json: async () => ({ success: true, data: { mtime_ns: 1, size: 1 } }) }
+      })
+      await api.saveActiveWorkspaceTab()
+
+      const writeCall = mocks.fetchWithAuth.mock.calls.find(c => String(c[0]).includes('file-write'))
+      expect(writeCall).toBeTruthy()
+      const body = JSON.parse(writeCall[1].body)
+      expect(body.content).toBe('new content')
+    })
+  })
 })
