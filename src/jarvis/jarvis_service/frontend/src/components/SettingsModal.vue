@@ -1297,7 +1297,7 @@ async function changePassword() {
 .wallpaper-actions {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -1305,6 +1305,9 @@ async function changePassword() {
 .wallpaper-actions .danger-btn {
   width: auto;
   margin: 0;
+  padding: 5px 12px;
+  font-size: 12px;
+  border-radius: var(--tile-radius-xs);
 }
 
 /* 原生 file input 隐藏，由「选择图片」按钮触发 */
