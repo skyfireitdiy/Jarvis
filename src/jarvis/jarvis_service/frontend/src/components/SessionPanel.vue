@@ -14,7 +14,7 @@
         <span class="session-agent-name">{{ agent.name || agent.agent_id }}</span>
         <!-- 运行配置汇总：节点 / 模型组 / 代理节点（Issue #200） -->
         <span class="session-meta-tags" v-if="hasMetaInfo">
-          <span class="session-meta-tag" v-if="agent.node_id" title="运行节点">
+          <span class="session-meta-tag session-meta-tag-node" v-if="agent.node_id" title="运行节点">
             <span class="session-meta-label">节点</span>{{ getNodeDisplayName ? getNodeDisplayName(agent.node_id) : (agent.node_id || '') }}
           </span>
           <span class="session-meta-tag session-meta-tag-model" v-if="agent.llm_group" title="模型组">
@@ -30,41 +30,128 @@
         <span class="session-agent-status" :class="getStatusClass(agent)">{{ getStatusLabel(agent) }}</span>
         <!-- 操作图标已迁移至 Ctrl+P 命令面板「当前 Agent」组 -->
         <div class="session-header-actions">
-          <button class="session-collapse-all-btn" tabindex="-1" @mousedown.prevent @click.stop="expandAll" title="展开全部消息">全部展开</button>
-          <button class="session-collapse-all-btn" tabindex="-1" @mousedown.prevent @click.stop="collapseAll" title="折叠全部消息">全部折叠</button>
+          <button class="session-collapse-all-btn" tabindex="-1" @mousedown.prevent @click.stop="expandAll" title="展开全部消息" aria-label="展开全部消息">
+            <svg class="collapse-all-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7 15l5 5 5-5"></path>
+              <path d="M7 9l5-5 5 5"></path>
+            </svg>
+            <span class="collapse-all-label">全部展开</span>
+          </button>
+          <button class="session-collapse-all-btn" tabindex="-1" @mousedown.prevent @click.stop="collapseAll" title="折叠全部消息" aria-label="折叠全部消息">
+            <svg class="collapse-all-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7 20l5-5 5 5"></path>
+              <path d="M7 4l5 5 5-5"></path>
+            </svg>
+            <span class="collapse-all-label">全部折叠</span>
+          </button>
           <button class="session-close-panel-btn" tabindex="-1" @mousedown.prevent @click.stop="$emit('close-panel')" title="关闭面板">✕</button>
+        </div>
+      </div>
+
+      <!-- 消息过滤栏（纯前端）：类型 / 关键词（支持通配符 * ?）/ 时间范围，多条件组合 -->
+      <div class="message-filter-bar">
+        <button
+          class="message-filter-toggle"
+          :class="{ 'has-filter': filterActive }"
+          tabindex="-1"
+          @mousedown.prevent
+          @click.stop="filterPanelOpen = !filterPanelOpen"
+          :title="filterActive ? '过滤已生效，点击编辑' : '过滤消息'"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+          </svg>
+          <span class="message-filter-toggle-label">过滤</span>
+          <span class="message-filter-count" v-if="filterActive">{{ filteredMessages.length }}/{{ messages.length }}</span>
+        </button>
+        <button
+          v-if="filterActive"
+          class="message-filter-clear"
+          tabindex="-1"
+          @mousedown.prevent
+          @click.stop="resetFilter"
+          title="清除过滤条件"
+        >清除</button>
+        <button
+          class="message-filter-export"
+          tabindex="-1"
+          @mousedown.prevent
+          @click.stop="exportMarkdown"
+          :title="filterActive ? '导出过滤后的消息为 Markdown' : '导出全部消息为 Markdown'"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>导出 MD</span>
+        </button>
+      </div>
+      <div class="message-filter-panel" v-if="filterPanelOpen">
+        <div class="message-filter-row">
+          <label class="message-filter-label">类型</label>
+          <div class="message-filter-types">
+            <label v-for="opt in filterTypeOptions" :key="opt.value" class="message-filter-type-chip" :class="{ 'checked': filterTypes.includes(opt.value) }">
+              <input type="checkbox" :value="opt.value" v-model="filterTypes" />
+              <span>{{ opt.label }}</span>
+            </label>
+          </div>
+        </div>
+        <div class="message-filter-row">
+          <label class="message-filter-label">关键词</label>
+          <input
+            class="message-filter-input"
+            type="text"
+            v-model="filterKeyword"
+            placeholder="支持通配符 * 和 ?，如 error*、*timeout*"
+            @keydown.enter.stop
+          />
+        </div>
+        <div class="message-filter-row">
+          <label class="message-filter-label">时间</label>
+          <div class="message-filter-time">
+            <input class="message-filter-input" type="datetime-local" v-model="filterTimeFrom" title="起始时间" />
+            <span class="message-filter-time-sep">~</span>
+            <input class="message-filter-input" type="datetime-local" v-model="filterTimeTo" title="结束时间" />
+          </div>
+        </div>
+        <div class="message-filter-actions">
+          <span class="message-filter-hint">多条件同时生效（AND）</span>
+          <button class="message-filter-reset" tabindex="-1" @mousedown.prevent @click.stop="resetFilter">重置</button>
+          <button class="message-filter-apply" tabindex="-1" @mousedown.prevent @click.stop="filterPanelOpen = false">完成</button>
         </div>
       </div>
 
       <!-- 消息列表 -->
       <div class="messages" :ref="el => setOutputListRef(el)">
-        <article v-for="(item, index) in messages" :key="item._stableId || index" class="message" :class="[`message-${item.output_type?.toLowerCase()}`, { 'message-collapsed': !isExpanded(item, index) }]">
+        <div v-if="filterActive && filteredMessages.length === 0" class="message-filter-empty">没有符合过滤条件的消息</div>
+        <article v-for="entry in displayMessages" :key="entry.item._stableId || entry.index" class="message" :class="[`message-${entry.item.output_type?.toLowerCase()}`, { 'message-collapsed': !isExpanded(entry.item, entry.index) }]">
           <!-- 折叠栏：类型标签 + 单行摘要 + 展开/折叠按钮（始终显示） -->
-          <div class="message-collapse-bar" @click="toggleMessage(item, index)">
-            <span class="message-type-tag">{{ messageTypeLabel(item) }}</span>
-            <span class="message-preview" v-show="!isExpanded(item, index)">{{ messagePreview(item) }}</span>
-            <span class="message-bar-spacer" v-show="isExpanded(item, index)"></span>
-            <button class="icon-btn copy-message-btn" @click.stop="copyToClipboard(item.text, index)" title="复制到剪贴板" v-if="item.text">
+          <div class="message-collapse-bar" @click="toggleMessage(entry.item, entry.index)">
+            <span class="message-type-tag">{{ messageTypeLabel(entry.item) }}</span>
+            <span class="message-preview" v-show="!isExpanded(entry.item, entry.index)">{{ messagePreview(entry.item) }}</span>
+            <span class="message-bar-spacer" v-show="isExpanded(entry.item, entry.index)"></span>
+            <button class="icon-btn copy-message-btn" @click.stop="copyToClipboard(entry.item.text, entry.index)" title="复制到剪贴板" v-if="entry.item.text">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
               </svg>
             </button>
-            <button class="icon-btn export-message-btn" @click.stop="exportMessageAsImage(item, index, $event)" title="导出为图片" v-if="item.text">
+            <button class="icon-btn export-message-btn" @click.stop="exportMessageAsImage(entry.item, entry.index, $event)" title="导出为图片" v-if="entry.item.text">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
                 <circle cx="8.5" cy="8.5" r="1.5"></circle>
                 <path d="M21 15l-5-5L5 21"></path>
               </svg>
             </button>
-            <button class="message-collapse-btn" tabindex="-1" @click.stop="toggleMessage(item, index)" :title="isExpanded(item, index) ? '折叠此消息' : '展开此消息'">
-              {{ isExpanded(item, index) ? '▲' : '▼' }}
+            <button class="message-collapse-btn" tabindex="-1" @click.stop="toggleMessage(entry.item, entry.index)" :title="isExpanded(entry.item, entry.index) ? '折叠此消息' : '展开此消息'">
+              {{ isExpanded(entry.item, entry.index) ? '▲' : '▼' }}
             </button>
           </div>
-          <div class="message-content" v-show="isExpanded(item, index)">
-            <div class="message-body markdown-content" v-html="item.html" @click="onMessageBodyClick"></div>
+          <div class="message-content" v-show="isExpanded(entry.item, entry.index)">
+            <div class="message-body markdown-content" v-html="entry.item.html" @click="onMessageBodyClick"></div>
             <!-- 流式输出打字机光标（宠物缩略图） -->
-            <span v-if="item.isStreaming && item.output_type === 'STREAM'" class="stream-caret" aria-hidden="true">
+            <span v-if="entry.item.isStreaming && entry.item.output_type === 'STREAM'" class="stream-caret" aria-hidden="true">
               <span class="stream-caret-pet">
                 <span class="stream-caret-ear l"></span>
                 <span class="stream-caret-ear r"></span>
@@ -72,35 +159,35 @@
                 <span class="stream-caret-eye r"></span>
               </span>
             </span>
-            <div class="message-meta" v-if="item.agent_name || item.timestamp || item.non_interactive || item.agent_list">
-              <span class="message-agent" v-if="item.agent_name">{{ item.agent_name }}</span>
-              <span class="message-separator" v-if="item.agent_name && item.agent_list"> · </span>
-              <span class="message-agent-list" v-if="item.agent_list" title="当前进程内的 Agent 链">{{ item.agent_list }}</span>
-              <span class="message-separator" v-if="(item.agent_name || item.agent_list) && item.timestamp"> · </span>
-              <span class="message-time" v-if="item.timestamp">{{ formatMessageTime(item.timestamp) }}</span>
-              <span class="message-separator" v-if="(item.agent_name || item.agent_list || item.timestamp) && (item.non_interactive !== undefined)"> · </span>
-              <span class="message-silent" v-if="item.non_interactive === true" title="静默模式" v-html="SESSION_ICONS.muted"></span>
-              <span class="message-silent" v-if="item.non_interactive === false" title="交互模式" v-html="SESSION_ICONS.speaker"></span>
+            <div class="message-meta" v-if="entry.item.agent_name || entry.item.timestamp || entry.item.non_interactive || entry.item.agent_list">
+              <span class="message-agent" v-if="entry.item.agent_name">{{ entry.item.agent_name }}</span>
+              <span class="message-separator" v-if="entry.item.agent_name && entry.item.agent_list"> · </span>
+              <span class="message-agent-list" v-if="entry.item.agent_list" title="当前进程内的 Agent 链">{{ entry.item.agent_list }}</span>
+              <span class="message-separator" v-if="(entry.item.agent_name || entry.item.agent_list) && entry.item.timestamp"> · </span>
+              <span class="message-time" v-if="entry.item.timestamp">{{ formatMessageTime(entry.item.timestamp) }}</span>
+              <span class="message-separator" v-if="(entry.item.agent_name || entry.item.agent_list || entry.item.timestamp) && (entry.item.non_interactive !== undefined)"> · </span>
+              <span class="message-silent" v-if="entry.item.non_interactive === true" title="静默模式" v-html="SESSION_ICONS.muted"></span>
+              <span class="message-silent" v-if="entry.item.non_interactive === false" title="交互模式" v-html="SESSION_ICONS.speaker"></span>
               <button
-                v-if="ttsSupported && item.text"
+                v-if="ttsSupported && entry.item.text"
                 class="message-speak-btn"
-                :class="{ 'speaking': isSpeaking(item) }"
-                @click.stop="toggleSpeak(item)"
-                :title="isSpeaking(item) ? '停止朗读' : '朗读此消息'"
-              ><span v-html="isSpeaking(item) ? '⏹' : SESSION_ICONS.speaker"></span></button>
+                :class="{ 'speaking': isSpeaking(entry.item) }"
+                @click.stop="toggleSpeak(entry.item)"
+                :title="isSpeaking(entry.item) ? '停止朗读' : '朗读此消息'"
+              ><span v-html="isSpeaking(entry.item) ? '⏹' : SESSION_ICONS.speaker"></span></button>
             </div>
           </div>
           <!-- 终端嵌入：suppressTerminal 为真时（该 panel 已被编辑器主区域承载）不渲染，
                避免同一 execution 出现两个 xterm host 互相争抢导致反复销毁重建 -->
-          <div v-if="!suppressTerminal && item.output_type === 'execution' && item.execution_id && !item.is_finished && !item.terminal_content" class="terminal-wrapper" :class="{ 'message-hidden': !isExpanded(item, index) }">
-            <div :ref="el => setTerminalRef(item.execution_id, el, item.agent_id)" class="terminal-host"></div>
+          <div v-if="!suppressTerminal && entry.item.output_type === 'execution' && entry.item.execution_id && !entry.item.is_finished && !entry.item.terminal_content" class="terminal-wrapper" :class="{ 'message-hidden': !isExpanded(entry.item, entry.index) }">
+            <div :ref="el => setTerminalRef(entry.item.execution_id, el, entry.item.agent_id)" class="terminal-host"></div>
           </div>
           <!-- 终端内容（历史记录）：仅在没有 xterm 实例时渲染（已结束，或运行中但 terminal_content 已落盘），
                避免与上方 xterm 分支同时显示；terminal_content 缺失时回退用 execution_chunks 拼接，
                避免刷新后落盘数据不完整导致整块不渲染 -->
-          <div v-if="item.output_type === 'execution' && showTerminalHistory(item)" class="terminal-history" :class="{ 'message-hidden': !isExpanded(item, index) }" :style="getTerminalStyle(getTerminalHistoryText(item))">
-            <div class="terminal-history-header">Terminal Output ({{ item.execution_id }})</div>
-            <pre class="terminal-history-content">{{ getTerminalHistoryText(item) }}</pre>
+          <div v-if="entry.item.output_type === 'execution' && showTerminalHistory(entry.item)" class="terminal-history" :class="{ 'message-hidden': !isExpanded(entry.item, entry.index) }" :style="getTerminalStyle(getTerminalHistoryText(entry.item))">
+            <div class="terminal-history-header">Terminal Output ({{ entry.item.execution_id }})</div>
+            <pre class="terminal-history-content">{{ getTerminalHistoryText(entry.item) }}</pre>
           </div>
         </article>
       </div>
@@ -222,8 +309,9 @@
 </template>
 
 <script setup>
-import { ref, computed, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { exportElementAsImage } from '../utils/exportImage.js'
+import { exportMessagesAsMarkdown } from '../utils/exportMarkdown.js'
 // 自绘 16x16 stroke 线性 SVG 图标（currentColor 继承主题色），与全局风格一致
 const SESSION_ICONS = {
   muted: '<svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.5v3h2.5L9 13V3L5 6.5z"/><path d="M11 6.5 13.5 9M13.5 6.5 11 9"/></svg>',
@@ -557,6 +645,178 @@ function collapseAll() {
   props.messages.forEach((item, index) => col.add(messageKey(item, index)))
   collapsedKeys.value = col
   expandedKeys.value = new Set()
+}
+
+// ---- 消息过滤（纯前端）：类型 / 关键词（支持通配符 * ?）/ 时间范围，多条件 AND 组合 ----
+const filterPanelOpen = ref(false)
+const filterTypes = ref([])        // 选中的 output_type 值（小写）；空数组表示不限类型
+const filterKeyword = ref('')      // 关键词，支持 * ? 通配符
+const filterTimeFrom = ref('')     // datetime-local 字符串，空表示不限
+const filterTimeTo = ref('')
+
+// output_type 中文名映射（后端 OutputType 枚举值为大写，如 SYSTEM/CODE/SUCCESS/TOOL；
+// 前端另有 STREAM/execution/user_input/diff/system 等特殊值）
+const OUTPUT_TYPE_LABELS = {
+  user_input: '用户',
+  stream: 'Agent',
+  execution: '执行',
+  diff: 'Diff',
+  system: '系统',
+  code: '代码',
+  result: '结果',
+  error: '错误',
+  info: '信息',
+  planning: '规划',
+  progress: '进度',
+  success: '成功',
+  warning: '警告',
+  debug: '调试',
+  user: '用户',
+  tool: '工具',
+  start: '开始',
+  target: '目标',
+  stop: '停止',
+  retry: '重试',
+  rollback: '回滚',
+  directory: '目录',
+  statistics: '统计',
+}
+
+// 类型选项：完全基于当前消息中实际出现的 output_type 动态生成（按出现顺序去重），
+// 避免硬编码映射与实际数据不一致（如把 Agent 回复误映射为 stream，实际是 SYSTEM 等）。
+const filterTypeOptions = computed(() => {
+  const seen = new Set()
+  const options = []
+  for (const m of props.messages) {
+    const raw = m.output_type
+    if (!raw) continue
+    const value = String(raw).toLowerCase()
+    if (seen.has(value)) continue
+    seen.add(value)
+    options.push({ value, label: OUTPUT_TYPE_LABELS[value] || raw })
+  }
+  return options
+})
+
+// 消息类型集合变化（如切换 Agent）时，清理已不存在的选中类型，避免「选了却无结果」的困惑
+watch(filterTypeOptions, (opts) => {
+  if (!filterTypes.value.length) return
+  const valid = new Set(opts.map(o => o.value))
+  const next = filterTypes.value.filter(v => valid.has(v))
+  if (next.length !== filterTypes.value.length) {
+    filterTypes.value = next
+  }
+})
+
+// 是否任一过滤条件生效
+const filterActive = computed(() => {
+  return filterTypes.value.length > 0
+    || filterKeyword.value.trim() !== ''
+    || filterTimeFrom.value !== ''
+    || filterTimeTo.value !== ''
+})
+
+// 把通配符模式（* ?）转成正则；无通配符时按子串匹配
+function matchWildcard(text, pattern) {
+  const p = pattern.trim()
+  if (!p) return true
+  const hasWildcard = p.includes('*') || p.includes('?')
+  if (!hasWildcard) {
+    return text.toLowerCase().includes(p.toLowerCase())
+  }
+  const escaped = p.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.')
+  try {
+    return new RegExp(escaped, 'i').test(text)
+  } catch (e) {
+    return text.toLowerCase().includes(p.toLowerCase())
+  }
+}
+
+// 解析消息时间戳为毫秒；支持数字、数字字符串、可被 Date 解析的字符串
+function parseMsgTime(ts) {
+  if (ts == null || ts === '') return null
+  if (typeof ts === 'number') return ts
+  const n = Number(ts)
+  if (!Number.isNaN(n) && String(ts).trim() !== '') return n
+  const d = new Date(ts)
+  return Number.isNaN(d.getTime()) ? null : d.getTime()
+}
+
+// datetime-local 字符串（本地时区）转毫秒
+function parseLocalDateTime(s) {
+  if (!s) return null
+  const d = new Date(s)
+  return Number.isNaN(d.getTime()) ? null : d.getTime()
+}
+
+// 单条消息是否通过过滤（各条件 AND）
+function matchMessage(item) {
+  // 类型
+  if (filterTypes.value.length > 0) {
+    const t = (item.output_type || '').toLowerCase()
+    if (!filterTypes.value.includes(t)) return false
+  }
+  // 关键词（匹配正文文本；DIFF 等无 text 的按空串处理）
+  const kw = filterKeyword.value.trim()
+  if (kw) {
+    const text = String(item.text || '')
+    if (!matchWildcard(text, kw)) return false
+  }
+  // 时间范围
+  const from = parseLocalDateTime(filterTimeFrom.value)
+  const to = parseLocalDateTime(filterTimeTo.value)
+  if (from != null || to != null) {
+    const t = parseMsgTime(item.timestamp)
+    if (t == null) return false
+    if (from != null && t < from) return false
+    if (to != null && t > to) return false
+  }
+  return true
+}
+
+// 过滤后的消息（保留原始索引，供折叠/展开等按 index 的逻辑使用）
+const filteredMessages = computed(() => {
+  if (!filterActive.value) return props.messages
+  return props.messages.filter(m => matchMessage(m))
+})
+
+// 渲染列表：每项携带原始索引，保证 isExpanded / isLastMessage 语义不变
+const displayMessages = computed(() => {
+  if (!filterActive.value) {
+    return props.messages.map((item, index) => ({ item, index }))
+  }
+  const result = []
+  props.messages.forEach((item, index) => {
+    if (matchMessage(item)) result.push({ item, index })
+  })
+  return result
+})
+
+function resetFilter() {
+  filterTypes.value = []
+  filterKeyword.value = ''
+  filterTimeFrom.value = ''
+  filterTimeTo.value = ''
+}
+
+// 导出当前（过滤后的）消息为 Markdown 文件
+function exportMarkdown() {
+  const list = filterActive.value ? filteredMessages.value : props.messages
+  const agentName = props.agent?.name || props.agent?.agent_id || 'agent'
+  const subtitleParts = []
+  if (filterActive.value) subtitleParts.push('已应用过滤条件')
+  const result = exportMessagesAsMarkdown(list, {
+    title: `Jarvis 会话 - ${agentName}`,
+    subtitle: subtitleParts.join(' · '),
+    filename: `jarvis-${agentName}-${Date.now()}`,
+  })
+  if (!result.ok) {
+    emit('show-toast', result.error || '导出失败', 'error')
+    return
+  }
+  emit('show-toast', filterActive.value ? '已导出过滤后的消息' : '已导出全部消息', 'success')
 }
 
 // 折叠栏类型标签
@@ -1201,6 +1461,224 @@ function getTerminalStyle(terminalContent) {
   color: var(--color-text-primary);
 }
 
+/* ---- 消息过滤栏 ---- */
+.message-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-secondary);
+}
+
+.message-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.message-filter-toggle:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.message-filter-toggle.has-filter {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+  background: rgba(32, 200, 255, 0.1);
+}
+
+.message-filter-count {
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+.message-filter-clear {
+  height: 22px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.message-filter-clear:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.message-filter-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  margin-left: auto;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.message-filter-export:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.message-filter-panel {
+  flex-shrink: 0;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--color-bg-secondary);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.message-filter-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.message-filter-label {
+  flex-shrink: 0;
+  width: 40px;
+  font-size: 11px;
+  line-height: 24px;
+  color: var(--color-text-secondary);
+}
+
+.message-filter-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.message-filter-type-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 10px;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.15s ease;
+}
+
+.message-filter-type-chip input {
+  display: none;
+}
+
+.message-filter-type-chip.checked {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+  background: rgba(32, 200, 255, 0.12);
+}
+
+.message-filter-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 3px;
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+  font-size: 12px;
+}
+
+.message-filter-input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.message-filter-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.message-filter-time-sep {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.message-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.message-filter-hint {
+  flex: 1;
+  font-size: 10px;
+  color: var(--color-text-secondary);
+  opacity: 0.75;
+}
+
+.message-filter-reset,
+.message-filter-apply {
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 3px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.message-filter-reset {
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
+}
+
+.message-filter-reset:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.message-filter-apply {
+  border: 1px solid var(--color-accent);
+  background: rgba(32, 200, 255, 0.15);
+  color: var(--color-accent);
+}
+
+.message-filter-apply:hover {
+  background: rgba(32, 200, 255, 0.25);
+}
+
+.message-filter-empty {
+  padding: 16px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  opacity: 0.8;
+}
+
 .messages {
   flex: 1;
   overflow-x: hidden;
@@ -1257,12 +1735,19 @@ function getTerminalStyle(terminalContent) {
 
 .message-type-tag {
   flex-shrink: 0;
+  /* 固定最小宽度并居中，使各消息摘要左边缘对齐（CODE/SUCCESS/TOOL 等不同长度标签宽度一致） */
+  box-sizing: border-box;
+  min-width: 52px;
+  text-align: center;
   font-size: 10px;
   line-height: 1;
   padding: 1px 5px;
   border-radius: 3px;
   color: var(--color-text-secondary);
   background: var(--color-bg-hover);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .message-preview {
@@ -1319,7 +1804,16 @@ function getTerminalStyle(terminalContent) {
   color: var(--color-text-secondary);
   cursor: pointer;
   font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
   transition: all 0.15s ease;
+}
+
+.collapse-all-icon {
+  flex-shrink: 0;
+  display: none;
 }
 
 .session-collapse-all-btn:hover {
@@ -1760,6 +2254,28 @@ function getTerminalStyle(terminalContent) {
 
   .session-header-actions {
     margin-left: auto;
+  }
+
+  /* 移动端屏幕窄：全部展开/折叠 只显示图标，隐藏文字，避免被挤压 */
+  .session-collapse-all-btn {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    gap: 0;
+  }
+
+  .session-collapse-all-btn .collapse-all-label {
+    display: none;
+  }
+
+  .session-collapse-all-btn .collapse-all-icon {
+    display: block;
+  }
+
+  /* 移动端屏幕窄：隐藏节点、模型组标签，避免标题栏被挤压 */
+  .session-meta-tag-node,
+  .session-meta-tag-model {
+    display: none;
   }
 }
 
