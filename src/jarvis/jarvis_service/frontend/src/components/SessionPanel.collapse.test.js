@@ -58,10 +58,14 @@ describe('SessionPanel 消息折叠', () => {
     await first.find('.message-collapse-bar').trigger('click')
     expect(first.classes()).not.toContain('message-collapsed')
     expect(first.find('.message-content').isVisible()).toBe(true)
+    // 展开时摘要隐藏，避免与正文重复
+    expect(first.find('.message-preview').isVisible()).toBe(false)
 
     await first.find('.message-collapse-bar').trigger('click')
     expect(first.classes()).toContain('message-collapsed')
     expect(first.find('.message-content').isVisible()).toBe(false)
+    // 折叠时摘要重新显示
+    expect(first.find('.message-preview').isVisible()).toBe(true)
     wrapper.unmount()
   })
 

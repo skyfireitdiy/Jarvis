@@ -42,7 +42,7 @@
           <!-- 折叠栏：类型标签 + 单行摘要 + 展开/折叠按钮（始终显示） -->
           <div class="message-collapse-bar" @click="toggleMessage(item, index)">
             <span class="message-type-tag">{{ messageTypeLabel(item) }}</span>
-            <span class="message-preview">{{ messagePreview(item) }}</span>
+            <span class="message-preview" v-show="!isExpanded(item, index)">{{ messagePreview(item) }}</span>
             <button class="icon-btn copy-message-btn" @click.stop="copyToClipboard(item.text, index)" title="复制到剪贴板" v-if="item.text">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
