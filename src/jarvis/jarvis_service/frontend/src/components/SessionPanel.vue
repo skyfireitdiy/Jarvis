@@ -482,17 +482,27 @@ function messageKey(item, index) {
   return item._stableId != null ? String(item._stableId) : `idx-${index}`
 }
 
-// ---- 消息折叠：默认全部折叠，仅显示一行摘要 ----
-// 显式展开/折叠的 key 集合；既不在 expanded 也不在 collapsed 时视为默认折叠。
-// 用两个集合而非单一布尔，保证「全部展开」后新到消息仍默认折叠、单条可独立切换。
+// ---- 消息折叠：默认折叠，仅显示一行摘要 ----
+// 例外：含活跃 xterm 终端的执行消息默认展开（用户可能需要交互），除非被手动折叠。
+// 显式展开/折叠的 key 集合；既不在 expanded 也不在 collapsed 时按默认规则判断。
+// 用两个集合而非单一布尔，保证「全部展开」后新到消息仍按默认规则、单条可独立切换。
 const expandedKeys = ref(new Set())
 const collapsedKeys = ref(new Set())
+
+// 是否渲染了活跃 xterm 终端（与模板中 terminal-wrapper 的渲染条件保持一致）
+function hasLiveTerminal(item) {
+  return !props.suppressTerminal
+    && item.output_type === 'execution'
+    && item.execution_id
+    && !item.is_finished
+    && !item.terminal_content
+}
 
 function isExpanded(item, index) {
   const key = messageKey(item, index)
   if (expandedKeys.value.has(key)) return true
   if (collapsedKeys.value.has(key)) return false
-  return false // 默认折叠
+  return hasLiveTerminal(item) // 含活跃终端默认展开，其余默认折叠
 }
 
 function toggleMessage(item, index) {

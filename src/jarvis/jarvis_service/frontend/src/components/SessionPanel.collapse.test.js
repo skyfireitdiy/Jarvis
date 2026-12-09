@@ -94,4 +94,41 @@ describe('SessionPanel 消息折叠', () => {
     expect(articles[2].classes()).toContain('message-collapsed')
     wrapper.unmount()
   })
+
+  test('含活跃 xterm 终端的执行消息默认展开', () => {
+    const wrapper = mountPanel({
+      messages: [
+        { _stableId: 't1', output_type: 'execution', execution_id: 'exec-1', is_finished: false, terminal_content: '' },
+      ],
+    })
+    const article = wrapper.find('article.message')
+    expect(article.classes()).not.toContain('message-collapsed')
+    expect(article.find('.message-content').isVisible()).toBe(true)
+    wrapper.unmount()
+  })
+
+  test('已结束或无活跃终端的执行消息仍默认折叠', () => {
+    const wrapper = mountPanel({
+      messages: [
+        { _stableId: 't2', output_type: 'execution', execution_id: 'exec-2', is_finished: true, terminal_content: 'done' },
+      ],
+    })
+    const article = wrapper.find('article.message')
+    expect(article.classes()).toContain('message-collapsed')
+    wrapper.unmount()
+  })
+
+  test('含活跃终端的消息可被手动折叠', async () => {
+    const wrapper = mountPanel({
+      messages: [
+        { _stableId: 't3', output_type: 'execution', execution_id: 'exec-3', is_finished: false, terminal_content: '' },
+      ],
+    })
+    const article = wrapper.find('article.message')
+    expect(article.classes()).not.toContain('message-collapsed')
+    await article.find('.message-collapse-bar').trigger('click')
+    expect(article.classes()).toContain('message-collapsed')
+    expect(article.find('.message-content').isVisible()).toBe(false)
+    wrapper.unmount()
+  })
 })
