@@ -66,6 +66,11 @@ export function useWorkspaceEditor({
   showChatPanel,
   workspaceSidebarWidth,
   workspaceSidebarResizeState,
+  workspaceSecondarySidebarWidth,
+  workspaceSecondarySidebarResizeState,
+  showWorkspaceSecondarySidebar,
+  workspaceSecondarySidebarView,
+  saveWorkspaceSecondarySidebarWidth,
   agentList: agentListGetter,
   currentAgent: currentAgentGetter,
   socket,
@@ -271,6 +276,74 @@ function stopWorkspaceSidebarResize() {
   document.removeEventListener('mousemove', onWorkspaceSidebarResize)
   document.removeEventListener('mouseup', stopWorkspaceSidebarResize)
   saveWorkspaceSidebarWidth()
+}
+// ===== 右侧副侧边栏：调宽（手柄在左边缘，向左拖变宽）=====
+function startWorkspaceSecondarySidebarResize(event) {
+  if (windowWidth.value <= 768 || !showWorkspaceSecondarySidebar.value) return
+  workspaceSecondarySidebarResizeState.value = {
+    active: true,
+    startX: event.clientX,
+    startWidth: workspaceSecondarySidebarWidth.value,
+  }
+  document.addEventListener('mousemove', onWorkspaceSecondarySidebarResize)
+  document.addEventListener('mouseup', stopWorkspaceSecondarySidebarResize)
+  event.preventDefault()
+  event.stopPropagation()
+}
+function onWorkspaceSecondarySidebarResize(event) {
+  if (!workspaceSecondarySidebarResizeState.value.active) return
+  // 手柄在左边缘：鼠标左移（clientX 变小）时副栏变宽
+  const deltaX = workspaceSecondarySidebarResizeState.value.startX - event.clientX
+  const nextWidth = workspaceSecondarySidebarResizeState.value.startWidth + deltaX
+  const maxSidebarWidth = Math.max(
+    windowWidth.value - WORKSPACE_ACTIVITY_BAR_WIDTH,
+    EDITOR_SIDEBAR_MIN_WIDTH
+  )
+  workspaceSecondarySidebarWidth.value = normalizeWorkspaceSidebarWidth(nextWidth, maxSidebarWidth)
+}
+function stopWorkspaceSecondarySidebarResize() {
+  if (!workspaceSecondarySidebarResizeState.value.active) {
+    document.removeEventListener('mousemove', onWorkspaceSecondarySidebarResize)
+    document.removeEventListener('mouseup', stopWorkspaceSecondarySidebarResize)
+    return
+  }
+  workspaceSecondarySidebarResizeState.value = {
+    active: false,
+    startX: 0,
+    startWidth: workspaceSecondarySidebarWidth.value,
+  }
+  document.removeEventListener('mousemove', onWorkspaceSecondarySidebarResize)
+  document.removeEventListener('mouseup', stopWorkspaceSecondarySidebarResize)
+  saveWorkspaceSecondarySidebarWidth()
+}
+// 打开右侧副侧边栏并切到指定内置视图（确保工作区面板已打开）。
+function openWorkspaceSecondarySidebar(view) {
+  if (!showWorkspacePanel.value) {
+    showWorkspacePanel.value = true
+    if (windowWidth.value <= 768) pushOverlayStateGetter()
+  }
+  if (view) workspaceSecondarySidebarView.value = view
+  showWorkspaceSecondarySidebar.value = true
+  if (workspaceSecondarySidebarView.value === 'files') {
+    nextTick(() => ensureWorkspaceSidebarFileTree())
+  } else if (workspaceSecondarySidebarView.value === 'git') {
+    nextTick(() => {
+      if (!gitLogLoading().value) refreshGitView()
+    })
+  } else if (workspaceSecondarySidebarView.value === 'timers') {
+    refreshManageTimers()
+  }
+}
+function closeWorkspaceSecondarySidebar() {
+  showWorkspaceSecondarySidebar.value = false
+  nextTick(() => {
+    layoutMonacoEditor()
+  })
+}
+// 把某内置视图「移到」副侧边栏：在副栏打开该视图（主栏保持不变，用户可自行关闭）。
+function moveWorkspaceSidebarViewToSecondary(view) {
+  if (!view) return
+  openWorkspaceSecondarySidebar(view)
 }
 
 // 设置焦点窗口
@@ -2639,6 +2712,10 @@ function openWorkspaceGlobalSearch(mode = 'content') {
     clearGlobalSearch,
     closeWorkspacePanel,
     closeWorkspaceSidebar,
+    closeWorkspaceSecondarySidebar,
+    moveWorkspaceSidebarViewToSecondary,
+    openWorkspaceSecondarySidebar,
+    startWorkspaceSecondarySidebarResize,
     closeWorkspaceTab,
     createWorkspaceForAgent,
     diffContainerRefs,

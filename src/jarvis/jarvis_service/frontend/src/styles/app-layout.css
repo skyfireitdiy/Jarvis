@@ -277,4 +277,13 @@
   background: transparent;
   flex-shrink: 0;
 }
+/* 右侧副侧边栏：边框在左侧，调宽手柄也在左侧（向左拖变宽） */
+.workspace-sidebar-secondary {
+  border-right: none;
+  border-left: 1px solid var(--color-border-subtle);
+}
+.workspace-sidebar-secondary-resize-handle {
+  right: auto;
+  left: -4px;
+}
 

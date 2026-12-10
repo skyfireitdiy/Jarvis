@@ -297,6 +297,51 @@ function persistWorkspaceSidebarVisible() {
 const showWorkspaceSidebar = ref(loadWorkspaceSidebarVisible())
 // 默认展示 Agent 列表（而非文件目录树）
 const workspaceSidebarView = ref(loadWorkspaceSidebarView())
+
+// ===== 右侧副侧边栏（与主侧边栏并存，可同时看 Agent 列表 + 目录树）=====
+// 副栏只承载「内置侧边栏视图」（agents/files/search/git/timers/orchestration），
+// 插件视图仍只在主侧栏渲染（usePlugins 只跟踪单个 view）。
+const WORKSPACE_SECONDARY_SIDEBAR_STORAGE_KEY = 'jarvis_workspace_secondary_sidebar_view'
+const WORKSPACE_SECONDARY_SIDEBAR_VISIBLE_STORAGE_KEY = 'jarvis_workspace_secondary_sidebar_visible'
+const SECONDARY_SIDEBAR_VIEWS = ['agents', 'files', 'search', 'git', 'timers', 'orchestration']
+function isValidSecondarySidebarView(view) {
+  return typeof view === 'string' && SECONDARY_SIDEBAR_VIEWS.includes(view)
+}
+function loadWorkspaceSecondarySidebarView() {
+  try {
+    const saved = localStorage.getItem(WORKSPACE_SECONDARY_SIDEBAR_STORAGE_KEY)
+    return isValidSecondarySidebarView(saved) ? saved : 'files'
+  } catch (e) {
+    return 'files'
+  }
+}
+function loadWorkspaceSecondarySidebarVisible() {
+  try {
+    const saved = localStorage.getItem(WORKSPACE_SECONDARY_SIDEBAR_VISIBLE_STORAGE_KEY)
+    if (saved === '0') return false
+    if (saved === '1') return true
+  } catch (e) {
+    // localStorage 不可用：回退默认
+  }
+  return false
+}
+function persistWorkspaceSecondarySidebarView() {
+  try {
+    localStorage.setItem(WORKSPACE_SECONDARY_SIDEBAR_STORAGE_KEY, workspaceSecondarySidebarView.value)
+  } catch (e) {
+    // 忽略：隐私模式 / 配额满
+  }
+}
+function persistWorkspaceSecondarySidebarVisible() {
+  try {
+    localStorage.setItem(WORKSPACE_SECONDARY_SIDEBAR_VISIBLE_STORAGE_KEY, showWorkspaceSecondarySidebar.value ? '1' : '0')
+  } catch (e) {
+    // 忽略：隐私模式 / 配额满
+  }
+}
+// 副栏默认隐藏、默认展示目录树（与主栏默认 Agent 列表互补）
+const showWorkspaceSecondarySidebar = ref(loadWorkspaceSecondarySidebarVisible())
+const workspaceSecondarySidebarView = ref(loadWorkspaceSecondarySidebarView())
 // 插件前端扩展（拆自 composable usePlugins，见下方 usePlugins 调用处）
 const {
   pluginExtensions,
@@ -2170,6 +2215,11 @@ watch([workspaceSidebarView, showWorkspaceSidebar], () => {
   persistWorkspaceSidebarView()
   persistWorkspaceSidebarVisible()
 })
+// 副侧边栏视图 / 显隐 持久化
+watch([workspaceSecondarySidebarView, showWorkspaceSecondarySidebar], () => {
+  persistWorkspaceSecondarySidebarView()
+  persistWorkspaceSecondarySidebarVisible()
+})
   return {
     EDITOR_PANEL_MIN_WIDTH,
     EDITOR_PANEL_MIN_HEIGHT,
@@ -2210,6 +2260,10 @@ watch([workspaceSidebarView, showWorkspaceSidebar], () => {
     workspaceSidebarView,
     persistWorkspaceSidebarView,
     persistWorkspaceSidebarVisible,
+    showWorkspaceSecondarySidebar,
+    workspaceSecondarySidebarView,
+    persistWorkspaceSecondarySidebarView,
+    persistWorkspaceSecondarySidebarVisible,
     workspaceMainView,
     workspacePaneTree,
     activePaneId,

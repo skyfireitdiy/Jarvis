@@ -283,6 +283,10 @@
   .workspace-sidebar-resize-handle {
     display: none;
   }
+  /* 移动端不显示右侧副侧边栏（模板已按 windowWidth>768 渲染，这里再兜底隐藏） */
+  .workspace-sidebar-secondary {
+    display: none;
+  }
   .workspace-sidebar-header {
     padding: 8px 10px;
   }

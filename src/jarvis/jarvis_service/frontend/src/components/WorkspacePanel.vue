@@ -28,6 +28,7 @@
           :title="icon.title"
           @mousedown.prevent
           @click="handleIconClick(icon)"
+          @contextmenu.prevent.stop="openIconContextMenu(icon, $event)"
         >
           <span v-if="icon.isPlugin" class="workspace-activity-plugin-icon" v-html="icon.icon"></span>
           <span v-else class="workspace-activity-inline-icon" v-html="icon.icon"></span>
@@ -109,6 +110,17 @@
         <div class="workspace-activity-customize-footer">
           <button class="workspace-activity-customize-reset" @click="resetLayout">恢复默认</button>
         </div>
+      </div>
+      <!-- 活动栏图标右键菜单：把该侧边栏视图移到右侧副侧边栏 -->
+      <div
+        v-if="iconContextMenu"
+        class="workspace-activity-context-menu"
+        :style="{ left: iconContextMenu.x + 'px', top: iconContextMenu.y + 'px' }"
+        @click.stop
+      >
+        <button class="workspace-activity-menu-item" @click="moveIconToSecondary">
+          <span class="workspace-activity-menu-label">移到右侧副侧边栏</span>
+        </button>
       </div>
       <slot name="sidebar"></slot>
       <div class="workspace-panel-content workspace-panel-content-main">
@@ -225,6 +237,7 @@ const emit = defineEmits([
   'toggleEditable',
   'setSidebarView',
   'setMainView',
+  'openSecondarySidebar',
   'openPane',
   'startResize',
   'closeSidebar',
@@ -261,10 +274,25 @@ function handleIconClick(icon) {
 function toggleHidden(id) {
   activityLayout.setHidden(id, !hiddenIds.value.has(id))
 }
-
 // 恢复默认布局
 function resetLayout() {
   reset()
+}
+
+// ---- 活动栏图标右键菜单：移到右侧副侧边栏 ----
+// 仅内置侧边栏视图（kind==='sidebar' 且非插件）可移动；插件视图仍只在主侧栏渲染。
+const iconContextMenu = ref(null) // { x, y, view }
+function openIconContextMenu(icon, event) {
+  if (!icon || icon.isPlugin) return
+  if (icon.action?.kind !== 'sidebar') return
+  showMoreMenu.value = false
+  showCustomize.value = false
+  iconContextMenu.value = { x: event.clientX, y: event.clientY, view: icon.action.view }
+}
+function moveIconToSecondary() {
+  const view = iconContextMenu.value?.view
+  iconContextMenu.value = null
+  if (view) emit('openSecondarySidebar', view)
 }
 
 // ---- 自定义面板拖拽排序（Issue #260）----
@@ -333,6 +361,7 @@ function updateMaxVisible() {
 function onDocumentClick() {
   showMoreMenu.value = false
   showCustomize.value = false
+  iconContextMenu.value = null
 }
 
 onMounted(() => {
@@ -667,6 +696,19 @@ defineExpose({
   height: 1px;
   margin: 4px 0;
   background: var(--color-border-subtle);
+}
+/* 活动栏图标右键菜单（fixed 定位跟随鼠标） */
+.workspace-activity-context-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-active);
+  border-radius: var(--tile-radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
 /* 自定义活动栏面板 */
