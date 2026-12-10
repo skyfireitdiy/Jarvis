@@ -94,7 +94,14 @@ def fix_go_regex(rx: str) -> str:
 
 
 def _convert_allowlist(al: dict) -> dict:
-    """转换单条 allowlist（规则级或全局）。"""
+    """转换单条 allowlist（规则级或全局）。
+
+    注意：Gitleaks 官方规则里的 allowlist ``regexes`` 大量是「假凭据样例」
+    （如 ``AIzaSy...``、``bedrock-api-key-...``），直接内嵌进本仓库源码会被
+    本仓库自己的凭据扫描器（gitleaks / share_secret_scanner）当成真实泄漏而
+    误报。这些样例仅用于排除误报，对「检出真实凭据」没有增益，故此处丢弃
+    ``regexes``，只保留 paths/stopwords/condition 等元信息。
+    """
     out: dict = {}
     if "description" in al:
         out["description"] = al["description"]
@@ -102,8 +109,6 @@ def _convert_allowlist(al: dict) -> dict:
         out["condition"] = al["condition"]
     if "regexTarget" in al:
         out["regex_target"] = al["regexTarget"]
-    if "regexes" in al:
-        out["regexes"] = [fix_go_regex(x) for x in al["regexes"]]
     if "stopwords" in al:
         out["stopwords"] = list(al["stopwords"])
     if "paths" in al:

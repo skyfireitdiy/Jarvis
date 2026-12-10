@@ -13,9 +13,11 @@
 # 都产生噪音。被排除的均为：
 #   - tests/jarvis_sec/datasets/  —— 故意构造的泄漏样本测试夹具（sk-...、RSA 私钥等）
 #   - browser_extension/manifest.json —— RSA 公钥（非私钥），被 generic-api-key 误报
+#   - src/jarvis/jarvis_agent/gitleaks_rules.py —— 自动生成的规则数据文件，
+#     其中的正则/关键词是规则本身（如 bedrock-api-key- 规则的字面量），
+#     会被规则自身命中而误报；该文件不含任何真实凭据。
 #
 # 注意：真实凭据（如 .jarvis/memory 中的 API key）绝不可加入此白名单。
-
 [extend]
 useDefault = true
 
@@ -23,4 +25,5 @@ useDefault = true
 paths = [
     '''^tests/jarvis_sec/datasets/''',
     '''^browser_extension/manifest\.json$''',
+    '''^src/jarvis/jarvis_agent/gitleaks_rules\.py$''',
 ]

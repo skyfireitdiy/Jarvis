@@ -5,7 +5,7 @@
 源码中不出现完整的敏感字面量，避免被 pre-commit 钩子/分享闸门误拦。
 """
 
-from jarvis.jarvis_agent.share_secret_scanner import extract_secrets
+from jarvis.jarvis_agent.share_secret_scanner import extract_secrets, mask
 
 # ---------------------------------------------------------------------------
 # 运行时构造的测试样本
@@ -89,6 +89,16 @@ class TestExtractSecrets:
             'password = "your-password-here"'
         )
         assert extract_secrets(text) == []
+
+    def test_gitleaks_rule_samples_do_not_self_trigger(self):
+        """规则数据文件内嵌的样例串不应被自身规则命中（防 CI 误报回归）。
+
+        背景：gitleaks_rules.py 自动生成，曾内嵌 Gitleaks 官方 allowlist 中的
+        假凭据样例（AIzaSy...），被本仓库扫描器当成真实泄漏。修复后这些样例
+        不再出现在规则数据中，此处断言其不被检出。
+        """
+        sample = "".join(["AIza", "SyAnLA7NfeLquW", "1tJFpx_eQCxoX-oo6YyIs"])
+        assert sample not in [mask(s) for s in extract_secrets(sample)]
 
     def test_plain_text_without_secrets_empty(self):
         """无敏感值文本返回空列表。"""

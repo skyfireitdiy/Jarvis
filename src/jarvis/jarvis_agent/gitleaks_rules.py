@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Gitleaks 规则数据（自动生成，请勿手工编辑）。
 
-来源：file:///tmp/gitleaks.toml
+来源：https://raw.githubusercontent.com/gitleaks/gitleaks/master/config/gitleaks.toml
 生成脚本：scripts/sync_gitleaks_rules.py
 许可：MIT License, Copyright (c) 2019 Zachary Rice (gitleaks)
 
@@ -197,11 +197,7 @@ RULES = [
       "acca"
     ],
     "allowlists": [
-      {
-        "regexes": [
-          ".+EXAMPLE$"
-        ]
-      }
+      {}
     ]
   },
   {
@@ -392,16 +388,7 @@ RULES = [
       "curl"
     ],
     "allowlists": [
-      {
-        "regexes": [
-          "[^:]+:(?:change(?:it|me)|pass(?:word)?|pwd|test|token|\\*+|x+)",
-          "['\"]?<[^>]+>['\"]?:['\"]?<[^>]+>|<[^:]+:[^>]+>['\"]?",
-          "[^:]+:\\[[^]]+]",
-          "['\"]?[^:]+['\"]?:['\"]?\\$(?:\\d|\\w+|\\{(?:\\d|\\w+)})['\"]?",
-          "\\$\\([^)]+\\):\\$\\([^)]+\\)",
-          "['\"]?\\$?{{[^}]+}}['\"]?:['\"]?\\$?{{[^}]+}}['\"]?"
-        ]
-      }
+      {}
     ]
   },
   {
@@ -698,26 +685,7 @@ RULES = [
       "aiza"
     ],
     "allowlists": [
-      {
-        "regexes": [
-          "AIzaSyabcdefghijklmnopqrstuvwxyz1234567",
-          "AIzaSyAnLA7NfeLquW1tJFpx_eQCxoX-oo6YyIs",
-          "AIzaSyCkEhVjf3pduRDt6d1yKOMitrUEke8agEM",
-          "AIzaSyDMAScliyLx7F0NPDEJi1QmyCgHIAODrlU",
-          "AIzaSyD3asb-2pEZVqMkmL6M9N6nHZRR_znhrh0",
-          "AIzayDNSXIbFmlXbIE6mCzDLQAqITYefhixbX4A",
-          "AIzaSyAdOS2zB6NCsk1pCdZ4-P6GBdi_UUPwX7c",
-          "AIzaSyASWm6HmTMdYWpgMnjRBjxcQ9CKctWmLd4",
-          "AIzaSyANUvH9H9BsUccjsu2pCmEkOPjjaXeDQgY",
-          "AIzaSyA5_iVawFQ8ABuTZNUdcwERLJv_a_p4wtM",
-          "AIzaSyA4UrcGxgwQFTfaI3no3t7Lt1sjmdnP5sQ",
-          "AIzaSyDSb51JiIcB6OJpwwMicseKRhhrOq1cS7g",
-          "AIzaSyBF2RrAIm4a0mO64EShQfqfd2AFnzAvvuU",
-          "AIzaSyBcE-OOIbhjyR83gm4r2MFCu4MJmprNXsw",
-          "AIzaSyB8qGxt4ec15vitgn44duC5ucxaOi4FmqE",
-          "AIzaSyA8vmApnrHNFE0bApF4hoZ11srVL_n0nvY"
-        ]
-      }
+      {}
     ]
   },
   {
@@ -738,17 +706,10 @@ RULES = [
       "token"
     ],
     "allowlists": [
-      {
-        "regexes": [
-          "^[a-zA-Z_.-]+$"
-        ]
-      },
+      {},
       {
         "description": "Allowlist for Generic API Keys",
         "regex_target": "match",
-        "regexes": [
-          "(?i)(?:access(?:ibility|or)|access[_.-]?id|random[_.-]?access|api[_.-]?(?:id|name|version)|rapid|capital|[a-z0-9-]*?api[a-z0-9-]*?:jar:|author|X-MS-Exchange-Organization-Auth|Authentication-Results|(?:credentials?[_.-]?id|withCredentials)|(?:bucket|foreign|hot|idx|natural|primary|pub(?:lic)?|schema|sequence)[_.-]?key|(?:turkey)|key[_.-]?(?:alias|board|code|frame|id|length|mesh|name|pair|press(?:ed)?|ring|selector|signature|size|stone|storetype|word|up|down|left|right)|key[_.-]?vault[_.-]?(?:id|name)|keyVaultToStoreSecrets|key(?:store|tab)[_.-]?(?:file|path)|issuerkeyhash|(?-i:[DdMm]onkey|[DM]ONKEY)|keying|(?:secret)[_.-]?(?:length|name|size)|UserSecretsId|(?:csrf)[_.-]?token|(?:io\\.jsonwebtoken[ \\t]?:[ \\t]?[\\w-]+)|(?:api|credentials|token)[_.-]?(?:endpoint|ur[il])|public[_.-]?token|(?:key|token)[_.-]?file|(?-i:(?:[A-Z_]+=\\n[A-Z_]+=|[a-z_]+=\\n[a-z_]+=)(?:\\n|\\Z))|(?-i:(?:[A-Z.]+=\\n[A-Z.]+=|[a-z.]+=\\n[a-z.]+=)(?:\\n|\\Z)))"
-        ],
         "stopwords": [
           "000000",
           "6fe4476ee5a1832882e326b506d14126",
@@ -2199,20 +2160,11 @@ RULES = [
         ]
       },
       {
-        "regex_target": "line",
-        "regexes": [
-          "--mount=type=secret,",
-          "import[ \\t]+{[ \\t\\w,]+}[ \\t]+from[ \\t]+['\"][^'\"]+['\"]"
-        ]
+        "regex_target": "line"
       },
       {
         "condition": "AND",
         "regex_target": "line",
-        "regexes": [
-          "LICENSE[^=]*=\\s*\"[^\"]+",
-          "LIC_FILES_CHKSUM[^=]*=\\s*\"[^\"]+",
-          "SRC[^=]*=\\s*\"[a-zA-Z0-9]+"
-        ],
         "paths": [
           "\\.bb$",
           "\\.bbappend$",
@@ -2596,16 +2548,9 @@ RULES = [
     ],
     "path": "(?i)\\.ya?ml$",
     "allowlists": [
+      {},
       {
-        "regexes": [
-          "[\\w.-]+:(?:[ \\t]*(?:\\||>[-+]?)\\s+)?[ \\t]*(?:\\{\\{[ \\t\\w\"|$:=,.-]+}}|\"\"|'')"
-        ]
-      },
-      {
-        "regex_target": "match",
-        "regexes": [
-          "(kind:(?s:.)+\\n---\\n(?s:.)+\\bdata:|data:(?s:.)+\\n---\\n(?s:.)+\\bkind:)"
-        ]
+        "regex_target": "match"
       }
     ]
   },
@@ -2864,13 +2809,7 @@ RULES = [
     ],
     "path": "(?i)nuget\\.config$",
     "allowlists": [
-      {
-        "regexes": [
-          "33f!!lloppa",
-          "hal\\+9ooo_da!sY",
-          "^\\%\\S.*\\%$"
-        ]
-      }
+      {}
     ]
   },
   {
@@ -3465,11 +3404,7 @@ RULES = [
       "s."
     ],
     "allowlists": [
-      {
-        "regexes": [
-          "s\\.[A-Za-z]{24}"
-        ]
-      }
+      {}
     ]
   },
   {
@@ -3509,21 +3444,6 @@ RULES = [
 # 全局白名单（对所有规则生效）
 GLOBAL_ALLOWLIST = {
   "description": "global allow lists",
-  "regexes": [
-    "(?i)^true|false|null$",
-    "^(?i:a+|b+|c+|d+|e+|f+|g+|h+|i+|j+|k+|l+|m+|n+|o+|p+|q+|r+|s+|t+|u+|v+|w+|x+|y+|z+|\\*+|\\.+)$",
-    "^\\$(?:\\d+|{\\d+})$",
-    "^\\$(?:[A-Z_]+|[a-z_]+)$",
-    "^\\${(?:[A-Z_]+|[a-z_]+)}$",
-    "^\\{\\{[ \\t]*[\\w ().|]+[ \\t]*}}$",
-    "^\\$\\{\\{[ \\t]*(?:(?:env|github|secrets|vars)(?:\\.[A-Za-z]\\w+)+[\\w \"'&./=|]*)[ \\t]*}}$",
-    "^%(?:[A-Z_]+|[a-z_]+)%$",
-    "^%[+\\-# 0]?[bcdeEfFgGoOpqstTUvxX]$",
-    "^\\{\\d{0,2}}$",
-    "^@(?:[A-Z_]+|[a-z_]+)@$",
-    "(?i)^/Users/[a-z0-9]+/[\\w .-/]+$",
-    "^/(?:bin|etc|home|opt|tmp|usr|var)/[\\w ./-]+$"
-  ],
   "stopwords": [
     "014df517-39d1-4453-b7b3-9930c563627c",
     "abcdefghijklmnopqrstuvwxyz"
