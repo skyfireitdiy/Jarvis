@@ -698,7 +698,7 @@ async function toggleApprovalReport() {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: linear-gradient(180deg, rgba(10, 16, 26, 0.96), rgba(6, 10, 18, 0.98));
+  background: linear-gradient(180deg, var(--color-bg-primary), color-mix(in srgb, var(--color-bg-primary) 98%, #000));
   color: #d8e2f0;
   overflow: hidden;
 }
@@ -898,7 +898,7 @@ async function toggleApprovalReport() {
   max-width: 260px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: rgba(12, 18, 28, 0.97);
+  background: color-mix(in srgb, var(--color-bg-secondary) 97%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
   font-size: 11px;
@@ -950,7 +950,7 @@ async function toggleApprovalReport() {
   padding: 6px 8px;
   border-radius: 8px;
   border: 1px solid rgba(90, 120, 160, 0.3);
-  background: rgba(10, 16, 26, 0.8);
+  background: color-mix(in srgb, var(--color-bg-secondary) 80%, transparent);
   color: #d8e2f0;
   font-size: 12px;
   font-family: inherit;
@@ -1026,7 +1026,7 @@ async function toggleApprovalReport() {
   margin: 6px 0;
   padding: 8px 10px;
   border-radius: 6px;
-  background: rgba(10, 16, 26, 0.9);
+  background: color-mix(in srgb, var(--color-bg-secondary) 90%, transparent);
   border: 1px solid rgba(90, 120, 160, 0.2);
   overflow-x: auto;
 }

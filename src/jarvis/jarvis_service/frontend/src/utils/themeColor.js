@@ -67,6 +67,30 @@ export function resolveAccentColor() {
 }
 
 /**
+ * 从基础色推导带色相的深色背景。
+ * 原背景是「冰蓝的极暗版本」（#060911 / rgba(11,20,36) / rgba(18,30,50)），
+ * 这里改为把主题色以极低比例混入深黑，使换主题色时 Pane 背景也带上对应色相，
+ * 同时保持原有明度层次（primary 最暗 → tertiary 略亮）。
+ * 用 color-mix 表达，alpha 由第二个参数控制，与原有半透明底一致。
+ */
+function buildBgVars(base) {
+  // 深黑基底：比纯黑略提亮，避免纯黑死板
+  const BASE = '#05070d'
+  return {
+    // 最暗层：主题色约 6% 混入深黑，不透明
+    '--color-bg-primary': `color-mix(in srgb, ${base} 6%, ${BASE})`,
+    // 次级层：主题色约 10% 混入深黑，78% 不透明（对应原 rgba(11,20,36,0.78)）
+    '--color-bg-secondary': `color-mix(in srgb, color-mix(in srgb, ${base} 10%, ${BASE}) 78%, transparent)`,
+    // 三级层：主题色约 14% 混入深黑，65% 不透明（对应原 rgba(18,30,50,0.65)）
+    '--color-bg-tertiary': `color-mix(in srgb, color-mix(in srgb, ${base} 14%, ${BASE}) 65%, transparent)`,
+    // 卡片底：与次级层一致
+    '--color-bg-tile': `color-mix(in srgb, color-mix(in srgb, ${base} 10%, ${BASE}) 78%, transparent)`,
+    // 弹窗/浮层底：主题色约 12% 混入深黑，86% 不透明（对应原 rgba(9,16,28,0.86)）
+    '--color-bg-modal': `color-mix(in srgb, color-mix(in srgb, ${base} 12%, ${BASE}) 86%, transparent)`
+  }
+}
+
+/**
  * 从基础色推导整套强调色 CSS 变量。
  * 返回的对象可直接展开到 :style 上（键名以 -- 开头）。
  */
@@ -83,6 +107,7 @@ export function buildThemeColorVars(baseColor) {
     '--color-border-subtle': hexToRgba(base, 0.15),
     '--color-info': base,
     '--gradient-accent': `linear-gradient(135deg, ${base} 0%, var(--color-success) 100%)`,
-    '--gradient-blue': `linear-gradient(135deg, ${hexToRgba(base, 0.55)} 0%, ${base} 100%)`
+    '--gradient-blue': `linear-gradient(135deg, ${hexToRgba(base, 0.55)} 0%, ${base} 100%)`,
+    ...buildBgVars(base)
   }
 }

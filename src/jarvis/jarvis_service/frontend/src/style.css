@@ -9,6 +9,7 @@
   --color-bg-tertiary: rgba(18, 30, 50, 0.65);
   --color-bg-hover: color-mix(in srgb, var(--color-accent) 8%, transparent);
   --color-bg-tile: rgba(11, 20, 36, 0.78);
+  --color-bg-modal: rgba(9, 16, 28, 0.86);
 
   /* 文字颜色 */
   --color-text-primary: #d6e4f0;
@@ -556,7 +557,7 @@ button:disabled {
 
 /* 左侧 Agent 侧边栏 - 毛玻璃悬浮 */
 .agent-sidebar {
-  background: rgba(11, 20, 36, 0.78) !important;
+  background: var(--color-bg-secondary) !important;
   backdrop-filter: blur(12px) !important;
   -webkit-backdrop-filter: blur(12px) !important;
   border-right: 1px solid color-mix(in srgb, var(--color-accent) 25%, transparent) !important;
@@ -565,27 +566,27 @@ button:disabled {
 }
 
 .agent-sidebar-header {
-  background: rgba(11, 20, 36, 0.78) !important;
+  background: var(--color-bg-secondary) !important;
   border-bottom: 1px solid color-mix(in srgb, var(--color-accent) 15%, transparent) !important;
 }
 
 /* Agent 卡片 */
 .agent-item {
-  background: rgba(18, 30, 50, 0.65) !important;
+  background: var(--color-bg-tertiary) !important;
   border-radius: 8px !important;
   border: 1px solid transparent !important;
   transition: all 0.25s ease !important;
 }
 
 .agent-item:hover {
-  background: rgba(18, 30, 50, 0.8) !important;
+  background: color-mix(in srgb, var(--color-bg-tertiary) 80%, transparent) !important;
   border-color: color-mix(in srgb, var(--color-accent) 20%, transparent) !important;
   box-shadow: 0 4px 16px rgba(0, 120, 190, 0.15) !important;
 }
 
 /* 选中激活卡片 - 左侧发光条 + 上浮 */
 .agent-item.active {
-  background: rgba(18, 30, 50, 0.8) !important;
+  background: color-mix(in srgb, var(--color-bg-tertiary) 80%, transparent) !important;
   border-color: color-mix(in srgb, var(--color-accent) 30%, transparent) !important;
   box-shadow: 0 8px 24px rgba(0, 120, 190, 0.2) !important;
   transform: translateY(-1px) !important;
@@ -604,7 +605,7 @@ button:disabled {
 }
 
 .agent-item.selected {
-  background: rgba(18, 30, 50, 0.8) !important;
+  background: color-mix(in srgb, var(--color-bg-tertiary) 80%, transparent) !important;
   border-color: color-mix(in srgb, var(--color-accent) 30%, transparent) !important;
   box-shadow: 0 8px 24px rgba(0, 120, 190, 0.2) !important;
 }
@@ -700,7 +701,7 @@ button:disabled {
 
 /* 日志输出面板 - 全息显示屏 */
 .messages {
-  background: #080c16 !important;
+  background: var(--color-bg-primary) !important;
   border-radius: 10px !important;
   border: 1px solid color-mix(in srgb, var(--color-accent) 20%, transparent) !important;
   box-shadow: inset 0 0 25px rgba(20, 100, 150, 0.12) !important;
@@ -712,7 +713,7 @@ button:disabled {
 
 /* 日志条目 */
 .message {
-  background: rgba(11, 20, 36, 0.6) !important;
+  background: color-mix(in srgb, var(--color-bg-secondary) 60%, transparent) !important;
   border-radius: 8px !important;
   border: 1px solid transparent !important;
   padding: 8px 12px !important;
@@ -918,7 +919,7 @@ button:disabled {
 }
 
 .message-body.markdown-content table:not(.diff-table) tr:nth-child(even) {
-  background: rgba(11, 20, 36, 0.4) !important;
+  background: color-mix(in srgb, var(--color-bg-secondary) 40%, transparent) !important;
 }
 
 /* Markdown 列表样式 */
@@ -935,7 +936,7 @@ button:disabled {
 
 /* 输入区 - 独立悬浮层 */
 .input-area {
-  background: rgba(11, 20, 36, 0.78) !important;
+  background: var(--color-bg-secondary) !important;
   backdrop-filter: blur(12px) !important;
   -webkit-backdrop-filter: blur(12px) !important;
   border-top: 1px solid color-mix(in srgb, var(--color-accent) 25%, transparent) !important;
@@ -946,7 +947,7 @@ button:disabled {
 .input-wrapper {
   border-radius: 10px !important;
   border: 1px solid color-mix(in srgb, var(--color-accent) 20%, transparent) !important;
-  background: rgba(11, 20, 36, 0.5) !important;
+  background: color-mix(in srgb, var(--color-bg-secondary) 50%, transparent) !important;
   box-shadow: 0 8px 30px rgba(0, 120, 190, 0.15) !important;
 }
 
@@ -1027,7 +1028,7 @@ button:not(:disabled):active,
 /* 系统管理/设置弹窗 - 深空全息 */
 .admin-modal,
 .settings-modal {
-  background: rgba(11, 20, 36, 0.85) !important;
+  background: color-mix(in srgb, var(--color-bg-secondary) 85%, transparent) !important;
   border: 1px solid color-mix(in srgb, var(--color-accent) 25%, transparent) !important;
   border-radius: 12px !important;
   box-shadow: 0 8px 30px rgba(0, 120, 190, 0.18) !important;

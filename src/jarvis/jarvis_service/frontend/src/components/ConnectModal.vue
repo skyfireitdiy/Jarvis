@@ -206,7 +206,7 @@ watch(
 .modal {
   position: relative;
   z-index: 1;
-  background: rgba(9, 16, 28, 0.86);
+  background: var(--color-bg-modal);
   border: 1px solid var(--color-border-subtle);
   border-radius: 16px;
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px color-mix(in srgb, var(--color-accent) 6%, transparent),
@@ -369,7 +369,7 @@ watch(
   position: relative;
   padding: 12px 14px;
   border-radius: 10px;
-  background: rgba(18, 30, 50, 0.45);
+  background: color-mix(in srgb, var(--color-bg-tertiary) 45%, transparent);
   border: 1px solid var(--color-border-subtle);
   border-left: 2px solid var(--color-accent);
   overflow: hidden;
@@ -667,7 +667,7 @@ watch(
 }
 
 .topo-node.child {
-  background: rgba(18, 30, 50, 0.7);
+  background: color-mix(in srgb, var(--color-bg-tertiary) 70%, transparent);
   border: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
   animation: topo-fade-in 0.5s ease both;

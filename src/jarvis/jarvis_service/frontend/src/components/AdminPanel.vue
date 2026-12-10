@@ -893,7 +893,7 @@ const maskedNodeSecret = computed(() => {
   z-index: 3000;
 }
 .admin-modal {
-  background: rgba(9, 16, 28, 0.86); color: var(--text-primary, #d6e4f0);
+  background: var(--color-bg-modal); color: var(--text-primary, #d6e4f0);
   border: 1px solid color-mix(in srgb, var(--color-accent) 15%, transparent);
   border-radius: 14px; width: 80%; max-width: 1200px; max-height: 90vh;
   display: flex; flex-direction: column; overflow: hidden;
@@ -961,7 +961,7 @@ const maskedNodeSecret = computed(() => {
 .form-row input {
   flex: 1; padding: 6px 10px; border-radius: 6px;
   border: 1px solid var(--border-color, #1a2a3a);
-  background: var(--bg-primary, #080c16); color: var(--text-primary, #d6e4f0);
+  background: var(--color-bg-primary); color: var(--text-primary, #d6e4f0);
   font-size: 13px; outline: none; transition: border-color 0.2s;
 }
 .form-row input:focus { border-color: var(--accent, var(--color-accent)); }
@@ -1012,7 +1012,7 @@ const maskedNodeSecret = computed(() => {
 
 /* 展开区域 */
 .expand-section {
-  background: var(--bg-primary, #080c16); border-radius: 8px; padding: 16px; margin-top: 16px;
+  background: var(--color-bg-primary); border-radius: 8px; padding: 16px; margin-top: 16px;
   border: 1px solid var(--border-color, #1a2a3a);
 }
 
@@ -1134,7 +1134,7 @@ const maskedNodeSecret = computed(() => {
 .perm-select {
   padding: 2px 6px; border-radius: 4px; font-size: 12px;
   border: 1px solid var(--border-color, #1a2a3a);
-  background: var(--bg-primary, #080c16); color: var(--text-primary, #d6e4f0);
+  background: var(--color-bg-primary); color: var(--text-primary, #d6e4f0);
   cursor: pointer; outline: none;
 }
 .perm-select:focus { border-color: var(--accent, var(--color-accent)); }
@@ -1183,7 +1183,7 @@ const maskedNodeSecret = computed(() => {
 .config-sync-section .node-select {
   width: 100%;
   padding: 8px 12px;
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
   border: none;
   border-radius: 6px;
   color: var(--text-primary, #d6e4f0);
@@ -1209,7 +1209,7 @@ const maskedNodeSecret = computed(() => {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
   border-radius: 6px;
   cursor: pointer;
   transition: all 0.2s ease;
@@ -1217,7 +1217,7 @@ const maskedNodeSecret = computed(() => {
   color: var(--text-primary, #d6e4f0);
 }
 .checkbox-label:hover {
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
 }
 .checkbox-label input[type="checkbox"] {
   width: 16px;
@@ -1240,7 +1240,7 @@ const maskedNodeSecret = computed(() => {
   gap: 12px;
   margin-bottom: 12px;
   padding: 12px;
-  background: var(--bg-primary, #080c16);
+  background: var(--color-bg-primary);
   border-radius: 6px;
   border: none;
 }
@@ -1263,7 +1263,7 @@ const maskedNodeSecret = computed(() => {
   align-items: center;
   justify-content: center;
   padding: 6px;
-  background: var(--bg-tertiary, #16263a);
+  background: var(--color-bg-tertiary);
   border: 0.5px solid var(--border-color, #1a2a3a);
   border-radius: 4px;
   color: var(--text-secondary, #8ba3b8);
@@ -1272,7 +1272,7 @@ const maskedNodeSecret = computed(() => {
   flex-shrink: 0;
 }
 .copy-btn:hover:not(:disabled) {
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
   color: var(--accent, var(--color-accent));
   border-color: var(--accent, var(--color-accent));
 }
@@ -1306,7 +1306,7 @@ const maskedNodeSecret = computed(() => {
 .restart-service-section .node-select {
   width: 100%;
   padding: 8px 12px;
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
   border: none;
   border-radius: 6px;
   color: var(--text-primary, #d6e4f0);
@@ -1332,7 +1332,7 @@ const maskedNodeSecret = computed(() => {
 .config-backup-row .node-select {
   width: 100%;
   padding: 8px 12px;
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
   border: none;
   border-radius: 6px;
   color: var(--text-primary, #d6e4f0);

@@ -402,7 +402,7 @@ onBeforeUnmount(() => {
 
 .ob-card {
   position: fixed;
-  background: rgba(9, 16, 28, 0.96);
+  background: color-mix(in srgb, var(--color-bg-modal) 96%, transparent);
   border: 1px solid var(--color-border-subtle, color-mix(in srgb, var(--color-accent) 15%, transparent));
   border-radius: var(--tile-radius, 10px);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55), 0 0 0 1px color-mix(in srgb, var(--color-accent) 8%, transparent);

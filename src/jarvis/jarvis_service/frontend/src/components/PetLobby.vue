@@ -3193,7 +3193,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   width: min(420px, 86vw);
   padding: 22px 24px;
   text-align: center;
-  background: rgba(9, 16, 28, 0.86);
+  background: var(--color-bg-modal);
   border: 1px solid color-mix(in srgb, var(--color-accent) 28%, transparent);
   border-radius: var(--tile-radius, 10px);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.04);

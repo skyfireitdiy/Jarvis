@@ -538,7 +538,7 @@ watch(
 
 .chat-panel {
   position: fixed;
-  background: rgba(9, 16, 28, 0.86);
+  background: var(--color-bg-modal);
   border: 1px solid var(--color-border-subtle);
   border-radius: 14px;
   display: flex;

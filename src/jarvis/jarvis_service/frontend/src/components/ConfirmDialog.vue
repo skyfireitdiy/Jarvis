@@ -101,7 +101,7 @@ onUnmounted(() => {
 }
 
 .confirm-modal {
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
   color: var(--text-primary, #d6e4f0);
   border-radius: 12px;
   padding: 24px;

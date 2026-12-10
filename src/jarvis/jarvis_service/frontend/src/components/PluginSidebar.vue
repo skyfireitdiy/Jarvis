@@ -673,7 +673,7 @@ defineExpose({ loadPlugins })
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
   color: var(--text-primary, #d6e4f0);
   font-size: 13px;
 }
@@ -747,7 +747,7 @@ defineExpose({ loadPlugins })
 .plugin-node-select-input {
   width: 100%;
   padding: 7px 10px;
-  background: var(--bg-primary, #080c16);
+  background: var(--color-bg-primary);
   border: 1px solid var(--border-color, #1a2a3a);
   border-radius: 6px;
   color: var(--text-primary, #d6e4f0);
@@ -762,7 +762,7 @@ defineExpose({ loadPlugins })
 .plugin-install {
   margin-bottom: 14px;
   padding: 10px;
-  background: var(--bg-primary, #080c16);
+  background: var(--color-bg-primary);
   border: 1px solid var(--border-color, #1a2a3a);
   border-radius: 6px;
 }
@@ -775,7 +775,7 @@ defineExpose({ loadPlugins })
 .plugin-install-input {
   width: 100%;
   padding: 6px 10px;
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
   border: 1px solid var(--border-color, #1a2a3a);
   border-radius: 6px;
   color: var(--text-primary, #d6e4f0);
@@ -835,7 +835,7 @@ defineExpose({ loadPlugins })
 }
 .plugin-item {
   padding: 10px;
-  background: var(--bg-primary, #080c16);
+  background: var(--color-bg-primary);
   border: 1px solid var(--border-color, #1a2a3a);
   border-radius: 6px;
   transition: border-color 0.2s;
@@ -870,7 +870,7 @@ defineExpose({ loadPlugins })
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
   border: 1px solid var(--border-color, #1a2a3a);
   border-radius: 8px;
   padding: 6px;
@@ -969,7 +969,7 @@ defineExpose({ loadPlugins })
   position: fixed;
   z-index: 10000;
   min-width: 120px;
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
   border: 1px solid var(--border-color, #1a2a3a);
   border-radius: 6px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
@@ -1011,7 +1011,7 @@ defineExpose({ loadPlugins })
   z-index: 3100 !important;
 }
 .cap-modal {
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
   color: var(--text-primary, #d6e4f0);
   border-radius: 12px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
@@ -1108,7 +1108,7 @@ defineExpose({ loadPlugins })
 .plugin-market-search {
   width: 100%;
   padding: 6px 10px;
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
   border: 1px solid var(--border-color, #1a2a3a);
   border-radius: 6px;
   color: var(--text-primary, #d6e4f0);
@@ -1123,7 +1123,7 @@ defineExpose({ loadPlugins })
 .plugin-market-filter {
   width: 100%;
   padding: 6px 10px;
-  background: var(--bg-secondary, #0b1424);
+  background: var(--color-bg-secondary);
   border: 1px solid var(--border-color, #1a2a3a);
   border-radius: 6px;
   color: var(--text-primary, #d6e4f0);

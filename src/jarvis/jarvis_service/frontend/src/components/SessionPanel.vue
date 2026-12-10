@@ -1190,7 +1190,7 @@ function getTerminalStyle(terminalContent) {
   min-width: 0;
   min-height: 0;
   position: fixed;
-  background: rgba(9, 16, 28, 0.86);
+  background: var(--color-bg-modal);
   border: 1px solid var(--color-border-subtle);
   border-radius: 14px;
   overflow: hidden;
@@ -1696,7 +1696,7 @@ function getTerminalStyle(terminalContent) {
 
 .message {
   position: relative;
-  background: rgba(18, 30, 50, 0.45);
+  background: color-mix(in srgb, var(--color-bg-tertiary) 45%, transparent);
   border-radius: var(--tile-radius);
   padding: 4px 8px;
   border: 1px solid var(--color-border-subtle);
@@ -1715,7 +1715,7 @@ function getTerminalStyle(terminalContent) {
 }
 
 .message-STREAM {
-  background: rgba(18, 30, 50, 0.45);
+  background: color-mix(in srgb, var(--color-bg-tertiary) 45%, transparent);
   border-left: 3px solid var(--color-border-subtle);
 }
 
