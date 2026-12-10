@@ -141,10 +141,25 @@ export function useTerminal({
   // （由 App.vue 的壁纸 watch 维护）。
   const TERMINAL_BG_DEFAULT = '#0b1424'
   const TERMINAL_BG_TRANSPARENT = 'rgba(0, 0, 0, 0)'
+  const TERMINAL_ACCENT_DEFAULT = '#20c8ff'
+  // 读取当前主题强调色（跟随设置中的主题色），xterm 用 canvas 绘制，CSS 变量不生效
+  function resolveTerminalAccent() {
+    if (typeof document === 'undefined' || !document.documentElement) return TERMINAL_ACCENT_DEFAULT
+    const value = getComputedStyle(document.documentElement)
+      .getPropertyValue('--color-accent')
+      .trim()
+    return value || TERMINAL_ACCENT_DEFAULT
+  }
   function resolveTerminalTheme() {
     const transparent = typeof document !== 'undefined'
       && document.body.classList.contains('jarvis-has-wallpaper')
-    return { background: transparent ? TERMINAL_BG_TRANSPARENT : TERMINAL_BG_DEFAULT }
+    const accent = resolveTerminalAccent()
+    return {
+      background: transparent ? TERMINAL_BG_TRANSPARENT : TERMINAL_BG_DEFAULT,
+      cursor: accent,
+      cursorAccent: transparent ? TERMINAL_BG_TRANSPARENT : TERMINAL_BG_DEFAULT,
+      selectionBackground: `${accent}55`,
+    }
   }
   // 壁纸开关切换后，把已存在的所有终端（独立会话 + 执行终端）切到对应主题。
   // 由 App.vue 的壁纸 watch 调用（与 Monaco 主题切换同一时机）。

@@ -767,7 +767,7 @@ defineExpose({
 }
 
 .agent-item.active {
-  background: rgba(32, 200, 255, 0.25);
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
   border-color: var(--color-border-active);
 }
 
@@ -782,7 +782,7 @@ defineExpose({
 
 /* 激活+等待输入组合状态 - 使用紫色背景 */
 .agent-item.active.waiting-input {
-  background: rgba(32, 200, 255, 0.35);
+  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
 
 /* 未点击的等待输入状态 - 呼吸灯效果 */
@@ -1127,8 +1127,8 @@ defineExpose({
   font-size: 11px;
   padding: 1px 6px;
   border-radius: var(--tile-radius);
-  background: rgba(32, 200, 255, 0.1); /* 浅蓝色背景 */
-  color: #20c8ff; /* 蓝色文字 */
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent); /* 浅蓝色背景 */
+  color: var(--color-accent); /* 蓝色文字 */
   border: none;
   margin-left: 4px;
 }

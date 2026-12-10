@@ -148,7 +148,7 @@
 }
 
 .complete-btn {
-  background: #20c8ff;
+  background: var(--color-accent);
   border: none;
   border-radius: var(--tile-radius);
   color: #d6e4f0;
@@ -160,7 +160,7 @@
 }
 
 .complete-btn:hover:not(:disabled) {
-  background: #20c8ff;
+  background: var(--color-accent);
   transform: translateY(-1px);
 }
 
@@ -220,7 +220,7 @@
 
 .thinking-text {
   font-size: 14px;
-  color: #20c8ff;
+  color: var(--color-accent);
   font-weight: 500;
 }
 

@@ -702,8 +702,8 @@ defineExpose({ loadPlugins })
   transition: all 0.2s;
 }
 .plugin-sidebar-refresh:hover:not(:disabled) {
-  color: var(--accent, #20c8ff);
-  background: rgba(32, 200, 255, 0.1);
+  color: var(--accent, var(--color-accent));
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
 }
 .plugin-sidebar-refresh:disabled {
   opacity: 0.4;
@@ -727,13 +727,13 @@ defineExpose({ loadPlugins })
   transition: all 0.2s;
 }
 .plugin-sidebar-tab:hover {
-  color: var(--accent, #20c8ff);
-  background: rgba(32, 200, 255, 0.08);
+  color: var(--accent, var(--color-accent));
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
 }
 .plugin-sidebar-tab.active {
-  color: var(--accent, #20c8ff);
-  background: rgba(32, 200, 255, 0.12);
-  border-color: rgba(32, 200, 255, 0.3);
+  color: var(--accent, var(--color-accent));
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 30%, transparent);
 }
 .plugin-sidebar-content {
   flex: 1;
@@ -757,7 +757,7 @@ defineExpose({ loadPlugins })
   transition: border-color 0.2s;
 }
 .plugin-node-select-input:focus {
-  border-color: var(--accent, #20c8ff);
+  border-color: var(--accent, var(--color-accent));
 }
 .plugin-install {
   margin-bottom: 14px;
@@ -785,7 +785,7 @@ defineExpose({ loadPlugins })
   box-sizing: border-box;
 }
 .plugin-install-input:focus {
-  border-color: var(--accent, #20c8ff);
+  border-color: var(--accent, var(--color-accent));
 }
 .plugin-install-row {
   display: flex;
@@ -817,7 +817,7 @@ defineExpose({ loadPlugins })
   width: 14px;
   height: 14px;
   cursor: pointer;
-  accent-color: var(--accent, #20c8ff);
+  accent-color: var(--accent, var(--color-accent));
 }
 .plugin-list {
   min-height: 0;
@@ -841,7 +841,7 @@ defineExpose({ loadPlugins })
   transition: border-color 0.2s;
 }
 .plugin-item:hover {
-  border-color: var(--accent, #20c8ff);
+  border-color: var(--accent, var(--color-accent));
 }
 .plugin-item-head {
   display: flex;
@@ -889,7 +889,7 @@ defineExpose({ loadPlugins })
 }
 .plugin-item-name {
   font-weight: 600;
-  color: var(--accent, #20c8ff);
+  color: var(--accent, var(--color-accent));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -944,9 +944,9 @@ defineExpose({ loadPlugins })
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 3px;
-  background: rgba(32, 200, 255, 0.12);
-  color: var(--accent, #20c8ff);
-  border: 1px solid rgba(32, 200, 255, 0.3);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  color: var(--accent, var(--color-accent));
+  border: 1px solid color-mix(in srgb, var(--color-accent) 30%, transparent);
   flex-shrink: 0;
 }
 .plugin-item-badge-disabled {
@@ -989,7 +989,7 @@ defineExpose({ loadPlugins })
   transition: background 0.15s;
 }
 .plugin-cap-menu-item:hover {
-  background: rgba(32, 200, 255, 0.1);
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
 }
 .plugin-cap-menu-item-danger {
   color: var(--color-error, #ff3c48);
@@ -1032,7 +1032,7 @@ defineExpose({ loadPlugins })
 .cap-modal-title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--accent, #20c8ff);
+  color: var(--accent, var(--color-accent));
 }
 .cap-modal-close {
   border: none;
@@ -1118,7 +1118,7 @@ defineExpose({ loadPlugins })
   box-sizing: border-box;
 }
 .plugin-market-search:focus {
-  border-color: var(--accent, #20c8ff);
+  border-color: var(--accent, var(--color-accent));
 }
 .plugin-market-filter {
   width: 100%;
@@ -1143,7 +1143,7 @@ defineExpose({ loadPlugins })
   width: 14px;
   height: 14px;
   cursor: pointer;
-  accent-color: var(--accent, #20c8ff);
+  accent-color: var(--accent, var(--color-accent));
 }
 .plugin-market-pagination {
   display: flex;
@@ -1174,16 +1174,16 @@ defineExpose({ loadPlugins })
   transition: all 0.2s;
 }
 .plugin-btn:hover:not(:disabled) {
-  background: rgba(32, 200, 255, 0.1);
-  border-color: var(--accent, #20c8ff);
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  border-color: var(--accent, var(--color-accent));
 }
 .plugin-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 .plugin-btn-primary {
-  border-color: var(--accent, #20c8ff);
-  color: var(--accent, #20c8ff);
+  border-color: var(--accent, var(--color-accent));
+  color: var(--accent, var(--color-accent));
   flex-shrink: 0;
 }
 .plugin-btn-danger {

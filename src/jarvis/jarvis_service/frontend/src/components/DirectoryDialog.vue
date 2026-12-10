@@ -266,7 +266,7 @@ defineExpose({
 
 .dir-search-input:focus {
   outline: none;
-  border-color: rgba(32, 200, 255, 0.35);
+  border-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
 
 .dir-search-input::placeholder {
@@ -297,7 +297,7 @@ defineExpose({
 
 .dir-item.selected {
   background: var(--color-bg-hover);
-  box-shadow: inset 0 0 0 1px rgba(32, 200, 255, 0.35);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
 
 .dir-item.selected:hover {

@@ -894,10 +894,10 @@ const maskedNodeSecret = computed(() => {
 }
 .admin-modal {
   background: rgba(9, 16, 28, 0.86); color: var(--text-primary, #d6e4f0);
-  border: 1px solid rgba(32, 200, 255, 0.15);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 15%, transparent);
   border-radius: 14px; width: 80%; max-width: 1200px; max-height: 90vh;
   display: flex; flex-direction: column; overflow: hidden;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(32, 200, 255, 0.06),
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px color-mix(in srgb, var(--color-accent) 6%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.04);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -905,8 +905,8 @@ const maskedNodeSecret = computed(() => {
 .modal-header {
   display: flex; justify-content: space-between; align-items: center;
   padding: 16px 24px; border-bottom: 1px solid var(--border-color, #1a2a3a);
-  border-left: 2px solid var(--accent, #20c8ff);
-  background: linear-gradient(160deg, rgba(32, 200, 255, 0.10) 0%, transparent 46%),
+  border-left: 2px solid var(--accent, var(--color-accent));
+  background: linear-gradient(160deg, color-mix(in srgb, var(--color-accent) 10%, transparent) 0%, transparent 46%),
     var(--color-bg-tertiary, rgba(18, 30, 50, 0.65));
 }
 .modal-header h2 { margin: 0; font-size: 18px; }
@@ -915,7 +915,7 @@ const maskedNodeSecret = computed(() => {
   font-size: 20px; cursor: pointer; padding: 4px 8px; border-radius: 4px;
   transition: all 0.2s;
 }
-.close-btn:hover { color: var(--text-primary, #d6e4f0); background: rgba(32,200,255,0.1); }
+.close-btn:hover { color: var(--text-primary, #d6e4f0); background: color-mix(in srgb, var(--color-accent) 10%, transparent); }
 
 /* Tab导航 */
 .admin-tabs {
@@ -930,13 +930,13 @@ const maskedNodeSecret = computed(() => {
 }
 .admin-tab:hover {
   color: var(--text-primary, #d6e4f0);
-  background: rgba(32, 200, 255, 0.08);
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
 }
 .admin-tab.active {
-  color: var(--accent, #20c8ff);
-  border-bottom-color: var(--accent, #20c8ff);
-  background: linear-gradient(180deg, rgba(32, 200, 255, 0.14) 0%, transparent 100%);
-  text-shadow: 0 0 10px rgba(32, 200, 255, 0.5);
+  color: var(--accent, var(--color-accent));
+  border-bottom-color: var(--accent, var(--color-accent));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 14%, transparent) 0%, transparent 100%);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--color-accent) 50%, transparent);
 }
 
 /* Tab内容区 */
@@ -964,7 +964,7 @@ const maskedNodeSecret = computed(() => {
   background: var(--bg-primary, #080c16); color: var(--text-primary, #d6e4f0);
   font-size: 13px; outline: none; transition: border-color 0.2s;
 }
-.form-row input:focus { border-color: var(--accent, #20c8ff); }
+.form-row input:focus { border-color: var(--accent, var(--color-accent)); }
 
 /* 按钮组 */
 .btn-group { display: flex; gap: 8px; margin-top: 8px; }
@@ -973,14 +973,14 @@ const maskedNodeSecret = computed(() => {
   background: none; color: var(--text-primary, #d6e4f0); font-size: 13px;
   cursor: pointer; transition: all 0.2s;
 }
-.ghost-btn:hover { background: rgba(32,200,255,0.1); border-color: var(--accent, #20c8ff); }
+.ghost-btn:hover { background: color-mix(in srgb, var(--color-accent) 10%, transparent); border-color: var(--accent, var(--color-accent)); }
 .ghost-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-sm {
   padding: 3px 10px; border-radius: 4px; border: 1px solid var(--border-color, #1a2a3a);
   background: none; color: var(--text-primary, #d6e4f0); font-size: 12px;
   cursor: pointer; transition: all 0.2s;
 }
-.btn-sm:hover { background: rgba(32,200,255,0.1); }
+.btn-sm:hover { background: color-mix(in srgb, var(--color-accent) 10%, transparent); }
 .btn-sm.danger { color: var(--color-error, #ff3c48); border-color: rgba(255,60,72,0.3); }
 .btn-sm.danger:hover { background: rgba(255,60,72,0.1); }
 
@@ -995,8 +995,8 @@ const maskedNodeSecret = computed(() => {
   width: 100%; border-collapse: collapse; font-size: 13px;
 }
 .admin-table th {
-  text-align: left; padding: 8px 12px; border-bottom: 1px solid rgba(32, 200, 255, 0.25);
-  color: var(--accent, #20c8ff); font-weight: 600;
+  text-align: left; padding: 8px 12px; border-bottom: 1px solid color-mix(in srgb, var(--color-accent) 25%, transparent);
+  color: var(--accent, var(--color-accent)); font-weight: 600;
   letter-spacing: 0.02em;
 }
 .admin-table td {
@@ -1006,8 +1006,8 @@ const maskedNodeSecret = computed(() => {
   transition: background 0.2s ease;
 }
 .admin-table tr:hover {
-  background: rgba(32, 200, 255, 0.08);
-  box-shadow: inset 2px 0 0 var(--accent, #20c8ff);
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent, var(--color-accent));
 }
 
 /* 展开区域 */
@@ -1122,7 +1122,7 @@ const maskedNodeSecret = computed(() => {
   padding: 4px 10px; border-bottom: 1px solid rgba(26,42,58,0.2);
 }
 .perm-resource-cell {
-  font-weight: 600; color: var(--accent, #20c8ff); vertical-align: middle;
+  font-weight: 600; color: var(--accent, var(--color-accent)); vertical-align: middle;
   border-right: 1px solid var(--border-color, #1a2a3a);
 }
 .perm-action-cell {
@@ -1137,7 +1137,7 @@ const maskedNodeSecret = computed(() => {
   background: var(--bg-primary, #080c16); color: var(--text-primary, #d6e4f0);
   cursor: pointer; outline: none;
 }
-.perm-select:focus { border-color: var(--accent, #20c8ff); }
+.perm-select:focus { border-color: var(--accent, var(--color-accent)); }
 .perm-select option[value="allow"] { color: var(--color-success, #36ff7c); }
 .perm-select option[value="deny"] { color: var(--color-error, #ff3c48); }
 
@@ -1196,7 +1196,7 @@ const maskedNodeSecret = computed(() => {
 }
 .config-sync-section .node-select:focus {
   outline: none;
-  border-color: var(--accent, #20c8ff);
+  border-color: var(--accent, var(--color-accent));
   box-shadow: 0 2px 8px rgba(0,0,0,0.2);
 }
 .config-sync-button {
@@ -1223,7 +1223,7 @@ const maskedNodeSecret = computed(() => {
   width: 16px;
   height: 16px;
   cursor: pointer;
-  accent-color: var(--accent, #20c8ff);
+  accent-color: var(--accent, var(--color-accent));
 }
 
 /* 私钥显示区域 */
@@ -1273,8 +1273,8 @@ const maskedNodeSecret = computed(() => {
 }
 .copy-btn:hover:not(:disabled) {
   background: var(--bg-secondary, #0b1424);
-  color: var(--accent, #20c8ff);
-  border-color: var(--accent, #20c8ff);
+  color: var(--accent, var(--color-accent));
+  border-color: var(--accent, var(--color-accent));
 }
 .copy-btn:disabled {
   opacity: 0.4;
@@ -1319,7 +1319,7 @@ const maskedNodeSecret = computed(() => {
 }
 .restart-service-section .node-select:focus {
   outline: none;
-  border-color: var(--accent, #20c8ff);
+  border-color: var(--accent, var(--color-accent));
   box-shadow: 0 2px 8px rgba(0,0,0,0.2);
 }
 
@@ -1342,7 +1342,7 @@ const maskedNodeSecret = computed(() => {
 }
 .config-backup-row .node-select:focus {
   outline: none;
-  border-color: var(--accent, #20c8ff);
+  border-color: var(--accent, var(--color-accent));
   box-shadow: 0 2px 8px rgba(0,0,0,0.2);
 }
 .config-backup-actions {

@@ -1196,16 +1196,16 @@ function getTerminalStyle(terminalContent) {
   overflow: hidden;
   cursor: pointer;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(32, 200, 255, 0.06),
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px color-mix(in srgb, var(--color-accent) 6%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.04);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
 }
 
 .session-panel.active {
-  border-color: rgba(32, 200, 255, 0.55);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(32, 200, 255, 0.5),
-    0 0 24px rgba(32, 200, 255, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px color-mix(in srgb, var(--color-accent) 50%, transparent),
+    0 0 24px color-mix(in srgb, var(--color-accent) 25%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .session-panel-embedded {
@@ -1339,7 +1339,7 @@ function getTerminalStyle(terminalContent) {
   gap: 8px;
   padding: 4px 8px;
   background:
-    linear-gradient(160deg, rgba(32, 200, 255, 0.10) 0%, transparent 46%),
+    linear-gradient(160deg, color-mix(in srgb, var(--color-accent) 10%, transparent) 0%, transparent 46%),
     var(--color-bg-tertiary);
   border-bottom: 1px solid var(--color-border-subtle);
   border-left: 2px solid var(--color-accent);
@@ -1413,7 +1413,7 @@ function getTerminalStyle(terminalContent) {
 }
 
 .session-agent-status.running {
-  background: rgba(32, 200, 255, 0.2);
+  background: color-mix(in srgb, var(--color-accent) 20%, transparent);
   color: var(--color-accent);
 }
 
@@ -1495,7 +1495,7 @@ function getTerminalStyle(terminalContent) {
 .message-filter-toggle.has-filter {
   color: var(--color-accent);
   border-color: var(--color-accent);
-  background: rgba(32, 200, 255, 0.1);
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
 }
 
 .message-filter-count {
@@ -1593,7 +1593,7 @@ function getTerminalStyle(terminalContent) {
 .message-filter-type-chip.checked {
   color: var(--color-accent);
   border-color: var(--color-accent);
-  background: rgba(32, 200, 255, 0.12);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
 }
 
 .message-filter-input {
@@ -1663,12 +1663,12 @@ function getTerminalStyle(terminalContent) {
 
 .message-filter-apply {
   border: 1px solid var(--color-accent);
-  background: rgba(32, 200, 255, 0.15);
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
   color: var(--color-accent);
 }
 
 .message-filter-apply:hover {
-  background: rgba(32, 200, 255, 0.25);
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
 }
 
 .message-filter-empty {
@@ -1710,7 +1710,7 @@ function getTerminalStyle(terminalContent) {
 }
 
 .message-user_input {
-  background: rgba(32, 200, 255, 0.35);
+  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
   border-left: 3px solid var(--color-accent);
 }
 
@@ -1843,8 +1843,8 @@ function getTerminalStyle(terminalContent) {
   width: 12px;
   height: 11px;
   border-radius: 50% 50% 46% 46%;
-  background: linear-gradient(180deg, #7ee7ff 0%, #20c8ff 100%);
-  box-shadow: 0 0 6px rgba(32, 200, 255, 0.65), 0 0 2px rgba(126, 231, 255, 0.9);
+  background: linear-gradient(180deg, #7ee7ff 0%, var(--color-accent) 100%);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--color-accent) 65%, transparent), 0 0 2px rgba(126, 231, 255, 0.9);
 }
 
 .stream-caret-pet .stream-caret-ear {
@@ -1852,7 +1852,7 @@ function getTerminalStyle(terminalContent) {
   top: -3px;
   width: 5px;
   height: 5px;
-  background: #20c8ff;
+  background: var(--color-accent);
   border-radius: 2px 2px 0 0;
 }
 
@@ -2211,7 +2211,7 @@ function getTerminalStyle(terminalContent) {
 }
 
 .send-btn {
-  background: rgba(32, 200, 255, 0.15);
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
   color: var(--color-accent);
   border: 1px solid var(--color-accent);
   min-width: 64px;
@@ -2219,7 +2219,7 @@ function getTerminalStyle(terminalContent) {
 }
 
 .send-btn:hover:not(:disabled) {
-  background: rgba(32, 200, 255, 0.25);
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
 }
 
 .action-btn:disabled,
@@ -2286,8 +2286,8 @@ function getTerminalStyle(terminalContent) {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  background: rgba(32, 200, 255, 0.08);
-  border: 1px solid rgba(32, 200, 255, 0.3);
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 30%, transparent);
   border-radius: var(--tile-radius-xs);
   margin: 0 8px 8px;
 }
@@ -2317,13 +2317,13 @@ function getTerminalStyle(terminalContent) {
 }
 
 .panel-confirm-yes {
-  background: rgba(32, 200, 255, 0.15);
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
   color: var(--color-accent);
   border: 1px solid var(--color-accent);
 }
 
 .panel-confirm-yes:hover {
-  background: rgba(32, 200, 255, 0.25);
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
 }
 
 .panel-confirm-no {
@@ -2340,6 +2340,6 @@ function getTerminalStyle(terminalContent) {
   background: var(--color-accent);
   color: #fff;
   border-color: var(--color-accent);
-  box-shadow: 0 0 8px rgba(32, 200, 255, 0.3);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-accent) 30%, transparent);
 }
 </style>

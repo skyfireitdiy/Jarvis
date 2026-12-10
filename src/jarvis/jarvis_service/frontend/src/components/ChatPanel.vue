@@ -513,7 +513,7 @@ watch(
   width: 44px;
   height: 36px;
   font-size: 18px;
-  background: var(--color-accent, #20c8ff);
+  background: var(--color-accent, var(--color-accent));
   color: #fff;
   border-radius: 8px;
 }
@@ -544,7 +544,7 @@ watch(
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(32, 200, 255, 0.06),
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px color-mix(in srgb, var(--color-accent) 6%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.04);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -590,7 +590,7 @@ watch(
   justify-content: space-between;
   padding: 2px 10px;
   background:
-    linear-gradient(160deg, rgba(32, 200, 255, 0.10) 0%, transparent 46%),
+    linear-gradient(160deg, color-mix(in srgb, var(--color-accent) 10%, transparent) 0%, transparent 46%),
     var(--color-bg-tertiary);
   border-bottom: 1px solid var(--color-border-subtle);
   border-left: 2px solid var(--color-accent);
@@ -633,7 +633,7 @@ watch(
 
 .chat-message-new {
   animation: chat-message-slide-in 0.4s ease-out;
-  background: rgba(32, 200, 255, 0.08);
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
   border-radius: 6px;
 }
 
@@ -641,12 +641,12 @@ watch(
   from {
     opacity: 0;
     transform: translateY(-8px);
-    background: rgba(32, 200, 255, 0.25);
+    background: color-mix(in srgb, var(--color-accent) 25%, transparent);
   }
   to {
     opacity: 1;
     transform: translateY(0);
-    background: rgba(32, 200, 255, 0.08);
+    background: color-mix(in srgb, var(--color-accent) 8%, transparent);
   }
 }
 
@@ -743,7 +743,7 @@ watch(
 }
 
 .chat-create-room-input:focus {
-  border-color: var(--color-accent, #20c8ff);
+  border-color: var(--color-accent, var(--color-accent));
 }
 
 .chat-create-room-input::placeholder {
@@ -757,7 +757,7 @@ watch(
 }
 
 .chat-create-confirm {
-  color: var(--color-accent, #20c8ff) !important;
+  color: var(--color-accent, var(--color-accent)) !important;
 }
 
 .chat-create-cancel {
@@ -799,17 +799,17 @@ watch(
 
 .chat-room-item.active {
   background: var(--color-bg-active);
-  border-left: 3px solid var(--color-accent, #20c8ff);
+  border-left: 3px solid var(--color-accent, var(--color-accent));
   font-weight: 600;
   border-radius: 6px;
-  box-shadow: 0 1px 4px rgba(32, 200, 255, 0.2);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--color-accent) 20%, transparent);
 }
 
 .chat-client-item.active {
   background: var(--color-bg-active);
-  border-left: 3px solid var(--color-accent, #20c8ff);
+  border-left: 3px solid var(--color-accent, var(--color-accent));
   border-radius: 6px;
-  box-shadow: 0 1px 4px rgba(32, 200, 255, 0.2);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--color-accent) 20%, transparent);
 }
 
 /* 在线/离线状态圆点 */
@@ -834,7 +834,7 @@ watch(
 
 .chat-room-item.joined:not(.active) {
   background: var(--color-bg-secondary);
-  border-left: 3px solid var(--color-primary, #20c8ff);
+  border-left: 3px solid var(--color-primary, var(--color-accent));
 }
 
 .chat-room-item:not(.joined) {
@@ -991,7 +991,7 @@ watch(
 }
 
 .chat-input:focus {
-  border-color: var(--color-accent, #20c8ff);
+  border-color: var(--color-accent, var(--color-accent));
 }
 
 .chat-input::placeholder {
@@ -1081,7 +1081,7 @@ watch(
   padding: 4px 6px;
 }
 .chat-image-btn:hover {
-  color: var(--accent-color, #20c8ff);
+  color: var(--accent-color, var(--color-accent));
 }
 
 .chat-message-image {
@@ -1106,7 +1106,7 @@ watch(
   max-height: 80px;
   border-radius: 6px;
   object-fit: contain;
-  border: 2px solid var(--accent-color, #20c8ff);
+  border: 2px solid var(--accent-color, var(--color-accent));
 }
 .chat-pending-image-remove {
   position: absolute;

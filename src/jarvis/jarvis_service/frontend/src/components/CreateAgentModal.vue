@@ -314,7 +314,7 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
   white-space: nowrap;
 }
 .recent-dir-tag:hover {
-  background-color: var(--color-primary, #20c8ff);
+  background-color: var(--color-primary, var(--color-accent));
   color: white;
 }
 
@@ -375,7 +375,7 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
   border: 1px solid var(--color-border-subtle);
   border-radius: 14px;
   padding: 28px;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(32, 200, 255, 0.06),
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px color-mix(in srgb, var(--color-accent) 6%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.04);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -455,7 +455,7 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
   border-color: var(--color-accent);
   background: var(--color-bg-tertiary);
   box-shadow: 0 0 0 2px var(--color-accent-subtle),
-    0 0 12px rgba(32, 200, 255, 0.2);
+    0 0 12px color-mix(in srgb, var(--color-accent) 20%, transparent);
 }
 
 .create-agent-modal select.form-control option {
@@ -491,17 +491,17 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
 }
 
 .create-agent-modal .btn.primary {
-  background: linear-gradient(135deg, #0a3a5c 0%, #20c8ff 100%);
+  background: linear-gradient(135deg, #0a3a5c 0%, var(--color-accent) 100%);
   color: #060911;
   font-weight: 600;
-  border: 1px solid rgba(32, 200, 255, 0.3);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 30%, transparent);
   box-shadow: 0 4px 12px rgba(0, 120, 190, 0.25);
   transition: all 0.2s ease;
 }
 
 .create-agent-modal .btn.primary:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 16px rgba(32, 200, 255, 0.35);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
 
 .create-agent-modal .btn:disabled {

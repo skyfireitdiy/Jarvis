@@ -135,19 +135,19 @@ onUnmounted(() => {
 }
 
 .ghost-btn:hover {
-  background: rgba(32, 200, 255, 0.1);
-  border-color: var(--accent, #20c8ff);
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  border-color: var(--accent, var(--color-accent));
 }
 
 .ghost-btn.default {
-  background: rgba(32, 200, 255, 0.15);
-  border-color: var(--accent, #20c8ff);
-  color: var(--accent, #20c8ff);
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+  border-color: var(--accent, var(--color-accent));
+  color: var(--accent, var(--color-accent));
   font-weight: 600;
 }
 
 .ghost-btn.default:hover {
-  background: rgba(32, 200, 255, 0.25);
-  border-color: var(--accent, #20c8ff);
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
+  border-color: var(--accent, var(--color-accent));
 }
 </style>

@@ -309,7 +309,7 @@
   min-width: 44px;
   background: var(--color-bg-tertiary);
   border-color: var(--color-accent-subtle);
-  color: #20c8ff;
+  color: var(--color-accent);
 }
 
 .completion-btn:hover:not(:disabled) {

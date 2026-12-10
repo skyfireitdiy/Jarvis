@@ -254,6 +254,36 @@
         </div>
       </div>
 
+      <div class="form-group">
+        <label>主题色</label>
+        <div class="form-help" style="margin-bottom:10px">选择一个基础色，界面强调色、边框、光晕等会自动推导出一整套配色。</div>
+        <div class="theme-color-row">
+          <button
+            v-for="preset in themeColorPresets"
+            :key="preset.value"
+            type="button"
+            class="theme-color-swatch"
+            :class="{ active: preset.value === localThemeColor }"
+            :style="{ background: preset.value }"
+            :title="preset.name || preset.value"
+            @click="selectThemeColor(preset.value)"
+          ></button>
+          <label class="theme-color-custom" title="自定义颜色">
+            <input
+              type="color"
+              :value="localThemeColor"
+              @input="selectThemeColor($event.target.value)"
+            />
+            <span>自定义</span>
+          </label>
+          <button
+            type="button"
+            class="ghost-btn theme-color-reset"
+            @click="selectThemeColor(defaultThemeColor)"
+          >恢复默认</button>
+        </div>
+      </div>
+
       <div class="modal-actions">
         <button class="ghost-btn" @click="close">关闭</button>
       </div>
@@ -307,7 +337,13 @@ const props = defineProps({
   // 工作区壁纸 URL（网关 /uploads/wallpaper/... 相对路径，空串表示未设置）
   wallpaperUrl: { type: String, default: '' },
   // 界面透明度（20~100，100 表示完全不透明）
-  uiOpacity: { type: Number, default: 100 }
+  uiOpacity: { type: Number, default: 100 },
+  // 主题色（十六进制，如 #20c8ff），用于推导整套强调色变量
+  themeColor: { type: String, default: '#20c8ff' },
+  // 预设主题色列表
+  themeColorPresets: { type: Array, default: () => [] },
+  // 默认主题色（用于「恢复默认」）
+  defaultThemeColor: { type: String, default: '#20c8ff' }
 })
 
 const emit = defineEmits([
@@ -332,7 +368,8 @@ const emit = defineEmits([
   'saveDaemonPortSetting',
   'saveWallpaperSetting',
   'update:uiOpacity',
-  'saveUiOpacitySetting'
+  'saveUiOpacitySetting',
+  'saveThemeColorSetting'
 ])
 
 // 本地状态
@@ -359,6 +396,8 @@ const WALLPAPER_MAX_COUNT = 20
 const canUploadMore = computed(() => gatewayWallpapers.value.length < WALLPAPER_MAX_COUNT)
 // 界面透明度（20~100）
 const localUiOpacity = ref(normalizeOpacity(props.uiOpacity))
+// 主题色（本地副本，选择后立即向上同步并持久化）
+const localThemeColor = ref(normalizeThemeColor(props.themeColor))
 const changePasswordForm = ref({ old_password: '', new_password: '', confirm_password: '' })
 const loading = ref(false)
 // 节点显示名本地副本（编辑中，input 时即时更新并向上同步）
@@ -420,6 +459,16 @@ function normalizeOpacity(value) {
   const num = Number(value)
   if (!Number.isFinite(num)) return 100
   return Math.min(100, Math.max(20, Math.round(num)))
+}
+
+// 主题色归一化为 #rrggbb（非法输入回退到默认色）
+function normalizeThemeColor(value) {
+  const raw = String(value || '').trim()
+  if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw.toLowerCase()
+  if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
+    return '#' + raw.slice(1).split('').map((c) => c + c).join('').toLowerCase()
+  }
+  return normalizeThemeColor(props.defaultThemeColor)
 }
 
 // 壁纸单文件上限，与网关 /api/wallpaper/upload 保持一致
@@ -632,6 +681,12 @@ function onUiOpacityCommit() {
   emit('saveUiOpacitySetting', localUiOpacity.value)
 }
 
+// 主题色选择：立即生效并持久化（父组件负责推导整套强调色变量）
+function selectThemeColor(value) {
+  localThemeColor.value = normalizeThemeColor(value)
+  emit('saveThemeColorSetting', localThemeColor.value)
+}
+
 // 监听props变化
 watch(() => props.autoLoginEnabled, (newVal) => {
   localAutoLoginEnabled.value = newVal
@@ -675,6 +730,9 @@ watch(() => props.uiOpacity, (newVal) => {
   // 上传/拖动过程中避免被父组件回写覆盖
   if (wallpaperUploading.value) return
   localUiOpacity.value = normalizeOpacity(newVal)
+})
+watch(() => props.themeColor, (newVal) => {
+  localThemeColor.value = normalizeThemeColor(newVal)
 })
 // 设置弹窗打开时查询网关壁纸：换电脑/换浏览器后本机 localStorage 没有记录，
 // 但网关已保存壁纸，需要让用户看到并启用（否则会以为壁纸丢了）。
@@ -810,7 +868,7 @@ async function changePassword() {
   border: 1px solid var(--color-border-subtle);
   border-radius: 14px;
   padding: 20px 22px;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(32, 200, 255, 0.06),
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px color-mix(in srgb, var(--color-accent) 6%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.04);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -1056,7 +1114,7 @@ async function changePassword() {
   padding: 8px 12px;
   border-left: 2px solid var(--color-accent);
   border-radius: 10px;
-  background: linear-gradient(160deg, rgba(32, 200, 255, 0.10) 0%, transparent 46%),
+  background: linear-gradient(160deg, color-mix(in srgb, var(--color-accent) 10%, transparent) 0%, transparent 46%),
     var(--color-bg-tertiary);
 }
 
@@ -1282,7 +1340,7 @@ async function changePassword() {
   align-items: center;
   justify-content: center;
   background: var(--color-bg-tertiary, rgba(18, 30, 50, 0.65));
-  border: 1px solid var(--color-border, rgba(32, 200, 255, 0.18));
+  border: 1px solid var(--color-border, color-mix(in srgb, var(--color-accent) 18%, transparent));
   color: var(--text-secondary, #8ba3b8);
   font-size: 12px;
 }
@@ -1337,12 +1395,12 @@ async function changePassword() {
 
 .wallpaper-thumb:hover {
   transform: translateY(-1px);
-  border-color: var(--color-border-subtle, rgba(32, 200, 255, 0.35));
+  border-color: var(--color-border-subtle, color-mix(in srgb, var(--color-accent) 35%, transparent));
 }
 
 .wallpaper-thumb.active {
-  border-color: var(--color-accent, #20c8ff);
-  box-shadow: 0 0 0 1px var(--color-accent, #20c8ff);
+  border-color: var(--color-accent, var(--color-accent));
+  box-shadow: 0 0 0 1px var(--color-accent, var(--color-accent));
 }
 
 .wallpaper-thumb img {
@@ -1383,8 +1441,8 @@ async function changePassword() {
   margin-top: 10px;
   padding: 8px 12px;
   border-radius: var(--tile-radius-xs, 8px);
-  background: rgba(32, 200, 255, 0.08);
-  border-left: 2px solid var(--color-accent, #20c8ff);
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+  border-left: 2px solid var(--color-accent, var(--color-accent));
   color: var(--text-secondary, #8ba3b8);
   font-size: 12px;
   line-height: 1.5;
@@ -1399,7 +1457,7 @@ async function changePassword() {
 .opacity-slider {
   flex: 1;
   min-width: 0;
-  accent-color: var(--color-accent, #20c8ff);
+  accent-color: var(--color-accent, var(--color-accent));
   cursor: pointer;
 }
 
@@ -1409,6 +1467,63 @@ async function changePassword() {
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary, #8ba3b8);
   font-size: 13px;
+}
+
+/* 主题色选择 */
+.theme-color-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.theme-color-swatch {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: 0 0 0 1px var(--color-border, rgba(255, 255, 255, 0.15));
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.theme-color-swatch:hover {
+  transform: scale(1.1);
+}
+
+.theme-color-swatch.active {
+  border-color: var(--color-text-primary, #fff);
+  box-shadow: 0 0 0 2px var(--color-accent, var(--color-accent));
+}
+
+.theme-color-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--tile-radius-xs, 8px);
+  background: var(--color-bg-tertiary, rgba(18, 30, 50, 0.65));
+  border: 1px solid var(--color-border, color-mix(in srgb, var(--color-accent) 18%, transparent));
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--color-text-secondary, #8ba3b8);
+}
+
+.theme-color-custom input[type="color"] {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.theme-color-reset {
+  margin-left: auto;
+  padding: 5px 12px;
+  font-size: 12px;
+  border-radius: var(--tile-radius-xs, 8px);
 }
 
 /* ========== 私钥显示区域样式 ========== */

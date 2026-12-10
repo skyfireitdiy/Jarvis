@@ -381,7 +381,7 @@ defineExpose({
 
 .workspace-panel-active {
   border-color: var(--color-accent);
-  box-shadow: 0 0 0 1px var(--color-accent), 0 0 12px rgba(32, 200, 255, 0.15);
+  box-shadow: 0 0 0 1px var(--color-accent), 0 0 12px color-mix(in srgb, var(--color-accent) 15%, transparent);
 }
 
 .workspace-panel-dragging {

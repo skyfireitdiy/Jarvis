@@ -145,6 +145,7 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import PetMiniTopology from './PetMiniTopology.vue'
+import { resolveAccentColor } from '../utils/themeColor.js'
 
 const props = defineProps({
   isConnected: { type: Boolean, default: true },
@@ -783,7 +784,7 @@ function schedulePetEncourage() {
 
 // 撒花特效
 function spawnPetConfetti(x, y) {
-  const colors = ['#20c8ff', '#7ee7ff', '#ff8ad8', '#ffd166', '#a78bfa']
+  const colors = [resolveAccentColor(), '#7ee7ff', '#ff8ad8', '#ffd166', '#a78bfa']
   for (let i = 0; i < 14; i++) {
     const el = document.createElement('div')
     el.className = 'pet-confetti'
@@ -1825,7 +1826,7 @@ defineExpose({
   border-radius: 50%;
   pointer-events: none;
   opacity: 0.25;
-  background: radial-gradient(50% 50% at 50% 50%, rgba(32, 200, 255, 0.35) 0%, transparent 70%);
+  background: radial-gradient(50% 50% at 50% 50%, color-mix(in srgb, var(--color-accent) 35%, transparent) 0%, transparent 70%);
   animation: pet-glow 2.6s ease-in-out infinite;
 }
 
@@ -1872,7 +1873,7 @@ defineExpose({
   font-weight: 700;
   line-height: 1;
   color: #b8f4ff;
-  text-shadow: 0 0 6px rgba(126, 231, 255, 0.95), 0 0 14px rgba(32, 200, 255, 0.7);
+  text-shadow: 0 0 6px rgba(126, 231, 255, 0.95), 0 0 14px color-mix(in srgb, var(--color-accent) 70%, transparent);
   opacity: 0.85;
   /* 反向旋转抵消 orbit 自转，使字符始终正立；压扁由容器统一处理 */
   animation-name: pet-rune-counter, pet-rune-glow;
@@ -1892,7 +1893,7 @@ defineExpose({
   margin: -62px 0 0 -62px;
   border-radius: 50%;
   border: 1px solid rgba(126, 231, 255, 0.22);
-  box-shadow: inset 0 0 24px rgba(32, 200, 255, 0.18), 0 0 18px rgba(32, 200, 255, 0.12);
+  box-shadow: inset 0 0 24px color-mix(in srgb, var(--color-accent) 18%, transparent), 0 0 18px color-mix(in srgb, var(--color-accent) 12%, transparent);
   opacity: 0.7;
   animation: pet-rune-breathe 3.4s ease-in-out infinite;
 }
@@ -1993,7 +1994,7 @@ defineExpose({
   font-size: 11px;
   line-height: 1;
   color: #d8f6ff;
-  text-shadow: 0 0 6px rgba(126, 231, 255, 0.95), 0 0 12px rgba(32, 200, 255, 0.7);
+  text-shadow: 0 0 6px rgba(126, 231, 255, 0.95), 0 0 12px color-mix(in srgb, var(--color-accent) 70%, transparent);
   transform: translateY(-104px) scaleY(calc(1 / var(--orbit-squash, 1)));
   animation: pet-orbit-rune-glow 2.6s ease-in-out infinite;
 }
@@ -2040,11 +2041,11 @@ defineExpose({
 }
 .pet-float.rune-running .pet-rune-glyph {
   color: #d8fbff;
-  text-shadow: 0 0 8px rgba(126, 231, 255, 1), 0 0 20px rgba(32, 200, 255, 0.95);
+  text-shadow: 0 0 8px rgba(126, 231, 255, 1), 0 0 20px color-mix(in srgb, var(--color-accent) 95%, transparent);
 }
 .pet-float.rune-running .pet-rune-core {
   border-color: rgba(126, 231, 255, 0.5);
-  box-shadow: inset 0 0 30px rgba(32, 200, 255, 0.35), 0 0 26px rgba(32, 200, 255, 0.35);
+  box-shadow: inset 0 0 30px color-mix(in srgb, var(--color-accent) 35%, transparent), 0 0 26px color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
 
 /* 等待输入：转为金色脉冲，警示感 */
@@ -2110,7 +2111,7 @@ defineExpose({
   transform: translateX(-50%);
   background: linear-gradient(160deg, #2ee6ff 0%, #1a9fd6 55%, #0e6f9e 100%);
   border-radius: 50% 50% 46% 46%;
-  box-shadow: 0 0 18px rgba(32, 200, 255, 0.45), inset 0 -6px 12px rgba(0, 0, 0, 0.25),
+  box-shadow: 0 0 18px color-mix(in srgb, var(--color-accent) 45%, transparent), inset 0 -6px 12px rgba(0, 0, 0, 0.25),
     inset 0 4px 8px rgba(255, 255, 255, 0.18);
   transition: transform 0.25s ease;
 }
@@ -2123,7 +2124,7 @@ defineExpose({
   border-left: 18px solid transparent;
   border-right: 18px solid transparent;
   border-bottom: 27px solid #23b9e8;
-  filter: drop-shadow(0 0 6px rgba(32, 200, 255, 0.5));
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--color-accent) 50%, transparent));
   transition: transform 0.25s ease;
 }
 
@@ -2191,7 +2192,7 @@ defineExpose({
   border-radius: 50%;
   transform-origin: 0% 100%;
   animation: pet-tail 1.6s ease-in-out infinite;
-  filter: drop-shadow(0 0 6px rgba(32, 200, 255, 0.45));
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--color-accent) 45%, transparent));
 }
 
 .pet-shadow {
@@ -2264,7 +2265,7 @@ defineExpose({
   line-height: 1;
   border: none;
   border-radius: 50%;
-  background: rgba(32, 200, 255, 0.12);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   cursor: pointer;
   pointer-events: auto;
   z-index: 5;
@@ -2274,7 +2275,7 @@ defineExpose({
 
 .pet-sfx-btn:hover {
   opacity: 1;
-  background: rgba(32, 200, 255, 0.25);
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
   transform: scale(1.12);
 }
 
@@ -2298,7 +2299,7 @@ defineExpose({
   line-height: 1;
   border: none;
   border-radius: 50%;
-  background: rgba(32, 200, 255, 0.12);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   cursor: pointer;
   pointer-events: auto;
   z-index: 5;
@@ -2325,7 +2326,7 @@ defineExpose({
   line-height: 1;
   border: none;
   border-radius: 50%;
-  background: rgba(32, 200, 255, 0.12);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   cursor: pointer;
   pointer-events: auto;
   z-index: 5;
@@ -2334,7 +2335,7 @@ defineExpose({
 }
 .pet-pin-btn:hover {
   opacity: 1;
-  background: rgba(32, 200, 255, 0.25);
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
   transform: scale(1.12);
 }
 .pet-pin-btn.is-on {
@@ -2357,7 +2358,7 @@ defineExpose({
   line-height: 1;
   border: none;
   border-radius: 50%;
-  background: rgba(32, 200, 255, 0.12);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   cursor: pointer;
   pointer-events: auto;
   z-index: 5;
@@ -2366,7 +2367,7 @@ defineExpose({
 }
 .pet-power-btn:hover {
   opacity: 1;
-  background: rgba(32, 200, 255, 0.25);
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
   transform: scale(1.12);
 }
 .pet-power-btn.is-on {
@@ -2504,8 +2505,8 @@ defineExpose({
   font-size: 12px;
   font-weight: 600;
   color: #06131f;
-  background: linear-gradient(135deg, #7ee7ff, #20c8ff);
-  box-shadow: 0 0 14px rgba(32, 200, 255, 0.6);
+  background: linear-gradient(135deg, #7ee7ff, var(--color-accent));
+  box-shadow: 0 0 14px color-mix(in srgb, var(--color-accent) 60%, transparent);
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
@@ -2740,9 +2741,9 @@ defineExpose({
   font-size: 12px;
   font-weight: 700;
   color: #06131f;
-  background: linear-gradient(135deg, #7ee7ff, #20c8ff);
+  background: linear-gradient(135deg, #7ee7ff, var(--color-accent));
   border-radius: 11px;
-  box-shadow: 0 0 12px rgba(32, 200, 255, 0.6);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--color-accent) 60%, transparent);
   pointer-events: none;
   z-index: 4;
 }
@@ -2795,7 +2796,7 @@ defineExpose({
   padding: 0;
   font-size: 14px;
   line-height: 1;
-  border: 1px solid rgba(32, 200, 255, 0.22);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 22%, transparent);
   border-radius: 50%;
   background: rgba(15, 30, 48, 0.55);
   cursor: grab;
@@ -2807,8 +2808,8 @@ defineExpose({
 .pet-restore:hover {
   opacity: 1;
   transform: scale(1.15);
-  background: rgba(32, 200, 255, 0.22);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45), 0 0 12px rgba(32, 200, 255, 0.3);
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45), 0 0 12px color-mix(in srgb, var(--color-accent) 30%, transparent);
 }
 
 
@@ -2819,7 +2820,7 @@ defineExpose({
   font-weight: 700;
   opacity: 0;
   pointer-events: none;
-  text-shadow: 0 0 8px rgba(32, 200, 255, 0.6);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--color-accent) 60%, transparent);
 }
 
 .pet-zzz.z1 { left: 58%; top: 42px; font-size: 13px; }
@@ -2941,7 +2942,7 @@ defineExpose({
 .pet-float.is-casting .pet-rune-core {
   animation-duration: 0.5s;
   border-color: rgba(126, 231, 255, 0.85);
-  box-shadow: inset 0 0 34px rgba(32, 200, 255, 0.55), 0 0 30px rgba(32, 200, 255, 0.5);
+  box-shadow: inset 0 0 34px color-mix(in srgb, var(--color-accent) 55%, transparent), 0 0 30px color-mix(in srgb, var(--color-accent) 50%, transparent);
 }
 
 @keyframes pet-cast-float {
@@ -3150,7 +3151,7 @@ defineExpose({
 .pet-note {
   font-size: 17px;
   color: #7ee7ff;
-  text-shadow: 0 0 8px rgba(32, 200, 255, 0.6);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--color-accent) 60%, transparent);
   animation: pet-note-float 1.6s ease-out forwards;
 }
 

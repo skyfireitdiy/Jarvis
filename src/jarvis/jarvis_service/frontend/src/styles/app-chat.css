@@ -54,7 +54,7 @@
 }
 
 .message.message-user_input .badge {
-  background: rgba(32, 200, 255, 0.15);
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
   color: var(--color-accent);
   font-size: 10px;
   padding: 2px 6px;
@@ -147,7 +147,7 @@
 
 .message-meta-left .agent-name {
   font-size: 10px;
-  color: #20c8ff;
+  color: var(--color-accent);
   font-weight: 500;
 }
 
@@ -162,7 +162,7 @@
 }
 
 .message-meta-left .interactive {
-  color: #20c8ff;
+  color: var(--color-accent);
 }
 
 .message-meta-left .timestamp {
@@ -201,7 +201,7 @@
 }
 
 .message-agent {
-  color: #20c8ff;
+  color: var(--color-accent);
 }
 
 .message-separator {
@@ -312,7 +312,7 @@
   display: inline-flex;
   align-self: flex-start;
   max-width: 100%;
-  color: #20c8ff;
+  color: var(--color-accent);
   text-decoration: none;
 }
 
@@ -354,7 +354,7 @@
   display: inline-flex;
   align-self: flex-start;
   max-width: 100%;
-  color: #20c8ff;
+  color: var(--color-accent);
   text-decoration: none;
 }
 

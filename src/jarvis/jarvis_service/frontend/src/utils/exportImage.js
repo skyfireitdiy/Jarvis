@@ -3,6 +3,7 @@
  * 将 Markdown 渲染后的消息内容合成为带信息条的 PNG，优先复制到剪贴板，失败时降级为下载。
  */
 import { toBlob } from "html-to-image";
+import { hexToRgb } from "./themeColor.js";
 
 // 图片合成参数（与前端深色主题保持一致）
 const PADDING = 24; // 内容四周留白
@@ -19,6 +20,28 @@ const BORDER_COLOR = "rgba(32, 200, 255, 0.25)";
 const TEXT_PRIMARY = "#d6e4f0";
 const TEXT_SECONDARY = "#8ba3b8";
 const ACCENT = "#20c8ff";
+
+/**
+ * 读取当前主题强调色（跟随用户在设置中选择的主题色）。
+ * canvas 绘制不认 CSS 变量，需在运行时从 :root 计算样式取实际值。
+ */
+function resolveAccentColor() {
+  if (typeof window === "undefined" || !document?.documentElement) return ACCENT;
+  const value = getComputedStyle(document.documentElement)
+    .getPropertyValue("--color-accent")
+    .trim();
+  return value || ACCENT;
+}
+
+/**
+ * 信息条分隔线颜色：跟随主题强调色，25% 透明度（与 BORDER_COLOR 默认值一致）。
+ */
+function resolveBorderColor() {
+  const accent = resolveAccentColor();
+  const rgb = hexToRgb(accent);
+  if (!rgb) return BORDER_COLOR;
+  return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25)`;
+}
 
 /**
  * 是否为移动端/触屏设备
@@ -149,7 +172,7 @@ function composeImage(contentBitmap, meta, contentW, contentH, scale) {
   // 顶部信息条
   ctx.fillStyle = HEADER_BG;
   ctx.fillRect(0, 0, width, headerH);
-  ctx.strokeStyle = BORDER_COLOR;
+  ctx.strokeStyle = resolveBorderColor();
   ctx.lineWidth = 1 * s;
   ctx.beginPath();
   ctx.moveTo(0, headerH + 0.5);
@@ -159,7 +182,7 @@ function composeImage(contentBitmap, meta, contentW, contentH, scale) {
   // 左侧：Jarvis 标识 + 标题
   ctx.textBaseline = "middle";
   ctx.font = `bold ${16 * s}px sans-serif`;
-  ctx.fillStyle = ACCENT;
+  ctx.fillStyle = resolveAccentColor();
   const brandText = "◆ Jarvis";
   ctx.fillText(brandText, padding, headerH / 2);
   const brandW = ctx.measureText(brandText).width;

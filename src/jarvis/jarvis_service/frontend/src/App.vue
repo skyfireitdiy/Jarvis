@@ -1433,6 +1433,9 @@
       :daemonPort="daemonPort"
       :wallpaperUrl="wallpaperUrl"
       :uiOpacity="uiOpacity"
+      :themeColor="themeColor"
+      :themeColorPresets="THEME_COLOR_PRESETS"
+      :defaultThemeColor="DEFAULT_THEME_COLOR"
       @update:visible="showSettingsModal = $event"
       @update:autoLoginEnabled="autoLoginEnabled = $event"
       @saveAutoLoginSetting="saveAutoLoginSetting"
@@ -1453,6 +1456,7 @@
       @saveWallpaperSetting="saveWallpaperSetting"
       @update:uiOpacity="uiOpacity = $event"
       @saveUiOpacitySetting="saveUiOpacitySetting"
+      @saveThemeColorSetting="saveThemeColorSetting"
       @confirmClearHistory="confirmClearHistory"
       @disconnectAll="disconnectAll"
     />
@@ -2260,6 +2264,12 @@ import PluginSidebar from './components/PluginSidebar.vue'
 import { fetchPluginExtensions, loadExtensionComponent } from './pluginExtensions.js'
 import { ACTIONS as actionDefs, SPACE_COMMANDS } from './actions/registry.js'
 import { resolveCurrentAgentId } from './utils/currentAgentResolver.js'
+import {
+  DEFAULT_THEME_COLOR,
+  THEME_COLOR_PRESETS,
+  normalizeHexColor,
+  buildThemeColorVars
+} from './utils/themeColor.js'
 import { useAudioNotifications } from './composables/useAudioNotifications.js'
 import { useInputHistory } from './composables/useInputHistory.js'
 import { useAuthBridge } from './composables/useAuthBridge.js'
@@ -7022,6 +7032,16 @@ function saveHideWorkingDirSetting(nextValue = hideWorkingDir.value) {
 const WALLPAPER_STORAGE_KEY = 'jarvis_wallpaper_url'
 const UI_OPACITY_STORAGE_KEY = 'jarvis_ui_opacity'
 const UI_OPACITY_MIN = 20
+// 主题色：用户选一个基础色，由 buildThemeColorVars 推导整套强调色变量
+const THEME_COLOR_STORAGE_KEY = 'jarvis_theme_color'
+function loadThemeColor() {
+  try {
+    return normalizeHexColor(localStorage.getItem(THEME_COLOR_STORAGE_KEY)) || DEFAULT_THEME_COLOR
+  } catch (error) {
+    console.warn('[APPEARANCE] Failed to load theme color:', error)
+    return DEFAULT_THEME_COLOR
+  }
+}
 function normalizeUiOpacity(value) {
   const num = Number(value)
   if (!Number.isFinite(num)) return 100
@@ -7046,6 +7066,7 @@ function loadUiOpacity() {
 }
 const wallpaperUrl = ref(loadWallpaperUrl())
 const uiOpacity = ref(loadUiOpacity())
+const themeColor = ref(loadThemeColor())
 // 壁纸绝对地址（相对路径拼网关地址；网关地址变化时自动重算）
 // 注意：本段代码位于 setup 顶层，而 gatewayUrl 由 useGatewayConnection 在更后面才定义
 // （const 声明，存在 TDZ）。若这里直接调用 getGatewayAddress()（内部读 gatewayUrl.value），
@@ -7062,10 +7083,11 @@ const wallpaperAbsoluteUrl = computed(() => {
   const path = raw.startsWith('/') ? raw : `/${raw}`
   return `${getHttpProtocol()}://${host}:${port}${path}`
 })
-// 注入到根元素的 CSS 变量：壁纸层与透明度
+// 注入到根元素的 CSS 变量：壁纸层、透明度与主题色（主题色推导整套强调色变量）
 const appearanceStyle = computed(() => ({
   '--jarvis-wallpaper': wallpaperAbsoluteUrl.value ? `url("${wallpaperAbsoluteUrl.value}")` : 'none',
-  '--jarvis-ui-opacity': String(uiOpacity.value / 100)
+  '--jarvis-ui-opacity': String(uiOpacity.value / 100),
+  ...buildThemeColorVars(themeColor.value)
 }))
 function saveWallpaperSetting(nextUrl = wallpaperUrl.value) {
   wallpaperUrl.value = String(nextUrl || '').trim()
@@ -7087,6 +7109,21 @@ function saveUiOpacitySetting(nextValue = uiOpacity.value) {
     console.warn('[APPEARANCE] Failed to save ui opacity setting:', error)
   }
 }
+function saveThemeColorSetting(nextValue = themeColor.value) {
+  themeColor.value = normalizeHexColor(nextValue) || DEFAULT_THEME_COLOR
+  try {
+    localStorage.setItem(THEME_COLOR_STORAGE_KEY, themeColor.value)
+  } catch (error) {
+    console.warn('[APPEARANCE] Failed to save theme color setting:', error)
+  }
+}
+// 主题色变化后，已存在的 xterm 终端需重新读取强调色（canvas 绘制，CSS 变量不生效）。
+// 与壁纸 watch 同理，applyTerminalThemeToAll 定义在更后面，推迟到微任务执行避免 TDZ。
+watch(themeColor, () => {
+  nextTick(() => {
+    if (typeof applyTerminalThemeToAll === 'function') applyTerminalThemeToAll()
+  })
+})
 // 有壁纸时给 body 加类名，让 body 的渐变背景透明（否则会遮住壁纸层），
 // 同时把已创建的 Monaco 编辑器切换到透明主题，让壁纸从编辑器区域透出。
 watch(

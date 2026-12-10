@@ -185,7 +185,7 @@ watch(
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(circle at 18% 22%, rgba(32, 200, 255, 0.16), transparent 45%),
+    radial-gradient(circle at 18% 22%, color-mix(in srgb, var(--color-accent) 16%, transparent), transparent 45%),
     radial-gradient(circle at 82% 78%, rgba(54, 255, 124, 0.10), transparent 45%);
   pointer-events: none;
 }
@@ -195,8 +195,8 @@ watch(
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(rgba(32, 200, 255, 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(32, 200, 255, 0.05) 1px, transparent 1px);
+    linear-gradient(color-mix(in srgb, var(--color-accent) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--color-accent) 5%, transparent) 1px, transparent 1px);
   background-size: 44px 44px;
   mask-image: radial-gradient(circle at 50% 50%, #000 0%, transparent 78%);
   -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 0%, transparent 78%);
@@ -209,7 +209,7 @@ watch(
   background: rgba(9, 16, 28, 0.86);
   border: 1px solid var(--color-border-subtle);
   border-radius: 16px;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(32, 200, 255, 0.06),
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px color-mix(in srgb, var(--color-accent) 6%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.04);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -233,7 +233,7 @@ watch(
   min-width: 0;
   padding: 40px 34px;
   background:
-    linear-gradient(160deg, rgba(32, 200, 255, 0.10) 0%, transparent 42%),
+    linear-gradient(160deg, color-mix(in srgb, var(--color-accent) 10%, transparent) 0%, transparent 42%),
     rgba(6, 9, 17, 0.55);
   display: flex;
   flex-direction: column;
@@ -248,8 +248,8 @@ watch(
   position: absolute;
   inset: -50%;
   background-image:
-    linear-gradient(rgba(32, 200, 255, 0.07) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(32, 200, 255, 0.07) 1px, transparent 1px);
+    linear-gradient(color-mix(in srgb, var(--color-accent) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--color-accent) 7%, transparent) 1px, transparent 1px);
   background-size: 34px 34px;
   transform: perspective(420px) rotateX(52deg) translateY(-6%);
   mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, #000 30%, transparent 78%);
@@ -266,7 +266,7 @@ watch(
   left: -20%;
   width: 90%;
   height: 90%;
-  background: radial-gradient(circle, rgba(32, 200, 255, 0.16), transparent 62%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--color-accent) 16%, transparent), transparent 62%);
   filter: blur(28px);
   animation: aurora-breathe 9s ease-in-out infinite;
   pointer-events: none;
@@ -314,7 +314,7 @@ watch(
   position: absolute;
   inset: -6px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(32, 200, 255, 0.35), transparent 68%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--color-accent) 35%, transparent), transparent 68%);
   filter: blur(4px);
   animation: logo-halo 3.6s ease-in-out infinite;
 }
@@ -330,7 +330,7 @@ watch(
   height: 46px;
   object-fit: contain;
   flex-shrink: 0;
-  filter: drop-shadow(0 0 10px rgba(32, 200, 255, 0.55));
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--color-accent) 55%, transparent));
 }
 
 .brand-title h1 {
@@ -338,7 +338,7 @@ watch(
   font-size: 26px;
   font-weight: 800;
   letter-spacing: 0.14em;
-  background: linear-gradient(100deg, #20c8ff 0%, #7ee7ff 28%, #36ff7c 52%, #20c8ff 78%);
+  background: linear-gradient(100deg, var(--color-accent) 0%, #7ee7ff 28%, #36ff7c 52%, var(--color-accent) 78%);
   background-size: 220% 100%;
   -webkit-background-clip: text;
   background-clip: text;
@@ -391,7 +391,7 @@ watch(
   left: -60%;
   width: 45%;
   height: 100%;
-  background: linear-gradient(100deg, transparent, rgba(32, 200, 255, 0.16), transparent);
+  background: linear-gradient(100deg, transparent, color-mix(in srgb, var(--color-accent) 16%, transparent), transparent);
   transform: skewX(-18deg);
   transition: left 0.55s ease;
   pointer-events: none;
@@ -408,9 +408,9 @@ watch(
 
 .quadrant:hover {
   transform: translateX(3px) scale(1.012);
-  background: rgba(32, 200, 255, 0.08);
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
   border-color: var(--color-border);
-  box-shadow: 0 6px 22px rgba(0, 120, 190, 0.22), 0 0 0 1px rgba(32, 200, 255, 0.18);
+  box-shadow: 0 6px 22px rgba(0, 120, 190, 0.22), 0 0 0 1px color-mix(in srgb, var(--color-accent) 18%, transparent);
 }
 
 .quadrant-name {
@@ -490,7 +490,7 @@ watch(
 .form-group input:focus {
   outline: none;
   border-color: var(--color-accent);
-  box-shadow: 0 0 0 3px rgba(32, 200, 255, 0.14);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 14%, transparent);
 }
 
 .form-group input::placeholder {
@@ -512,7 +512,7 @@ watch(
   cursor: pointer;
   margin-top: 8px;
   overflow: hidden;
-  box-shadow: 0 6px 20px rgba(32, 200, 255, 0.28);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--color-accent) 28%, transparent);
   transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
   animation: btn-sheen 4.5s ease-in-out infinite;
 }
@@ -525,7 +525,7 @@ watch(
 .primary-btn:hover:not(:disabled) {
   transform: translateY(-1px);
   filter: brightness(1.06);
-  box-shadow: 0 10px 28px rgba(32, 200, 255, 0.4);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--color-accent) 40%, transparent);
 }
 
 .primary-btn:active:not(:disabled) {
@@ -662,7 +662,7 @@ watch(
   background: var(--color-accent-subtle);
   border: 1px solid var(--color-accent);
   color: var(--color-accent);
-  box-shadow: 0 0 0 0 rgba(32, 200, 255, 0.5);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 50%, transparent);
   animation: topo-pulse 2.4s ease-in-out infinite;
 }
 
@@ -687,7 +687,7 @@ watch(
 .topo-line {
   width: 1px;
   height: 100%;
-  background: linear-gradient(180deg, var(--color-accent), rgba(32, 200, 255, 0.15));
+  background: linear-gradient(180deg, var(--color-accent), color-mix(in srgb, var(--color-accent) 15%, transparent));
   transform-origin: top;
   animation: topo-flow 1.6s ease-in-out infinite;
 }
@@ -703,8 +703,8 @@ watch(
 }
 
 @keyframes topo-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(32, 200, 255, 0.45); }
-  50% { box-shadow: 0 0 0 6px rgba(32, 200, 255, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 45%, transparent); }
+  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--color-accent) 0%, transparent); }
 }
 
 @keyframes topo-flow {

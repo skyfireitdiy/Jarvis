@@ -42,7 +42,7 @@
 }
 
 .workspace-sidebar-resize-handle:hover::after {
-  background: #20c8ff;
+  background: var(--color-accent);
 }
 
 .workspace-sidebar-header {

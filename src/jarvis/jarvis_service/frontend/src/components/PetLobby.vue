@@ -64,7 +64,7 @@
             :y1="link.y1"
             :x2="link.x2"
             :y2="link.y2"
-            :stroke="link.offline ? 'rgba(255,93,108,0.35)' : '#20c8ff'"
+            :stroke="link.offline ? 'rgba(255,93,108,0.35)' : 'var(--color-accent)'"
             :stroke-opacity="link.offline ? 1 : 0.55"
             :stroke-width="1.6"
             :stroke-dasharray="link.offline ? '6 5' : ''"
@@ -98,7 +98,7 @@
             :key="link.key"
             :d="link.d"
             fill="none"
-            :stroke="link.offline ? 'rgba(255,93,108,0.35)' : '#20c8ff'"
+            :stroke="link.offline ? 'rgba(255,93,108,0.35)' : 'var(--color-accent)'"
             :stroke-opacity="link.offline ? 1 : 0.55"
             :stroke-width="1.6"
             :stroke-dasharray="link.offline ? '6 5' : ''"
@@ -697,6 +697,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { normalizeNodeStatus, normalizeAgentStatus, formatBrowserLabel } from './topology.js'
 import { exportElementAsImage } from '../utils/exportImage.js'
+import { resolveAccentColor } from '../utils/themeColor.js'
 
 const props = defineProps({
   agents: { type: Array, default: () => [] },
@@ -937,7 +938,7 @@ let resizeObserver = null
 // ===== 节点与连线（参考大屏「网络拓扑」风格）=====
 // 节点状态配色（与大屏 TopologyOverlay 保持一致）
 const NODE_COLORS = { online: '#34d99b', offline: '#ff5d6c', unknown: '#8a9bb0' }
-const AGENT_COLORS = { running: '#20c8ff', waiting: '#ffb347', idle: '#8a9bb0', stopped: '#ff5d6c' }
+const AGENT_COLORS = computed(() => ({ running: resolveAccentColor(), waiting: '#ffb347', idle: '#8a9bb0', stopped: '#ff5d6c' }))
 
 function nodeColor(state) {
   if (state === 'online') return NODE_COLORS.online
@@ -945,7 +946,7 @@ function nodeColor(state) {
   return NODE_COLORS.unknown
 }
 function agentColor(state) {
-  return AGENT_COLORS[state] || AGENT_COLORS.idle
+  return AGENT_COLORS.value[state] || AGENT_COLORS.value.idle
 }
 
 // 节点在大厅中的坐标：master 居中，其余节点均匀分布在圆周上
@@ -2808,8 +2809,8 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   position: absolute;
   inset: -20%;
   background-image:
-    linear-gradient(rgba(32, 200, 255, 0.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(32, 200, 255, 0.08) 1px, transparent 1px);
+    linear-gradient(color-mix(in srgb, var(--color-accent) 8%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--color-accent) 8%, transparent) 1px, transparent 1px);
   background-size: 56px 56px, 56px 56px;
   mask-image: radial-gradient(circle at 50% 55%, #000 0%, transparent 78%);
   -webkit-mask-image: radial-gradient(circle at 50% 55%, #000 0%, transparent 78%);
@@ -2967,7 +2968,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   text-shadow:
     0 1px 0 rgba(0, 0, 0, 0.55),
     0 -1px 1px rgba(150, 200, 230, 0.12),
-    0 0 18px rgba(32, 200, 255, 0.08);
+    0 0 18px color-mix(in srgb, var(--color-accent) 8%, transparent);
   /* 用噪点/划痕遮罩制造斑驳脱落 */
   -webkit-mask-image:
     repeating-linear-gradient(96deg, #000 0 3px, rgba(0,0,0,0.35) 3px 5px, #000 5px 11px),
@@ -2987,14 +2988,14 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
     text-shadow:
       0 1px 0 rgba(0, 0, 0, 0.55),
       0 -1px 1px rgba(150, 200, 230, 0.12),
-      0 0 18px rgba(32, 200, 255, 0.08);
+      0 0 18px color-mix(in srgb, var(--color-accent) 8%, transparent);
   }
   to {
     opacity: 1;
     text-shadow:
       0 1px 0 rgba(0, 0, 0, 0.7),
       0 -1px 1px rgba(150, 200, 230, 0.2),
-      0 0 26px rgba(32, 200, 255, 0.14);
+      0 0 26px color-mix(in srgb, var(--color-accent) 14%, transparent);
   }
 }
 
@@ -3022,7 +3023,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
 .pet-lobby-glow-a {
   top: -20%;
   left: -12%;
-  background: radial-gradient(circle, rgba(32, 200, 255, 0.22) 0%, transparent 62%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--color-accent) 22%, transparent) 0%, transparent 62%);
 }
 .pet-lobby-glow-b {
   bottom: -24%;
@@ -3039,7 +3040,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   padding: 8px 12px;
   border-radius: 8px;
   background: rgba(8, 18, 30, 0.55);
-  border: 1px solid rgba(32, 200, 255, 0.18);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 18%, transparent);
   backdrop-filter: blur(4px);
   pointer-events: none;
   user-select: none;
@@ -3060,7 +3061,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
 .lobby-dash-divider {
   height: 1px;
   margin: 7px 0 6px;
-  background: linear-gradient(90deg, rgba(32, 200, 255, 0.28), transparent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--color-accent) 28%, transparent), transparent);
 }
 .lobby-dash-row {
   display: flex;
@@ -3141,7 +3142,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   font-size: 12px;
   color: #d6f2ff;
   background: rgba(10, 24, 38, 0.86);
-  border: 1px solid rgba(32, 200, 255, 0.4);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
   border-radius: 999px;
   cursor: pointer;
   backdrop-filter: blur(6px);
@@ -3150,7 +3151,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
 .pet-lobby-roam-toggle:hover,
 .pet-lobby-display-toggle:hover {
   background: rgba(16, 40, 60, 0.95);
-  border-color: rgba(32, 200, 255, 0.75);
+  border-color: color-mix(in srgb, var(--color-accent) 75%, transparent);
 }
 .pet-lobby-roam-toggle.off,
 .pet-lobby-display-toggle.off {
@@ -3193,7 +3194,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   padding: 22px 24px;
   text-align: center;
   background: rgba(9, 16, 28, 0.86);
-  border: 1px solid rgba(32, 200, 255, 0.28);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 28%, transparent);
   border-radius: var(--tile-radius, 10px);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   backdrop-filter: blur(10px);
@@ -3202,7 +3203,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
 .pet-lobby-empty-title {
   font-size: 16px;
   font-weight: 700;
-  color: var(--color-accent, #20c8ff);
+  color: var(--color-accent, var(--color-accent));
   letter-spacing: 0.02em;
 }
 .pet-lobby-empty-desc {
@@ -3224,19 +3225,19 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   font-family: inherit;
   color: #d6f2ff;
   background: rgba(10, 24, 38, 0.9);
-  border: 1px solid rgba(32, 200, 255, 0.4);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
   border-radius: 999px;
   cursor: pointer;
   transition: background 0.2s ease, border-color 0.2s ease, filter 0.2s ease;
 }
 .pet-lobby-empty-btn:hover {
   background: rgba(16, 40, 60, 0.95);
-  border-color: rgba(32, 200, 255, 0.8);
+  border-color: color-mix(in srgb, var(--color-accent) 80%, transparent);
 }
 .pet-lobby-empty-btn.primary {
   color: #060911;
   font-weight: 700;
-  background: var(--gradient-accent, linear-gradient(135deg, #20c8ff 0%, #36ff7c 100%));
+  background: var(--gradient-accent, linear-gradient(135deg, var(--color-accent) 0%, #36ff7c 100%));
   border-color: transparent;
 }
 .pet-lobby-empty-btn.primary:hover {
@@ -3248,7 +3249,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   color: #8ba3b8;
 }
 .pet-lobby-empty-hint b {
-  color: var(--color-accent, #20c8ff);
+  color: var(--color-accent, var(--color-accent));
 }
 /* ===== 迷你宠物 ===== */
 .lobby-pet {
@@ -3318,7 +3319,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   transform: translateX(-50%);
   background: linear-gradient(160deg, #2ee6ff 0%, #1a9fd6 55%, #0e6f9e 100%);
   border-radius: 50% 50% 46% 46%;
-  box-shadow: 0 0 10px rgba(32, 200, 255, 0.45), inset 0 -3px 6px rgba(0, 0, 0, 0.25),
+  box-shadow: 0 0 10px color-mix(in srgb, var(--color-accent) 45%, transparent), inset 0 -3px 6px rgba(0, 0, 0, 0.25),
     inset 0 2px 4px rgba(255, 255, 255, 0.18);
 }
 
@@ -3330,7 +3331,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   border-left: 8px solid transparent;
   border-right: 8px solid transparent;
   border-bottom: 12px solid #23b9e8;
-  filter: drop-shadow(0 0 3px rgba(32, 200, 255, 0.5));
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--color-accent) 50%, transparent));
 }
 .lobby-pet-ear.l { left: 2px; transform: rotate(-18deg); }
 .lobby-pet-ear.r { right: 2px; transform: rotate(18deg); }
@@ -3386,7 +3387,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   border-radius: 50%;
   transform-origin: 0% 100%;
   animation: lobbyPetTail 1.6s ease-in-out infinite;
-  filter: drop-shadow(0 0 3px rgba(32, 200, 255, 0.45));
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--color-accent) 45%, transparent));
 }
 
 @keyframes lobbyPetTail {
@@ -3610,9 +3611,9 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
 .lobby-pet-panel {
   width: 100%;
   background: rgba(10, 24, 38, 0.96);
-  border: 1px solid rgba(32, 200, 255, 0.35);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
   border-radius: 10px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55), 0 0 16px rgba(32, 200, 255, 0.18);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55), 0 0 16px color-mix(in srgb, var(--color-accent) 18%, transparent);
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -3641,7 +3642,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   line-height: 1;
   color: #9fd8ef;
   background: rgba(10, 24, 38, 0.85);
-  border: 1px solid rgba(32, 200, 255, 0.35);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
   border-radius: 6px;
   cursor: pointer;
   opacity: 0.35;
@@ -3652,7 +3653,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
 }
 .lobby-pet-copy:hover {
   color: #dff1fb;
-  border-color: rgba(32, 200, 255, 0.7);
+  border-color: color-mix(in srgb, var(--color-accent) 70%, transparent);
 }
 .lobby-pet-copy.copied {
   opacity: 1;
@@ -3673,7 +3674,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   line-height: 1;
   color: #9fd8ef;
   background: rgba(10, 24, 38, 0.85);
-  border: 1px solid rgba(32, 200, 255, 0.35);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
   border-radius: 6px;
   cursor: pointer;
   opacity: 0.35;
@@ -3684,7 +3685,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
 }
 .lobby-pet-export:hover {
   color: #dff1fb;
-  border-color: rgba(32, 200, 255, 0.7);
+  border-color: color-mix(in srgb, var(--color-accent) 70%, transparent);
 }
 .lobby-pet-export.exported {
   opacity: 1;
@@ -3699,7 +3700,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   overflow-y: auto;
   touch-action: pan-y;
   background: rgba(10, 24, 38, 0.94);
-  border: 1px solid rgba(32, 200, 255, 0.28);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 28%, transparent);
   border-radius: 10px;
   padding: 10px 32px 10px 12px;
   word-break: break-word;
@@ -3737,7 +3738,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   flex: 1;
   min-width: 0;
   background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(32, 200, 255, 0.3);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 30%, transparent);
   border-radius: 6px;
   color: #e6f6ff;
   font-size: 12px;
@@ -3750,8 +3751,8 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
 }
 .lobby-pet-textarea:focus,
 .lobby-pet-input:focus {
-  border-color: rgba(32, 200, 255, 0.7);
-  box-shadow: 0 0 8px rgba(32, 200, 255, 0.25);
+  border-color: color-mix(in srgb, var(--color-accent) 70%, transparent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-accent) 25%, transparent);
 }
 .lobby-pet-send {
   flex: 0 0 auto;
@@ -3762,14 +3763,14 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   justify-content: center;
   padding: 0;
   border-radius: 6px;
-  border: 1px solid rgba(32, 200, 255, 0.4);
-  background: rgba(32, 200, 255, 0.15);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
   color: #7ee7ff;
   cursor: pointer;
   font-size: 13px;
   line-height: 1;
 }
-.lobby-pet-send:hover { background: rgba(32, 200, 255, 0.3); }
+.lobby-pet-send:hover { background: color-mix(in srgb, var(--color-accent) 30%, transparent); }
 
 .lobby-pet-complete {
   flex: 0 0 auto;
@@ -3796,14 +3797,14 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   justify-content: center;
   padding: 0;
   border-radius: 6px;
-  border: 1px solid rgba(32, 200, 255, 0.4);
-  background: rgba(32, 200, 255, 0.15);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
   color: #7ee7ff;
   cursor: pointer;
   font-size: 14px;
   line-height: 1;
 }
-.lobby-pet-at:hover { background: rgba(32, 200, 255, 0.3); }
+.lobby-pet-at:hover { background: color-mix(in srgb, var(--color-accent) 30%, transparent); }
 
 /* 确认气泡 */
 .lobby-pet-confirm {
@@ -3856,7 +3857,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   padding: 4px;
   border-radius: 10px;
   background: rgba(12, 22, 34, 0.96);
-  border: 1px solid rgba(32, 200, 255, 0.35);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
@@ -3866,7 +3867,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   font-size: 12px;
   font-weight: 600;
   color: #9fe4ff;
-  border-bottom: 1px solid rgba(32, 200, 255, 0.18);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-accent) 18%, transparent);
   margin-bottom: 4px;
   white-space: nowrap;
   overflow: hidden;
@@ -3893,7 +3894,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   cursor: pointer;
 }
 .lobby-context-item:hover:not(:disabled) {
-  background: rgba(32, 200, 255, 0.16);
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
 }
 .lobby-context-item:disabled {
   opacity: 0.4;
@@ -3929,7 +3930,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   padding: 16px;
   border-radius: 12px;
   background: rgba(12, 22, 34, 0.98);
-  border: 1px solid rgba(32, 200, 255, 0.35);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
 }
 .lobby-rename-title {
@@ -3950,7 +3951,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   margin-top: 12px;
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid rgba(32, 200, 255, 0.3);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 30%, transparent);
   background: rgba(6, 14, 24, 0.9);
   color: #d7e8f5;
   font-size: 13px;
@@ -3958,7 +3959,7 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   box-sizing: border-box;
 }
 .lobby-rename-input:focus {
-  border-color: rgba(32, 200, 255, 0.7);
+  border-color: color-mix(in srgb, var(--color-accent) 70%, transparent);
 }
 .lobby-rename-actions {
   display: flex;
@@ -3982,12 +3983,12 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   background: rgba(255, 255, 255, 0.08);
 }
 .lobby-rename-btn.ok {
-  background: rgba(32, 200, 255, 0.9);
+  background: color-mix(in srgb, var(--color-accent) 90%, transparent);
   color: #04121c;
   font-weight: 600;
 }
 .lobby-rename-btn.ok:hover {
-  background: rgba(32, 200, 255, 1);
+  background: color-mix(in srgb, var(--color-accent) 100%, transparent);
 }
 .lobby-rename-btn.ok:disabled {
   opacity: 0.45;
@@ -4009,7 +4010,7 @@ a.lobby-rename-btn {
   padding: 20px 24px;
   border-radius: 12px;
   background: rgba(12, 22, 34, 0.98);
-  border: 1px solid rgba(32, 200, 255, 0.35);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
 }
 .lobby-install-steps {
@@ -4032,8 +4033,8 @@ a.lobby-rename-btn {
   height: 18px;
   margin-top: 1px;
   border-radius: 50%;
-  background: rgba(32, 200, 255, 0.18);
-  border: 1px solid rgba(32, 200, 255, 0.5);
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 50%, transparent);
   color: #9fe4ff;
   font-size: 11px;
   text-align: center;
@@ -4162,8 +4163,8 @@ a.lobby-rename-btn {
   text-align: left;
 }
 .lobby-group-item:hover {
-  background: rgba(32, 200, 255, 0.16);
-  border-color: rgba(32, 200, 255, 0.5);
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
 }
 .lobby-group-name {
   overflow: hidden;

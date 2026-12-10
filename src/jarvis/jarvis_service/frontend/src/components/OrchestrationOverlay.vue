@@ -83,8 +83,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   border-radius: 14px;
   overflow: hidden;
   background: rgba(10, 16, 26, 0.98);
-  border: 1px solid rgba(32, 200, 255, 0.28);
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6), 0 0 40px rgba(32, 200, 255, 0.12);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 28%, transparent);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6), 0 0 40px color-mix(in srgb, var(--color-accent) 12%, transparent);
 }
 .orch-header {
   display: flex;

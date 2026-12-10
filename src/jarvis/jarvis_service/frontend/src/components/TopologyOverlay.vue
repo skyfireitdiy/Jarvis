@@ -39,7 +39,7 @@
           <svg class="topo-svg" :width="W" :height="H" :viewBox="`0 0 ${W} ${H}`">
             <defs>
               <radialGradient id="topo-bg" cx="50%" cy="50%" r="70%">
-                <stop offset="0%" stop-color="rgba(32,200,255,0.10)" />
+                <stop offset="0%" stop-color="color-mix(in srgb, var(--color-accent) 10%, transparent)" />
                 <stop offset="100%" stop-color="rgba(4,8,16,0)" />
               </radialGradient>
               <filter id="topo-glow" x="-80%" y="-80%" width="260%" height="260%">
@@ -63,7 +63,7 @@
                 :y1="layout.center.y"
                 :x2="l.x"
                 :y2="l.y"
-                :stroke="l.state === 'offline' ? 'rgba(255,93,108,0.35)' : '#20c8ff'"
+                :stroke="l.state === 'offline' ? 'rgba(255,93,108,0.35)' : 'var(--color-accent)'"
                 :stroke-opacity="l.state === 'offline' ? 1 : 0.55"
                 :stroke-width="l.hot ? 2.4 : 1.6"
                 :stroke-dasharray="l.state === 'offline' ? '6 5' : ''"
@@ -95,7 +95,7 @@
                 v-for="l in localLinks"
                 :key="'LL' + l.id"
                 :d="l.d"
-                :stroke="l.state === 'offline' ? 'rgba(255,93,108,0.35)' : '#20c8ff'"
+                :stroke="l.state === 'offline' ? 'rgba(255,93,108,0.35)' : 'var(--color-accent)'"
                 :stroke-opacity="l.state === 'offline' ? 1 : 0.55"
                 :stroke-width="l.hot ? 2.4 : 1.6"
                 :stroke-dasharray="l.state === 'offline' ? '6 5' : ''"
@@ -268,24 +268,24 @@
           </div>
           <div class="topo-legend-group">
             <span class="topo-legend-h">Agent</span>
-            <span class="topo-legend-item"><i class="topo-dot" style="background:#20c8ff"></i>运行</span>
+            <span class="topo-legend-item"><i class="topo-dot" style="background:var(--color-accent)"></i>运行</span>
             <span class="topo-legend-item"><i class="topo-dot" style="background:#ffb347"></i>等待</span>
             <span class="topo-legend-item"><i class="topo-dot" style="background:#8a9bb0"></i>空闲</span>
             <span class="topo-legend-item"><i class="topo-dot" style="background:#ff5d6c"></i>停止</span>
             <span class="topo-legend-item topo-legend-shape">
               <svg width="20" height="18" viewBox="0 0 20 18">
-                <line x1="10" y1="2" x2="10" y2="5" stroke="#20c8ff" stroke-width="1.2" />
-                <circle cx="10" cy="1.5" r="1.3" fill="#20c8ff" />
-                <rect x="5" y="5" width="10" height="8" rx="2.5" fill="#20c8ff" />
+                <line x1="10" y1="2" x2="10" y2="5" stroke="var(--color-accent)" stroke-width="1.2" />
+                <circle cx="10" cy="1.5" r="1.3" fill="var(--color-accent)" />
+                <rect x="5" y="5" width="10" height="8" rx="2.5" fill="var(--color-accent)" />
                 <circle cx="8.2" cy="9" r="1.1" fill="#041018" />
                 <circle cx="11.8" cy="9" r="1.1" fill="#041018" />
               </svg>普通
             </span>
             <span class="topo-legend-item topo-legend-shape">
               <svg width="20" height="18" viewBox="0 0 20 18">
-                <line x1="10" y1="2" x2="10" y2="5" stroke="#20c8ff" stroke-width="1.2" />
-                <circle cx="10" cy="1.5" r="1.3" fill="#20c8ff" />
-                <rect x="5" y="5" width="10" height="8" rx="2.5" fill="#20c8ff" />
+                <line x1="10" y1="2" x2="10" y2="5" stroke="var(--color-accent)" stroke-width="1.2" />
+                <circle cx="10" cy="1.5" r="1.3" fill="var(--color-accent)" />
+                <rect x="5" y="5" width="10" height="8" rx="2.5" fill="var(--color-accent)" />
                 <rect x="6.5" y="8" width="7" height="2" rx="1" fill="#041018" />
               </svg>代码
             </span>
@@ -324,6 +324,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { buildTopology, layoutTopology, layoutAgents, formatBrowserLabel } from './topology.js'
+import { resolveAccentColor } from '../utils/themeColor.js'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -384,7 +385,7 @@ const agentLayout = computed(() =>
 )
 
 const NODE_COLORS = { online: '#34d99b', offline: '#ff5d6c', unknown: '#8a9bb0' }
-const AGENT_COLORS = { running: '#20c8ff', waiting: '#ffb347', idle: '#8a9bb0', stopped: '#ff5d6c' }
+const AGENT_COLORS = computed(() => ({ running: resolveAccentColor(), waiting: '#ffb347', idle: '#8a9bb0', stopped: '#ff5d6c' }))
 const AGENT_TEXT = { running: '运行中', waiting: '等待输入', idle: '空闲', stopped: '已停止' }
 
 // 自绘 16x16 stroke 线性 SVG 图标（currentColor 继承主题色），用于替换 A 类功能性 emoji
@@ -396,7 +397,7 @@ function nodeColor(state) {
   return NODE_COLORS[state] || NODE_COLORS.unknown
 }
 function agentColor(state) {
-  return AGENT_COLORS[state] || AGENT_COLORS.idle
+  return AGENT_COLORS.value[state] || AGENT_COLORS.value.idle
 }
 function agentFill(state) {
   const c = agentColor(state)
@@ -776,7 +777,7 @@ defineExpose({ close })
   min-width: 148px;
   padding: 10px 12px;
   background: rgba(8, 16, 28, 0.92);
-  border: 1px solid rgba(32, 200, 255, 0.28);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 28%, transparent);
   border-radius: var(--tile-radius-sm, 8px);
   box-shadow: 0 8px 24px rgba(0, 60, 100, 0.35);
   backdrop-filter: blur(4px);
@@ -919,7 +920,7 @@ defineExpose({ close })
   width: 190px;
   padding: 8px 10px;
   background: rgba(8, 16, 28, 0.96);
-  border: 1px solid rgba(32, 200, 255, 0.3);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 30%, transparent);
   border-radius: var(--tile-radius-sm, 8px);
   box-shadow: 0 8px 24px rgba(0, 60, 100, 0.4);
   pointer-events: none;

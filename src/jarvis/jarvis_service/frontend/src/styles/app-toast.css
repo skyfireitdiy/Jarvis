@@ -38,8 +38,8 @@
 }
 
 .toast-info .toast-icon {
-  background: rgba(32, 200, 255, 0.2);
-  color: #20c8ff;
+  background: color-mix(in srgb, var(--color-accent) 20%, transparent);
+  color: var(--color-accent);
 }
 
 .toast-message {

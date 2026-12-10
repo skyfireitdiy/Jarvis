@@ -77,6 +77,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { buildTopology, layoutTopology, formatBrowserLabel } from './topology.js'
+import { resolveAccentColor } from '../utils/themeColor.js'
 
 const props = defineProps({
   nodes: { type: Array, default: () => [] },
@@ -122,15 +123,15 @@ function nodeColor(state) {
   return NODE_COLORS[state] || NODE_COLORS.unknown
 }
 
-const AGENT_COLORS = {
-  running: '#20c8ff',
+const AGENT_COLORS = computed(() => ({
+  running: resolveAccentColor(),
   waiting: '#ffb347',
   idle: '#8a9bb0',
   stopped: '#ff5d6c',
-}
+}))
 
 function agentColor(state) {
-  return AGENT_COLORS[state] || AGENT_COLORS.idle
+  return AGENT_COLORS.value[state] || AGENT_COLORS.value.idle
 }
 
 const centerDrawAgents = computed(() => model.value.center.drawAgents || [])
@@ -227,7 +228,7 @@ const accessPoints = computed(() => {
 
 const centerColor = computed(() => nodeColor(model.value.center.state))
 const centerFill = computed(() =>
-  model.value.center.state === 'offline' ? 'rgba(255,93,108,0.9)' : 'rgba(32,200,255,0.92)'
+  model.value.center.state === 'offline' ? 'rgba(255,93,108,0.9)' : 'color-mix(in srgb, var(--color-accent) 92%, transparent)'
 )
 
 const tip = computed(() => {
@@ -289,7 +290,7 @@ function onOpen() {
   gap: 3px;
   border-radius: 9px;
   background: rgba(8, 18, 30, 0.92);
-  border: 1px solid rgba(32, 200, 255, 0.4);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
   color: var(--color-text-primary, #e6f4ff);
   font-size: 10px;
   font-weight: 600;

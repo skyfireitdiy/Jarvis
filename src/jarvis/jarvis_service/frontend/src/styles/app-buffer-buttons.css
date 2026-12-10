@@ -54,9 +54,9 @@
 }
 
 .buffer-panel-btn:hover {
-  background: rgba(32, 200, 255, 0.15);
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
   border-color: var(--color-accent);
-  color: #20c8ff;
+  color: var(--color-accent);
 }
 
 .buffer-panel-btn.close-btn:hover {
@@ -100,10 +100,10 @@
 
 .buffer-save-btn {
   padding: 8px 16px;
-  background: rgba(32, 200, 255, 0.15);
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
   border: none;
   border-radius: var(--tile-radius-xs);
-  color: #20c8ff;
+  color: var(--color-accent);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -111,7 +111,7 @@
 }
 
 .buffer-save-btn:hover:not(:disabled) {
-  background: rgba(32, 200, 255, 0.25);
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
   border-color: var(--color-accent);
   transform: translateY(-1px);
 }
@@ -184,9 +184,9 @@
 }
 
 .action-btn:hover {
-  background: rgba(32, 200, 255, 0.15);
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
   border-color: var(--color-accent);
-  color: #20c8ff;
+  color: var(--color-accent);
   transform: translateY(-1px);
 }
 

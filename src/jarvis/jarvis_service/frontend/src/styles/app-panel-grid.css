@@ -33,8 +33,8 @@
   position: absolute;
   inset: -20%;
   background-image:
-    linear-gradient(rgba(32, 200, 255, 0.06) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(32, 200, 255, 0.06) 1px, transparent 1px);
+    linear-gradient(color-mix(in srgb, var(--color-accent) 6%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--color-accent) 6%, transparent) 1px, transparent 1px);
   background-size: 52px 52px, 52px 52px;
   mask-image: radial-gradient(circle at 50% 50%, #000 0%, transparent 72%);
   -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 0%, transparent 72%);
@@ -55,7 +55,7 @@
 .empty-stage-glow-a {
   top: -18%;
   left: -12%;
-  background: radial-gradient(circle, rgba(32, 200, 255, 0.28) 0%, transparent 62%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--color-accent) 28%, transparent) 0%, transparent 62%);
   animation: emptyGlowPulse 9s ease-in-out infinite;
 }
 
@@ -81,9 +81,9 @@
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 1px solid rgba(32, 200, 255, 0.35);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
   border-top-color: var(--color-accent);
-  box-shadow: 0 0 24px rgba(32, 200, 255, 0.25);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--color-accent) 25%, transparent);
   animation: emptySpin 14s linear infinite;
 }
 
@@ -103,14 +103,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle, rgba(32, 200, 255, 0.18) 0%, transparent 72%);
-  box-shadow: inset 0 0 30px rgba(32, 200, 255, 0.25);
+  background: radial-gradient(circle, color-mix(in srgb, var(--color-accent) 18%, transparent) 0%, transparent 72%);
+  box-shadow: inset 0 0 30px color-mix(in srgb, var(--color-accent) 25%, transparent);
 }
 
 .empty-stage-logo {
   width: 64px;
   height: 64px;
-  filter: drop-shadow(0 0 14px rgba(32, 200, 255, 0.6));
+  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--color-accent) 60%, transparent));
   animation: emptyFloat 6s ease-in-out infinite;
 }
 
@@ -131,7 +131,7 @@
   letter-spacing: 0.32em;
   font-weight: 700;
   color: var(--color-text-primary);
-  text-shadow: 0 0 22px rgba(32, 200, 255, 0.55);
+  text-shadow: 0 0 22px color-mix(in srgb, var(--color-accent) 55%, transparent);
   margin: 0;
 }
 

@@ -15,7 +15,7 @@
 .toggle-wrapper:hover {
 
   border-color: var(--color-border-subtle);
-  outline-color: rgba(32, 200, 255, 0.4);
+  outline-color: color-mix(in srgb, var(--color-accent) 40%, transparent);
 }
 
 .toggle-wrapper:active {
@@ -76,10 +76,10 @@
 }
 
 .toggle-input:checked + .toggle-slider {
-  background: linear-gradient(135deg, #20c8ff 0%, #0b6ea8 100%);
+  background: linear-gradient(135deg, var(--color-accent) 0%, #0b6ea8 100%);
   border-color: var(--color-border-active);
   box-shadow: 0 4px 16px rgba(0, 122, 255, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-  outline-color: rgba(32, 200, 255, 0.5);
+  outline-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
 }
 
 .toggle-input:checked + .toggle-slider:before {

@@ -335,15 +335,15 @@
               >
                 <stop
                   offset="0%"
-                  stop-color="rgba(32,200,255,0)"
+                  stop-color="color-mix(in srgb, var(--color-accent) 0%, transparent)"
                 />
                 <stop
                   offset="50%"
-                  stop-color="rgba(32,200,255,0.9)"
+                  stop-color="color-mix(in srgb, var(--color-accent) 90%, transparent)"
                 />
                 <stop
                   offset="100%"
-                  stop-color="rgba(32,200,255,0)"
+                  stop-color="color-mix(in srgb, var(--color-accent) 0%, transparent)"
                 />
               </linearGradient>
             </defs>
@@ -478,6 +478,7 @@
 import { computed, ref } from 'vue'
 import { marked } from 'marked'
 import { layoutDag, edgePath as buildEdgePath, LAYOUT } from './dagLayout.js'
+import { resolveAccentColor } from '../utils/themeColor.js'
 
 const props = defineProps({
   // [{ pipelineId, orchestrationFile, stages: Map, stageOrder: [], startedAt, finishedAt, finalStatus, maxWorkers, ... }]
@@ -493,13 +494,13 @@ const emit = defineEmits(['select', 'jump-agent', 'expand', 'remove', 'approve',
 const NODE_W = LAYOUT.NODE_W
 const NODE_H = LAYOUT.NODE_H
 
-const STATUS_COLORS = {
+const STATUS_COLORS = computed(() => ({
   pending: '#5a6b80',
-  running: '#20c8ff',
+  running: resolveAccentColor(),
   completed: '#37d67a',
   failed: '#ff5d6c',
   skipped: 'rgba(140,160,185,0.55)',
-}
+}))
 
 const hoverStage = ref('')
 
@@ -558,7 +559,7 @@ function edgeFlowing(e) {
 }
 
 function statusColor(s) {
-  return STATUS_COLORS[s] || '#7f8ea3'
+  return STATUS_COLORS.value[s] || '#7f8ea3'
 }
 
 function statusLabel(s) {
@@ -726,10 +727,10 @@ async function toggleApprovalReport() {
   text-align: left;
   transition: all 0.15s;
 }
-.orch-list-item:hover { border-color: rgba(32, 200, 255, 0.5); color: #d8e2f0; }
+.orch-list-item:hover { border-color: color-mix(in srgb, var(--color-accent) 50%, transparent); color: #d8e2f0; }
 .orch-list-item.active {
-  border-color: rgba(32, 200, 255, 0.75);
-  background: rgba(32, 200, 255, 0.12);
+  border-color: color-mix(in srgb, var(--color-accent) 75%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   color: #eaf6ff;
 }
 .orch-list-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -780,19 +781,19 @@ async function toggleApprovalReport() {
   white-space: nowrap;
   transition: all 0.15s;
 }
-.orch-tab:hover { border-color: rgba(32, 200, 255, 0.5); color: #d8e2f0; }
+.orch-tab:hover { border-color: color-mix(in srgb, var(--color-accent) 50%, transparent); color: #d8e2f0; }
 .orch-tab.active {
-  border-color: rgba(32, 200, 255, 0.75);
-  background: rgba(32, 200, 255, 0.12);
+  border-color: color-mix(in srgb, var(--color-accent) 75%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   color: #eaf6ff;
-  box-shadow: 0 0 12px rgba(32, 200, 255, 0.25);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--color-accent) 25%, transparent);
 }
 .orch-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: #5a6b80; flex: 0 0 auto; }
 .orch-tab-dot.fin-completed { background: #37d67a; box-shadow: 0 0 6px #37d67a; }
 .orch-tab-dot.fin-preview { background: #9db0c8; }
 .orch-tab-dot.fin-failed { background: #ff5d6c; box-shadow: 0 0 6px #ff5d6c; }
 .orch-tab-dot.fin-gate_blocked { background: #f0b429; box-shadow: 0 0 6px #f0b429; }
-.orch-tab-dot.fin-running { background: #20c8ff; box-shadow: 0 0 6px #20c8ff; animation: orch-blink 1.2s ease-in-out infinite; }
+.orch-tab-dot.fin-running { background: var(--color-accent); box-shadow: 0 0 6px var(--color-accent); animation: orch-blink 1.2s ease-in-out infinite; }
 
 /* Empty */
 .orch-empty {
@@ -849,7 +850,7 @@ async function toggleApprovalReport() {
   stroke-width: 1.6;
 }
 .orch-edge.is-flow {
-  stroke: #20c8ff;
+  stroke: var(--color-accent);
   stroke-width: 2;
   stroke-dasharray: 8 8;
   animation: orch-dash 0.9s linear infinite;
@@ -871,15 +872,15 @@ async function toggleApprovalReport() {
 .orch-node-loop-iter { fill: #b98cff; font-size: 10px; }
 .orch-node.is-loop .orch-node-bg { stroke-dasharray: 6 3; }
 .orch-node.is-loop .orch-node-accent { fill: #b98cff; }
-.orch-node-pulse { fill: #20c8ff; animation: orch-pulse 1.1s ease-in-out infinite; }
+.orch-node-pulse { fill: var(--color-accent); animation: orch-pulse 1.1s ease-in-out infinite; }
 .orch-node.is-clickable { cursor: pointer; }
 .orch-node.is-hover .orch-node-bg { stroke-width: 2; }
 .orch-node:hover .orch-node-bg { filter: brightness(1.15); }
 
 /* Status colors */
 .orch-node.st-pending .orch-node-accent { fill: #5a6b80; }
-.orch-node.st-running .orch-node-bg { stroke: #20c8ff; }
-.orch-node.st-running .orch-node-accent { fill: #20c8ff; }
+.orch-node.st-running .orch-node-bg { stroke: var(--color-accent); }
+.orch-node.st-running .orch-node-accent { fill: var(--color-accent); }
 .orch-node.st-completed .orch-node-bg { stroke: #37d67a; }
 .orch-node.st-completed .orch-node-accent { fill: #37d67a; }
 .orch-node.st-failed .orch-node-bg { stroke: #ff5d6c; }
@@ -898,7 +899,7 @@ async function toggleApprovalReport() {
   padding: 8px 10px;
   border-radius: 8px;
   background: rgba(12, 18, 28, 0.97);
-  border: 1px solid rgba(32, 200, 255, 0.35);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
   font-size: 11px;
   pointer-events: none;
@@ -954,7 +955,7 @@ async function toggleApprovalReport() {
   font-size: 12px;
   font-family: inherit;
 }
-.orch-approval-note:focus { outline: none; border-color: rgba(32, 200, 255, 0.6); }
+.orch-approval-note:focus { outline: none; border-color: color-mix(in srgb, var(--color-accent) 60%, transparent); }
 .orch-approval-actions {
   display: flex;
   gap: 6px;
@@ -974,7 +975,7 @@ async function toggleApprovalReport() {
 .orch-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .orch-btn.is-approve:hover:not(:disabled) { border-color: #37d67a; color: #37d67a; background: rgba(55, 214, 122, 0.12); }
 .orch-btn.is-reject:hover:not(:disabled) { border-color: #ff5d6c; color: #ff5d6c; background: rgba(255, 93, 108, 0.12); }
-.orch-btn.is-retry:hover:not(:disabled) { border-color: #20c8ff; color: #20c8ff; background: rgba(32, 200, 255, 0.12); }
+.orch-btn.is-retry:hover:not(:disabled) { border-color: var(--color-accent); color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
 .orch-btn.is-preview:hover:not(:disabled) { border-color: #b98cff; color: #b98cff; background: rgba(185, 140, 255, 0.12); }
 /* 审批报告预览 */
 .orch-approval-report {
@@ -1044,7 +1045,7 @@ async function toggleApprovalReport() {
   border-left: 3px solid rgba(240, 180, 41, 0.6);
   color: #9db0c8;
 }
-.orch-approval-report-body :deep(a) { color: #20c8ff; }
+.orch-approval-report-body :deep(a) { color: var(--color-accent); }
 .orch-approval-report-body :deep(hr) { border: none; border-top: 1px solid rgba(90, 120, 160, 0.25); margin: 8px 0; }
 .orch-approval-log {
   margin-top: 10px;
@@ -1073,7 +1074,7 @@ async function toggleApprovalReport() {
 .orch-approval-act.act-pending { background: rgba(240, 180, 41, 0.18); color: #f0b429; }
 .orch-approval-act.act-approve { background: rgba(55, 214, 122, 0.18); color: #37d67a; }
 .orch-approval-act.act-reject { background: rgba(255, 93, 108, 0.18); color: #ff5d6c; }
-.orch-approval-act.act-retry { background: rgba(32, 200, 255, 0.18); color: #20c8ff; }
+.orch-approval-act.act-retry { background: color-mix(in srgb, var(--color-accent) 18%, transparent); color: var(--color-accent); }
 .orch-approval-who { flex: 0 0 auto; color: #c6d4e6; }
 .orch-approval-note-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #8b9cb3; }
 .orch-approval-time { flex: 0 0 auto; color: #6b7d93; font-size: 10px; }
