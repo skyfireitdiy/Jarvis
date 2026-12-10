@@ -35,10 +35,10 @@
 
   /* 立体悬浮效果 */
   --tile-shadow:
-    0 8px 30px rgba(0, 120, 190, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+    0 8px 30px color-mix(in srgb, var(--color-accent) 18%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.03);
   --tile-shadow-hover:
-    0 12px 40px rgba(0, 120, 190, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --tile-shadow-inset: inset 0 0 25px rgba(20, 100, 150, 0.12);
+    0 12px 40px color-mix(in srgb, var(--color-accent) 25%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --tile-shadow-inset: inset 0 0 25px color-mix(in srgb, var(--color-accent) 12%, transparent);
   --tile-radius: 10px;
   --tile-radius-sm: 8px;
   --tile-radius-xs: 6px;
@@ -561,7 +561,7 @@ button:disabled {
   backdrop-filter: blur(12px) !important;
   -webkit-backdrop-filter: blur(12px) !important;
   border-right: 1px solid color-mix(in srgb, var(--color-accent) 25%, transparent) !important;
-  box-shadow: 0 8px 30px rgba(0, 120, 190, 0.18) !important;
+  box-shadow: 0 8px 30px color-mix(in srgb, var(--color-accent) 18%, transparent) !important;
   z-index: 10 !important;
 }
 
@@ -581,14 +581,14 @@ button:disabled {
 .agent-item:hover {
   background: color-mix(in srgb, var(--color-bg-tertiary) 80%, transparent) !important;
   border-color: color-mix(in srgb, var(--color-accent) 20%, transparent) !important;
-  box-shadow: 0 4px 16px rgba(0, 120, 190, 0.15) !important;
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--color-accent) 15%, transparent) !important;
 }
 
 /* 选中激活卡片 - 左侧发光条 + 上浮 */
 .agent-item.active {
   background: color-mix(in srgb, var(--color-bg-tertiary) 80%, transparent) !important;
   border-color: color-mix(in srgb, var(--color-accent) 30%, transparent) !important;
-  box-shadow: 0 8px 24px rgba(0, 120, 190, 0.2) !important;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--color-accent) 20%, transparent) !important;
   transform: translateY(-1px) !important;
 }
 
@@ -607,7 +607,7 @@ button:disabled {
 .agent-item.selected {
   background: color-mix(in srgb, var(--color-bg-tertiary) 80%, transparent) !important;
   border-color: color-mix(in srgb, var(--color-accent) 30%, transparent) !important;
-  box-shadow: 0 8px 24px rgba(0, 120, 190, 0.2) !important;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--color-accent) 20%, transparent) !important;
 }
 
 .agent-item.selected::before {
@@ -704,7 +704,7 @@ button:disabled {
   background: var(--color-bg-primary) !important;
   border-radius: 10px !important;
   border: 1px solid color-mix(in srgb, var(--color-accent) 20%, transparent) !important;
-  box-shadow: inset 0 0 25px rgba(20, 100, 150, 0.12) !important;
+  box-shadow: var(--tile-shadow-inset) !important;
   background-image:
     linear-gradient(color-mix(in srgb, var(--color-accent) 2%, transparent) 1px, transparent 1px),
     linear-gradient(90deg, color-mix(in srgb, var(--color-accent) 2%, transparent) 1px, transparent 1px) !important;
@@ -940,7 +940,7 @@ button:disabled {
   backdrop-filter: blur(12px) !important;
   -webkit-backdrop-filter: blur(12px) !important;
   border-top: 1px solid color-mix(in srgb, var(--color-accent) 25%, transparent) !important;
-  box-shadow: 0 -8px 30px rgba(0, 120, 190, 0.12) !important;
+  box-shadow: 0 -8px 30px color-mix(in srgb, var(--color-accent) 12%, transparent) !important;
   z-index: 8 !important;
 }
 
@@ -948,7 +948,7 @@ button:disabled {
   border-radius: 10px !important;
   border: 1px solid color-mix(in srgb, var(--color-accent) 20%, transparent) !important;
   background: color-mix(in srgb, var(--color-bg-secondary) 50%, transparent) !important;
-  box-shadow: 0 8px 30px rgba(0, 120, 190, 0.15) !important;
+  box-shadow: 0 8px 30px color-mix(in srgb, var(--color-accent) 15%, transparent) !important;
 }
 
 /* 发送/完成按钮 - 3D 立体 */
@@ -956,7 +956,7 @@ button:disabled {
   background: linear-gradient(135deg, #0a3a5c 0%, var(--color-accent) 100%) !important;
   border: 1px solid color-mix(in srgb, var(--color-accent) 30%, transparent) !important;
   border-radius: 8px !important;
-  box-shadow: 0 4px 12px rgba(0, 120, 190, 0.25) !important;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-accent) 25%, transparent) !important;
   transition: all 0.2s ease !important;
 }
 
@@ -968,14 +968,14 @@ button:disabled {
 
 .send-btn:active:not(:disabled) {
   transform: translateY(1px) !important;
-  box-shadow: 0 2px 8px rgba(0, 120, 190, 0.2) !important;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-accent) 20%, transparent) !important;
 }
 
 .complete-btn {
   background: linear-gradient(135deg, #0a3a5c 0%, var(--color-accent) 100%) !important;
   border: 1px solid color-mix(in srgb, var(--color-accent) 30%, transparent) !important;
   border-radius: 8px !important;
-  box-shadow: 0 4px 12px rgba(0, 120, 190, 0.25) !important;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-accent) 25%, transparent) !important;
   transition: all 0.2s ease !important;
 }
 
@@ -987,7 +987,7 @@ button:disabled {
 
 .complete-btn:active:not(:disabled) {
   transform: translateY(1px) !important;
-  box-shadow: 0 2px 8px rgba(0, 120, 190, 0.2) !important;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-accent) 20%, transparent) !important;
 }
 
 /* 全局可点击控件 hover 光晕 */
@@ -1031,7 +1031,7 @@ button:not(:disabled):active,
   background: color-mix(in srgb, var(--color-bg-secondary) 85%, transparent) !important;
   border: 1px solid color-mix(in srgb, var(--color-accent) 25%, transparent) !important;
   border-radius: 12px !important;
-  box-shadow: 0 8px 30px rgba(0, 120, 190, 0.18) !important;
+  box-shadow: 0 8px 30px color-mix(in srgb, var(--color-accent) 18%, transparent) !important;
   backdrop-filter: blur(12px) !important;
   -webkit-backdrop-filter: blur(12px) !important;
 }

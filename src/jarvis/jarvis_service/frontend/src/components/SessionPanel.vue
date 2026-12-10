@@ -1706,7 +1706,7 @@ function getTerminalStyle(terminalContent) {
 
 .message:hover {
   border-color: var(--color-border);
-  box-shadow: 0 6px 20px rgba(0, 120, 190, 0.18);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--color-accent) 18%, transparent);
 }
 
 .message-user_input {
