@@ -73,6 +73,14 @@
   flex-direction: column;
   overflow: hidden;
 }
+/* 侧边栏内容组件根容器：作为 aside 的直接子项撑满剩余高度，
+   使内部各视图的 .workspace-sidebar-content（flex:1）能正常生效。 */
+.workspace-sidebar-content-root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 /* 插件扩展视图（sidebar_views / tool_panels）兜底滚动。
    插件组件由第三方编写，根元素常为 min-height:100% 的普通 div，
    自身不建滚动容器；而父级 .workspace-sidebar-content 是 overflow:hidden，
