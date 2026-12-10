@@ -718,7 +718,7 @@ button:disabled {
   background: color-mix(in srgb, var(--color-bg-secondary) 60%, transparent) !important;
   border-radius: 8px !important;
   border: 1px solid transparent !important;
-  padding: 8px 12px !important;
+  padding: 2px 12px !important;
   transition: all 0.3s ease !important;
   animation: log-enter 0.3s ease-out !important;
 }
