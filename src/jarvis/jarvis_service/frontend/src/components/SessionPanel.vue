@@ -406,10 +406,6 @@ function handlePanelClick() {
 function handlePanelContextMenu(event) {
   // 无 Agent 的空面板不提供操作菜单
   if (!props.agent) return
-  const selection = window.getSelection()
-  if (selection && selection.toString().trim()) {
-    return
-  }
   // 右键落在消息中的文件路径上：交给 App 弹出「文件路径右键菜单」
   // （内置「在编辑器中打开」+ 插件 file_link_menu_items 条目），
   // 而不是弹出 Agent 操作菜单。
@@ -420,6 +416,12 @@ function handlePanelContextMenu(event) {
   if (linkPath) {
     event.preventDefault()
     emit('file-link-context-menu', { filePath: linkPath, event })
+    return
+  }
+  // 选中文字时保留浏览器默认菜单（便于复制）。
+  // 注意：必须放在文件路径判断之后——右键点击会先清空选区，
+  // 若把选区判断前置，在文件路径上选中文字后右键会误弹原生菜单而非文件路径菜单。
+  if (hasActiveTextSelection()) {
     return
   }
   event.preventDefault()

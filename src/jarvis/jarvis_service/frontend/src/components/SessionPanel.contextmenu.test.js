@@ -3,7 +3,7 @@
 // 覆盖点：右键落在消息中的文件路径（data-jarvis-file-path / data-diff-file-path）时，
 // 应 emit 'file-link-context-menu'（携带 filePath 与 event），而不是 emit 'context-menu'
 // ——后者会弹出 Agent 操作菜单，与「文件路径右键菜单」语义冲突。
-import { describe, test, expect } from 'vitest'
+import { describe, test, expect, afterEach, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import SessionPanel from './SessionPanel.vue'
 
@@ -82,4 +82,24 @@ describe('SessionPanel 右键菜单分发', () => {
     expect(wrapper.emitted('file-link-context-menu')).toBeFalsy()
     wrapper.unmount()
   })
+
+  test('有选中文本时保留浏览器原生菜单（不 preventDefault、不 emit 任何菜单）', async () => {
+    const wrapper = mountPanel()
+    const selectionSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
+      isCollapsed: false,
+      toString: () => 'selected text',
+    })
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    wrapper.element.dispatchEvent(event)
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.emitted('context-menu')).toBeFalsy()
+    expect(wrapper.emitted('file-link-context-menu')).toBeFalsy()
+    expect(event.defaultPrevented).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
 })
