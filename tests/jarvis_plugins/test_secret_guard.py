@@ -179,3 +179,64 @@ class TestExtractSecretsIntegration:
 
     def test_extract_detects_assignment_secret(self):
         assert FAKE_SECRET in extract_secrets(f'password = "{FAKE_SECRET}"')
+
+
+# ---------------------------------------------------------------------------
+# Gitleaks 规则集成测试
+# ---------------------------------------------------------------------------
+class TestGitleaksRules:
+    """内嵌 Gitleaks 规则的检出与过滤行为。"""
+
+    def test_rules_loaded_and_compiled(self):
+        """规则模块可加载，且全部正则可编译。"""
+        from jarvis.jarvis_agent import gitleaks_rules
+
+        assert len(gitleaks_rules.RULES) >= 200
+        import re
+
+        for r in gitleaks_rules.RULES:
+            re.compile(r["regex"])  # 不应抛异常
+
+    def test_detect_aws_access_key(self):
+        aws = "".join(["AKIA", "ABCDEFGHIJKLMNOP"])  # 运行时拼接
+        got = extract_secrets(f"aws_key = {aws}")
+        assert aws in got
+
+    def test_detect_github_token(self):
+        ghp = "".join(["ghp_", "A" * 36])
+        got = extract_secrets(f"token: {ghp}")
+        assert ghp in got
+
+    def test_detect_private_key_block(self):
+        begin = "-----BEGIN " + "RSA PRIVATE KEY-----"
+        end = "-----END " + "RSA PRIVATE KEY-----"
+        body = "MIIEowIBAAKCAQEA" + "x" * 40
+        text = f"{begin}\n{body}\n{end}"
+        got = extract_secrets(text)
+        # 私钥块整块被检出（含 BEGIN/END）
+        assert any(begin in s and end in s for s in got)
+
+    def test_shannon_entropy(self):
+        from jarvis.jarvis_agent.share_secret_scanner import shannon_entropy
+
+        assert shannon_entropy("") == 0.0
+        assert shannon_entropy("aaaa") == 0.0
+        # 均匀分布 2 字符熵为 1 bit
+        assert abs(shannon_entropy("abab") - 1.0) < 1e-9
+
+    def test_low_entropy_filtered(self):
+        """低熵命中值被 entropy 阈值过滤（1password 规则 entropy=3.8）。"""
+        # 构造一个格式匹配但低熵的样本：A3-XXXXXX-... 全用相同字符
+        low = "A3-" + "A" * 6 + "-" + "A" * 11 + "-" + "A" * 5 + "-" + "A" * 5 + "-" + "A" * 5
+        got = extract_secrets(f"key {low}")
+        assert low not in got
+
+    def test_whitelisted_sample_ignored(self):
+        """白名单样本（AWS 官方示例）不误报。"""
+        example = "AKIAIOSFODNN7EXAMPLE"
+        got = extract_secrets(f"aws = {example}")
+        assert example not in got
+
+    def test_builtin_rule_still_works(self):
+        """自研规则仍生效（通用赋值型口令）。"""
+        assert FAKE_SECRET in extract_secrets(f'password = "{FAKE_SECRET}"')

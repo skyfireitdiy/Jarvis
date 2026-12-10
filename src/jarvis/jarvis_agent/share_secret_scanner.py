@@ -1,9 +1,18 @@
 # -*- coding: utf-8 -*-
 """敏感凭据扫描器（共享模块）。
 
-本模块是「凭据检测规则」的唯一来源，供以下两处复用，避免规则漂移：
+本模块是「凭据检测规则」的唯一来源，供以下三处复用，避免规则漂移：
 - Git 提交前钩子：.githooks/scan_staged_secrets.py（扫描暂存区新增行）
 - 分享前闸门：jarvis_agent/share_manager.py 的 commit_and_push（扫描待共享文件）
+- secret-guard 插件：builtin/plugins/secret-guard/callbacks/*（模型交互脱敏）
+
+检测规则由两部分组成，二者并列、结果合并去重：
+1. 自研规则 ``SECRET_PATTERNS``：少量「高置信度、低误报」的通用形态，
+   重点覆盖 Gitleaks 默认规则未覆盖的「通用赋值型口令」。
+2. Gitleaks 官方规则 ``gitleaks_rules.RULES``：内嵌的 Gitleaks 默认规则集
+   （约 220 条），经 Go RE2 -> Python re 适配后复用，无需外部 gitleaks 二进制。
+   命中后按 ``keywords`` 关键词粗筛、``entropy`` 香农熵过滤、规则级 allowlist
+   过滤，尽量贴近 Gitleaks 原生行为、控制误报。
 
 设计原则：
 - 只保留「高置信度、低误报」的真实凭据形态。
@@ -13,12 +22,47 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass
+from typing import Any
+from typing import Dict
 from typing import Iterable
 from typing import List
+from typing import Optional
 from typing import Tuple
+
+# 加载 Gitleaks 规则数据模块。
+#
+# 注意：本模块会被 scripts/scan_secrets_ci.py 以「文件路径独立加载」的方式复用
+# （绕过包初始化，保持零第三方依赖）。那种场景下 ``jarvis`` 包可能不可导入，
+# 因此这里优先按同目录文件路径加载 gitleaks_rules，失败再回退到正常包导入。
+def _load_gitleaks_rules() -> Any:
+    import importlib.util
+    import os
+
+    try:  # 正常包导入（Agent/插件运行时）
+        from jarvis.jarvis_agent import gitleaks_rules as _mod
+
+        return _mod
+    except Exception:
+        # 独立加载：按同目录文件路径加载
+        _path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gitleaks_rules.py")
+        _spec = importlib.util.spec_from_file_location("_gitleaks_rules_standalone", _path)
+        if _spec is None or _spec.loader is None:
+            raise ImportError(f"无法加载 gitleaks_rules：{_path}")
+        _m = importlib.util.module_from_spec(_spec)
+        import sys as _sys
+
+        _sys.modules[_spec.name] = _m
+        _spec.loader.exec_module(_m)
+        return _m
+
+
+_gitleaks_rules_mod = _load_gitleaks_rules()
+GLOBAL_ALLOWLIST = _gitleaks_rules_mod.GLOBAL_ALLOWLIST
+GITLEAKS_RULES = _gitleaks_rules_mod.RULES
 
 # ---------------------------------------------------------------------------
 # 检测规则：(名称, 正则)
@@ -164,18 +208,8 @@ def scan_text(text: str, file_label: str) -> List[Finding]:
     return findings
 
 
-def extract_secrets(text: str) -> List[str]:
-    """提取文本中的完整敏感值列表（去重、保持出现顺序）。
-
-    与 :func:`scan_text` 使用同一套规则（``SECRET_PATTERNS`` + 白名单），
-    但返回**完整未脱敏**的值，供 secret-guard 插件生成替换映射使用。
-    绝不用于日志/报告输出。
-
-    特殊处理：
-    - 私钥块：从 ``BEGIN`` 行开始到 ``END`` 行结束的整块内容作为一条敏感值。
-    - 赋值型密钥：提取引号内的实际值（``password = "xxx"`` → ``xxx``），
-      而非含变量名的整行。
-    """
+def _extract_builtin_secrets(text: str) -> List[str]:
+    """用自研规则 ``SECRET_PATTERNS`` 提取敏感值（含私钥块整块提取）。"""
     secrets: List[str] = []
     seen: set[str] = set()
     lines = text.splitlines()
@@ -212,6 +246,191 @@ def extract_secrets(text: str) -> List[str]:
                     seen.add(value)
                     secrets.append(value)
         i += 1
+    return secrets
+
+
+# ---------------------------------------------------------------------------
+# Gitleaks 规则集成（内嵌规则，无需外部 gitleaks 二进制）
+# ---------------------------------------------------------------------------
+def shannon_entropy(data: str) -> float:
+    """计算字符串的香农熵（bits/char），用于 Gitleaks 的 entropy 阈值过滤。"""
+    if not data:
+        return 0.0
+    counts: Dict[str, int] = {}
+    for ch in data:
+        counts[ch] = counts.get(ch, 0) + 1
+    length = len(data)
+    entropy = 0.0
+    for cnt in counts.values():
+        p = cnt / length
+        entropy -= p * math.log2(p)
+    return entropy
+
+
+# 预编译 Gitleaks 规则：把字符串正则编译成 Pattern，避免每次扫描重复编译。
+# 同时预编译规则级/全局 allowlist 的正则，降低运行时开销。
+def _compile_gitleaks_rules() -> List[Dict[str, Any]]:
+    compiled: List[Dict[str, Any]] = []
+    for rule in GITLEAKS_RULES:
+        try:
+            pattern = re.compile(rule["regex"])
+        except re.error:
+            # 理论上不会发生（生成脚本已校验），防御性跳过
+            continue
+        allowlists = []
+        for al in rule.get("allowlists", []):
+            allowlists.append(
+                {
+                    "regexes": [re.compile(x) for x in al.get("regexes", [])],
+                    "stopwords": [s.lower() for s in al.get("stopwords", [])],
+                    "regex_target": al.get("regex_target"),
+                    "condition": al.get("condition"),
+                    "paths": [re.compile(x) for x in al.get("paths", [])],
+                }
+            )
+        compiled.append(
+            {
+                "id": rule.get("id", ""),
+                "pattern": pattern,
+                "secret_group": rule.get("secret_group"),
+                "entropy": rule.get("entropy"),
+                "keywords": rule.get("keywords", []),
+                "path": re.compile(rule["path"]) if rule.get("path") else None,
+                "allowlists": allowlists,
+            }
+        )
+    return compiled
+
+
+_GITLEAKS_COMPILED = _compile_gitleaks_rules()
+_GLOBAL_ALLOWLIST_REGEXES = [
+    re.compile(x) for x in GLOBAL_ALLOWLIST.get("regexes", [])
+]
+_GLOBAL_ALLOWLIST_PATHS = [re.compile(x) for x in GLOBAL_ALLOWLIST.get("paths", [])]
+
+
+def _allowlist_hit(
+    allowlist: Dict[str, Any],
+    match_text: str,
+    line_text: str,
+    secret_value: str,
+) -> bool:
+    """判断一次命中是否被某条 allowlist 排除（贴近 Gitleaks 语义）。
+
+    - regex_target: 白名单正则作用于哪段文本（match=命中片段 / line=整行，缺省 secret）
+    - regexes: 正则命中即排除
+    - stopwords: 敏感值包含任一 stopword（小写）即排除
+    - condition=AND: regexes 全部命中才排除；否则任一命中即排除
+    """
+    target = allowlist.get("regex_target") or "secret"
+    if target == "match":
+        subject = match_text
+    elif target == "line":
+        subject = line_text
+    else:
+        subject = secret_value
+
+    regexes = allowlist.get("regexes") or []
+    if regexes:
+        hits = [bool(rx.search(subject)) for rx in regexes]
+        if allowlist.get("condition") == "AND":
+            if hits and all(hits):
+                return True
+        elif any(hits):
+            return True
+
+    stopwords = allowlist.get("stopwords") or []
+    if stopwords:
+        low = secret_value.lower()
+        if any(sw in low for sw in stopwords):
+            return True
+
+    return False
+
+
+def _extract_gitleaks_secrets(text: str, file_path: Optional[str] = None) -> List[str]:
+    """用内嵌 Gitleaks 规则提取敏感值。
+
+    行为尽量贴近 Gitleaks：
+    - keywords 粗筛：文本（小写）不含该规则任一关键词时跳过（性能优化）。
+    - path 规则：仅当提供 ``file_path`` 且路径匹配时生效（纯文本扫描忽略）。
+    - 命中后按 secret_group 取精确值（缺省 group(0)）。
+    - entropy 阈值：命中值香农熵低于阈值视为误报。
+    - allowlist：规则级 + 全局，命中即排除。
+    """
+    if not text:
+        return []
+    low_text = text.lower()
+    lines = text.splitlines()
+    secrets: List[str] = []
+    seen: set[str] = set()
+
+    for rule in _GITLEAKS_COMPILED:
+        # path 规则：文本扫描（无 file_path）时跳过
+        if rule["path"] is not None:
+            if not file_path or not rule["path"].search(file_path):
+                continue
+        # keywords 粗筛：不含任一关键词则跳过
+        keywords = rule["keywords"]
+        if keywords and not any(kw in low_text for kw in keywords):
+            continue
+
+        pattern = rule["pattern"]
+        for line in lines:
+            if is_whitelisted(line):
+                continue
+            for m in pattern.finditer(line):
+                group = rule["secret_group"]
+                try:
+                    value = m.group(group) if group is not None else m.group(0)
+                except IndexError:
+                    value = m.group(0)
+                if not value:
+                    continue
+                # entropy 过滤
+                if rule["entropy"] is not None and shannon_entropy(value) < rule["entropy"]:
+                    continue
+                # allowlist 过滤（规则级）
+                if any(
+                    _allowlist_hit(al, m.group(0), line, value)
+                    for al in rule["allowlists"]
+                ):
+                    continue
+                # allowlist 过滤（全局）
+                if any(rx.search(value) for rx in _GLOBAL_ALLOWLIST_REGEXES):
+                    continue
+                if value not in seen:
+                    seen.add(value)
+                    secrets.append(value)
+    return secrets
+
+
+def extract_secrets(text: str, file_path: Optional[str] = None) -> List[str]:
+    """提取文本中的完整敏感值列表（去重、保持出现顺序）。
+
+    规则来源（二者并列、结果合并去重）：
+    - 自研规则 ``SECRET_PATTERNS`` + 白名单；
+    - 内嵌 Gitleaks 规则 ``gitleaks_rules.RULES``（keywords/entropy/allowlist 过滤）。
+
+    返回**完整未脱敏**的值，供 secret-guard 插件生成替换映射使用。
+    绝不用于日志/报告输出。
+
+    特殊处理：
+    - 私钥块：从 ``BEGIN`` 行开始到 ``END`` 行结束的整块内容作为一条敏感值。
+    - 赋值型密钥：提取引号内的实际值（``password = "xxx"`` → ``xxx``），
+      而非含变量名的整行。
+    - ``file_path``：可选，供 Gitleaks 的 path 规则判断（纯文本扫描可省略）。
+    """
+    secrets: List[str] = []
+    seen: set[str] = set()
+    for value in _extract_builtin_secrets(text):
+        if value not in seen:
+            seen.add(value)
+            secrets.append(value)
+    for value in _extract_gitleaks_secrets(text, file_path):
+        if value not in seen:
+            seen.add(value)
+            secrets.append(value)
     return secrets
 
 

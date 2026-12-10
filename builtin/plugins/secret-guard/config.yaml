@@ -23,6 +23,8 @@ tool_output_sanitizer_dirs:
 capabilities:
   - name: "发送前脱敏"
     description: "模型调用前扫描消息中的敏感凭据（API Key、Token、私钥等），替换为占位符 ⟦SECRET_xxx⟧，防泄露给模型"
+  - name: "Gitleaks 规则集"
+    description: "内嵌 Gitleaks 官方默认规则集（约 220 条，含 AWS/GitHub/Slack/Google/私钥等），与自研通用口令规则并列检测；无需安装 gitleaks 二进制，纯 Python 正则实现"
   - name: "返回后还原"
     description: "模型响应中的占位符还原为真实敏感值，保证用户看到真实内容、模型只看到占位符"
   - name: "工具输出二次脱敏"
