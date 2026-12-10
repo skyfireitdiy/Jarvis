@@ -10,6 +10,8 @@
   --color-bg-hover: color-mix(in srgb, var(--color-accent) 8%, transparent);
   --color-bg-tile: rgba(11, 20, 36, 0.78);
   --color-bg-modal: rgba(9, 16, 28, 0.86);
+  --color-bg-base: #0b1424;
+  --color-bg-base-deep: #060911;
 
   /* 文字颜色 */
   --color-text-primary: #d6e4f0;
@@ -1251,7 +1253,7 @@ button:not(:disabled):active,
      作用域内求值。 */
   background: color-mix(
     in srgb,
-    #0d1a2e calc(var(--jarvis-ui-opacity, 1) * 100%),
+    var(--color-bg-base) calc(var(--jarvis-ui-opacity, 1) * 100%),
     transparent
   );
   backdrop-filter: blur(18px) saturate(1.15);
@@ -1284,7 +1286,7 @@ button:not(:disabled):active,
 .app.has-wallpaper .workspace-panel .workspace-panel-header {
   background: color-mix(
     in srgb,
-    #060911 calc(var(--jarvis-ui-opacity) * 100%),
+    var(--color-bg-base-deep) calc(var(--jarvis-ui-opacity) * 100%),
     transparent
   );
   backdrop-filter: blur(12px);
@@ -1294,7 +1296,7 @@ button:not(:disabled):active,
 .app.has-wallpaper .workspace-panel .workspace-sidebar {
   background: color-mix(
     in srgb,
-    #0b1424 calc(var(--jarvis-ui-opacity, 1) * 100%),
+    var(--color-bg-base) calc(var(--jarvis-ui-opacity, 1) * 100%),
     transparent
   );
   backdrop-filter: blur(14px);
@@ -1308,7 +1310,7 @@ button:not(:disabled):active,
 .app.has-wallpaper .workspace-panel .terminal-panel {
   background: color-mix(
     in srgb,
-    #09101c calc(var(--jarvis-ui-opacity) * 100%),
+    var(--color-bg-base) calc(var(--jarvis-ui-opacity) * 100%),
     transparent
   );
   backdrop-filter: blur(14px) saturate(1.1);
@@ -1320,7 +1322,7 @@ button:not(:disabled):active,
 .app.has-wallpaper .workspace-panel .terminal-history {
   background: color-mix(
     in srgb,
-    #0b1424 calc(var(--jarvis-ui-opacity) * 100%),
+    var(--color-bg-base) calc(var(--jarvis-ui-opacity) * 100%),
     transparent
   );
 }
@@ -1329,7 +1331,7 @@ button:not(:disabled):active,
 .app.ui-translucent .panel {
   background: color-mix(
     in srgb,
-    #0b1424 calc(var(--jarvis-ui-opacity, 1) * 100%),
+    var(--color-bg-base) calc(var(--jarvis-ui-opacity, 1) * 100%),
     transparent
   );
   backdrop-filter: blur(14px) saturate(1.1);
@@ -1340,7 +1342,7 @@ button:not(:disabled):active,
 .app.ui-translucent .modal-overlay .modal {
   background: color-mix(
     in srgb,
-    #0b1424 calc(var(--jarvis-ui-opacity) * 100%),
+    var(--color-bg-base) calc(var(--jarvis-ui-opacity) * 100%),
     rgba(6, 9, 17, 0.55)
   );
   backdrop-filter: blur(20px) saturate(1.15);
@@ -1356,7 +1358,7 @@ button:not(:disabled):active,
 .app.ui-translucent select {
   background-color: color-mix(
     in srgb,
-    #0a1420 calc(var(--jarvis-ui-opacity) * 100%),
+    var(--color-bg-base) calc(var(--jarvis-ui-opacity) * 100%),
     transparent
   );
 }
@@ -1377,7 +1379,7 @@ body.jarvis-has-wallpaper {
 .app.has-wallpaper .modal-overlay.connect-overlay {
   background: color-mix(
     in srgb,
-    #060911 calc(var(--jarvis-ui-opacity) * 100%),
+    var(--color-bg-base-deep) calc(var(--jarvis-ui-opacity) * 100%),
     transparent
   );
   backdrop-filter: blur(16px) saturate(1.1);
@@ -1388,16 +1390,16 @@ body.jarvis-has-wallpaper {
 .app.has-wallpaper .brand-panel {
   background: color-mix(
     in srgb,
-    #060911 calc(var(--jarvis-ui-opacity) * 100%),
+    var(--color-bg-base-deep) calc(var(--jarvis-ui-opacity) * 100%),
     transparent
   );
 }
 /* ===== 工作区内的「对话区 / 终端区」半透明 =====
    这两块内容由子组件（SessionPanel.vue / TerminalPanel.vue）的 scoped 样式绘制，
-   且大量使用不透明变量（--color-bg-primary = #060911）或近乎不透明的 rgba，
+   且大量使用不透明变量（--color-bg-primary）或近乎不透明的 rgba，
    仅靠父级 .session-panel/.terminal-panel 半透明无法让壁纸透出。这里逐个覆盖：
    - 对话：消息列表底、每条消息气泡、终端历史块、输入区
-   - 终端：xterm 画布（xterm 主题 background 是写死的 #0b1424，见 useTerminal.js）
+   - 终端：xterm 画布（xterm 主题 background 是写死的深色，见 useTerminal.js）
    注意：xterm 用 canvas 绘制，主题色必须由 JS 侧改成透明（见 useTerminal.js 的
    resolveTerminalTheme），这里只负责让承载 DOM 不挡壁纸。 */
 .app.has-wallpaper .workspace-panel .messages,
@@ -1421,7 +1423,7 @@ body.jarvis-has-wallpaper {
 .app.has-wallpaper .workspace-panel .message-STREAM {
   background: color-mix(
     in srgb,
-    #12203a calc(var(--jarvis-ui-opacity) * 100%),
+    var(--color-bg-base) calc(var(--jarvis-ui-opacity) * 100%),
     transparent
   ) !important;
 }
@@ -1437,7 +1439,7 @@ body.jarvis-has-wallpaper {
 .app.has-wallpaper .workspace-panel .terminal-panel-header {
   background: color-mix(
     in srgb,
-    #12203a calc(var(--jarvis-ui-opacity) * 100%),
+    var(--color-bg-base) calc(var(--jarvis-ui-opacity) * 100%),
     transparent
   ) !important;
 }
@@ -1461,7 +1463,7 @@ body.jarvis-has-wallpaper {
 .app.has-wallpaper .workspace-panel .agent-collapsed-toggle {
   background: color-mix(
     in srgb,
-    #0e1a2e calc(var(--jarvis-ui-opacity) * 55%),
+    var(--color-bg-base) calc(var(--jarvis-ui-opacity) * 55%),
     transparent
   ) !important;
   backdrop-filter: blur(6px) saturate(1.05);
@@ -1533,7 +1535,7 @@ body.jarvis-has-wallpaper {
 .app.has-wallpaper .workspace-panel .batch-actions-bar {
   background: color-mix(
     in srgb,
-    #0b1424 calc(var(--jarvis-ui-opacity) * 70%),
+    var(--color-bg-base) calc(var(--jarvis-ui-opacity) * 70%),
     transparent
   ) !important;
 }
@@ -1554,7 +1556,7 @@ body.jarvis-has-wallpaper {
 .app.has-wallpaper .workspace-panel .agent-sidebar .icon-btn-small {
   background: color-mix(
     in srgb,
-    #12203a calc(var(--jarvis-ui-opacity) * 60%),
+    var(--color-bg-base) calc(var(--jarvis-ui-opacity) * 60%),
     transparent
   ) !important;
 }

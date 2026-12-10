@@ -86,7 +86,11 @@ function buildBgVars(base) {
     // 卡片底：与次级层一致
     '--color-bg-tile': `color-mix(in srgb, color-mix(in srgb, ${base} 10%, ${BASE}) 78%, transparent)`,
     // 弹窗/浮层底：主题色约 12% 混入深黑，86% 不透明（对应原 rgba(9,16,28,0.86)）
-    '--color-bg-modal': `color-mix(in srgb, color-mix(in srgb, ${base} 12%, ${BASE}) 86%, transparent)`
+    '--color-bg-modal': `color-mix(in srgb, color-mix(in srgb, ${base} 12%, ${BASE}) 86%, transparent)`,
+    // 壁纸模式专用：不透明基色，供 color-mix(..., calc(var(--jarvis-ui-opacity)*100%), transparent) 使用
+    // （带 alpha 的 secondary 再嵌套 calc 会失真，故单独提供不透明版本）
+    '--color-bg-base': `color-mix(in srgb, ${base} 10%, ${BASE})`,
+    '--color-bg-base-deep': `color-mix(in srgb, ${base} 6%, ${BASE})`
   }
 }
 

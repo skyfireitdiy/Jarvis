@@ -150,14 +150,23 @@ export function useTerminal({
       .trim()
     return value || TERMINAL_ACCENT_DEFAULT
   }
+  // 读取当前主题背景基色（跟随主题色推导的 --color-bg-base），失败回退默认深色
+  function resolveTerminalBg() {
+    if (typeof document === 'undefined' || !document.documentElement) return TERMINAL_BG_DEFAULT
+    const value = getComputedStyle(document.documentElement)
+      .getPropertyValue('--color-bg-base')
+      .trim()
+    return value || TERMINAL_BG_DEFAULT
+  }
   function resolveTerminalTheme() {
     const transparent = typeof document !== 'undefined'
       && document.body.classList.contains('jarvis-has-wallpaper')
     const accent = resolveTerminalAccent()
+    const bg = resolveTerminalBg()
     return {
-      background: transparent ? TERMINAL_BG_TRANSPARENT : TERMINAL_BG_DEFAULT,
+      background: transparent ? TERMINAL_BG_TRANSPARENT : bg,
       cursor: accent,
-      cursorAccent: transparent ? TERMINAL_BG_TRANSPARENT : TERMINAL_BG_DEFAULT,
+      cursorAccent: transparent ? TERMINAL_BG_TRANSPARENT : bg,
       selectionBackground: `${accent}55`,
     }
   }
