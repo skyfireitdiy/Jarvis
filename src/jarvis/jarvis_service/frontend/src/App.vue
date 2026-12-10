@@ -3923,6 +3923,8 @@ const {
   previewPaneTitle: () => getPreviewPaneTitle,
   // 预览 pane 被关闭 / 切走：清掉停靠记录与预览状态
   onPreviewPaneClosed: (paneId) => onPreviewPaneClosed(paneId),
+  // 预览 pane 内容恢复完成：把停靠记录重新指向该 pane（刷新后预览 pane 才能继续承载预览）
+  onPreviewPaneRestored: (paneId) => onPreviewPaneRestored(paneId),
 })
 
 // ===== 工作区编辑器 / 文件操作（从 App.vue 拆出到 composables/useWorkspaceEditor.js）=====
@@ -7509,6 +7511,19 @@ function onPreviewPaneClosed(paneId) {
   if (imagePreviewPaneId.value === paneId) {
     imagePreviewPaneId.value = null
     imagePreview.value = null
+  }
+}
+// 预览 pane 内容恢复完成（刷新后）：把停靠记录重新指向该 pane。
+// 预览内容（HTML / 图片）不持久化，因此这里只恢复「停靠关系」，正文由用户重新触发预览填充；
+// 不恢复的话，pane 存在但停靠记录为空 → 预览既不显示浮窗也不渲染在 pane 里。
+function onPreviewPaneRestored(paneId) {
+  const pane = findWorkspacePaneById(workspacePaneTree.value, paneId)
+  if (!pane || pane.view !== 'preview') return
+  const kind = pane.content?.previewKind === 'image' ? 'image' : 'markdown'
+  if (kind === 'image') {
+    if (!imagePreviewPaneId.value) imagePreviewPaneId.value = paneId
+  } else if (!mdPreviewPaneId.value) {
+    mdPreviewPaneId.value = paneId
   }
 }
 // ===== 图片预览（display: preview 且回调 data.kind === 'image'） =====

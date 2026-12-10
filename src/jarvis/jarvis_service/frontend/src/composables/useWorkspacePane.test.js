@@ -1070,6 +1070,26 @@ describe('useWorkspacePane', () => {
     expect(tree.children[0].id).toBe(bottomId)
   })
 
+  it('moveWorkspacePane：三 pane（左列 session/terminal + 右 md）把 terminal 拖到 session 右侧 → 三栏并排', () => {
+    const { api } = makeHarness()
+    const sessionId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(sessionId, 'column')
+    const terminalId = api.activePaneId.value
+    api.splitWorkspacePane(sessionId, 'row')
+    const mdId = api.activePaneId.value
+    const collectIds = (node) => (node.type === 'leaf' ? [node.id] : node.children.flatMap(collectIds))
+    expect(collectIds(api.workspacePaneTree.value).sort()).toEqual([sessionId, terminalId, mdId].sort())
+    expect(api.moveWorkspacePane(terminalId, sessionId, 'right')).toBe(true)
+    // 三个 pane 全部保留，且根为 row split、三个 leaf 并排（不再残留 column 嵌套）
+    const tree = api.workspacePaneTree.value
+    expect(collectIds(tree).sort()).toEqual([sessionId, terminalId, mdId].sort())
+    expect(api.workspacePaneCount.value).toBe(3)
+    expect(tree.type).toBe('split')
+    expect(tree.direction).toBe('row')
+    expect(tree.children.every(c => c.type === 'leaf')).toBe(true)
+    expect(tree.children.map(c => c.id)).toEqual([sessionId, terminalId, mdId])
+  })
+
   // ===== tab 拖出/并入（detachTabToNewPane / moveTabToPane）=====
   it('detachTabToNewPane：session tab 拆出新 session pane，源 pane 保留剩余 tab', () => {
     const { api, panels } = makeHarness()

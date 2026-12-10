@@ -75,6 +75,9 @@ export function useWorkspacePane({
   // 预览 pane 被关闭 / 切走时的回调：宿主据此清掉「停靠记录」，
   // 否则预览会误判为仍处于停靠态（浮动弹窗不显示、pane 已不再渲染预览）。
   onPreviewPaneClosed: onPreviewPaneClosedCb = null,
+  // 预览 pane 内容恢复完成时的回调：宿主据此把「停靠记录」重新指向该 pane，
+  // 否则刷新后预览 pane 存在但停靠记录为空，导致预览既不显示浮窗也不渲染在 pane 里。
+  onPreviewPaneRestored: onPreviewPaneRestoredCb = null,
   // 网关 WebSocket（socket.value 非空即已连接）。内容恢复依赖鉴权能力，
   // 必须等连接就绪；用于在「拉列表早于连接」时于连接建立后补触发恢复。
   socket,
@@ -109,6 +112,9 @@ export function useWorkspacePane({
     : null
   const notifyPreviewPaneClosed = typeof onPreviewPaneClosedCb === 'function'
     ? (paneId) => { try { onPreviewPaneClosedCb(paneId) } catch (e) { console.warn('[workspace-pane] onPreviewPaneClosed failed', e) } }
+    : () => {}
+  const notifyPreviewPaneRestored = typeof onPreviewPaneRestoredCb === 'function'
+    ? (paneId) => { try { onPreviewPaneRestoredCb(paneId) } catch (e) { console.warn('[workspace-pane] onPreviewPaneRestored failed', e) } }
     : () => {}
 
 const EDITOR_PANEL_MIN_WIDTH = 360
@@ -2041,6 +2047,10 @@ async function restoreWorkspacePaneContents() {
           leaf.terminalId = null
           leaf.content = null
         }
+      } else if (leaf.view === 'preview') {
+        // 预览 pane：内容（HTML / 图片）不持久化，但必须把「停靠记录」重新指向该 pane，
+        // 否则预览既不显示浮窗（认为已停靠）也不渲染在 pane 里（宿主停靠记录为空）。
+        notifyPreviewPaneRestored(leaf.id)
       }
     } catch (e) {
       console.warn('[workspace-pane] restore content failed for pane', leaf.id, e)
