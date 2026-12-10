@@ -1,5 +1,5 @@
 <template>
-  <div class="session-panel" :class="{ 'active': active, 'session-panel-embedded': embedded, 'session-panel-dragging': interaction?.active }" :style="panelStyle" @click="handlePanelClick" @contextmenu="handlePanelContextMenu">
+  <div class="session-panel" :class="{ 'active': active, 'session-panel-embedded': embedded, 'session-panel-dragging': interaction?.active }" :style="panelStyle" @click="handlePanelClick" @mousedown="trackTextSelection" @contextmenu="handlePanelContextMenu">
     <!-- 空白占位 -->
     <div v-if="!agent" class="session-panel-empty">
       <div class="empty-icon">▦</div>
@@ -471,10 +471,25 @@ function hasVisibleModalOverlay() {
   return false
 }
 
+// 在 mousedown 阶段快照选区文本：右键（contextmenu）之前浏览器会先清空选区，
+// 导致 contextmenu 处理器里无法判断“用户是否选中了文字”。这里在按下时记录，供右键判断使用。
+let pendingSelectionText = ''
+let pendingSelectionTimer = null
+function trackTextSelection() {
+  const selection = window.getSelection && window.getSelection()
+  pendingSelectionText = selection && !selection.isCollapsed ? String(selection.toString() || '').trim() : ''
+  if (pendingSelectionTimer) clearTimeout(pendingSelectionTimer)
+  // 一次手势结束后清除快照，避免影响后续无选区的右键
+  pendingSelectionTimer = setTimeout(() => { pendingSelectionText = '' }, 1000)
+}
+
 // 检测页面是否存在非空的文本选区。
 // 用户选中文字时 document.activeElement 通常仍是 body，仅靠 activeElement 无法识别；
 // 此时若聚焦输入框会清空选区，导致用户来不及复制。
 function hasActiveTextSelection() {
+  // 优先使用 mousedown 时快照的选区（见 trackTextSelection），
+  // 因为右键点击会先清空选区，事件处理器里再读 getSelection() 往往已为空。
+  if (pendingSelectionText) return true
   const selection = window.getSelection && window.getSelection()
   if (!selection || selection.isCollapsed) return false
   return Boolean(selection.toString().trim())

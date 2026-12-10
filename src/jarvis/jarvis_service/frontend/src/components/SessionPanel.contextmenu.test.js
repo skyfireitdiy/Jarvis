@@ -85,10 +85,12 @@ describe('SessionPanel 右键菜单分发', () => {
 
   test('有选中文本时保留浏览器原生菜单（不 preventDefault、不 emit 任何菜单）', async () => {
     const wrapper = mountPanel()
-    const selectionSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
-      isCollapsed: false,
-      toString: () => 'selected text',
-    })
+    // 模拟真实时序：mousedown 时选区仍存在，contextmenu 时浏览器已清空选区。
+    const getSelection = vi.spyOn(window, 'getSelection')
+    getSelection.mockReturnValueOnce({ isCollapsed: false, toString: () => 'selected text' })
+    getSelection.mockReturnValue({ isCollapsed: true, toString: () => '' })
+
+    wrapper.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 }))
     const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
     wrapper.element.dispatchEvent(event)
     await wrapper.vm.$nextTick()
