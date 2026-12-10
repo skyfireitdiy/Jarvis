@@ -367,6 +367,10 @@
   color: var(--color-text-primary, #e0e0e0);
   font-size: 14px;
   word-wrap: break-word;
+  /* 覆盖 .workspace-panel 继承下来的 user-select: none（停靠态预览嵌在 workspace 面板内），
+     使预览正文可选中、可复制；浮动态在模态层，不受影响。 */
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* 预览内容子元素：scoped 下 v-html 注入的元素无 data-v 属性，普通选择器不生效，
