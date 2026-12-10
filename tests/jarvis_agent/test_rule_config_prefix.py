@@ -91,6 +91,30 @@ def test_config_prefix_works_without_central_and_project(tmp_path, monkeypatch):
     assert os.path.isfile(rm.get_rule_file_path(alpha_name))
 
 
+def test_short_name_resolves_from_config_rule_dir(tmp_path, monkeypatch):
+    """无前缀短名可直接从配置规则目录加载（插件规则 @ 快速加载场景）。
+
+    如 '<rule:orchestrator>' 应能加载 rules_load_dirs 下的 orchestrator.md。
+    """
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path / "data"))
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+
+    plugin_rules = tmp_path / "plugins" / "orchestrator" / "rules"
+    _make_rule(plugin_rules, "orchestrator", "通用编排器规则")
+
+    set_global_config_data({"rules_load_dirs": [str(plugin_rules)]})
+
+    rm = RulesManager(str(tmp_path / "proj"))
+
+    # 短名（无前缀）能解析到配置规则目录中的文件
+    content = rm.get_named_rule("orchestrator")
+    assert content is not None and "通用编排器规则" not in content
+    assert "# orchestrator" in content
+    # load_rule 全链路可加载
+    assert rm.load_rule("orchestrator")
+    assert "orchestrator" in rm._loaded_rules
+
+
 def test_unknown_config_num_returns_none(tmp_path, monkeypatch):
     """越界的 configN 前缀返回 None，不抛异常。"""
     monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path / "data"))

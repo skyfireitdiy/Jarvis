@@ -1918,6 +1918,37 @@ class TestPluginConfigIsolation:
         merged = get_replace_map()
         assert merged["MyTag"]["description"] == "自定义标记"
 
+    def test_replace_map_from_private_config(self, tmp_path):
+        """auto_load: false 插件的 replace_map 保留在私有配置，也应被 get_replace_map 消费"""
+        from jarvis.jarvis_utils.config import get_plugin_replace_map
+
+        try:
+            set_global_config_data(
+                {
+                    "plugin_configs": {
+                        "orchestrator": {
+                            "replace_map": {
+                                "Orchestrator": {
+                                    "append": False,
+                                    "template": "'<rule:orchestrator>'",
+                                    "description": "快速加载通用编排器规则",
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+            get_replace_map.cache_clear()
+
+            # 私有配置中的 replace_map 被收集
+            assert "Orchestrator" in get_plugin_replace_map()
+            # get_replace_map 合并了私有配置中的 replace_map
+            merged = get_replace_map()
+            assert merged["Orchestrator"]["description"] == "快速加载通用编排器规则"
+            assert merged["Orchestrator"]["template"] == "'<rule:orchestrator>'"
+        finally:
+            get_replace_map.cache_clear()
+
 
 class TestGetEventCallbacks:
     """测试 get_event_callbacks 解析（event_callbacks 扩展点）"""

@@ -836,7 +836,7 @@ class RulesManager:
                 # 未知前缀
                 return None
 
-            # 无前缀：按优先级查找（rule.md 索引 > 内置规则）
+            # 无前缀：按优先级查找（rule.md 索引 > 内置规则 > 配置规则目录）
             # 优先级 1: 从 rule.md 索引文件中查找
             indexed_rule = self._get_rule_from_builtin_index(rule_name)
             if indexed_rule:
@@ -846,6 +846,15 @@ class RulesManager:
             builtin_rule = get_builtin_rule(rule_name)
             if builtin_rule:
                 return self._add_path_comment(rule_name, builtin_rule)
+
+            # 优先级 3: 从配置的规则目录中按文件名查找
+            # 支持插件规则（rules_load_dirs）用短名直接加载，如 '<rule:orchestrator>'
+            for rules_dir in self._get_all_rules_dirs():
+                if not (os.path.exists(rules_dir) and os.path.isdir(rules_dir)):
+                    continue
+                rule_content = self._read_rule_from_dir(rules_dir, rule_name)
+                if rule_content:
+                    return self._add_path_comment(rule_name, rule_content)
 
             return None
         except Exception as e:

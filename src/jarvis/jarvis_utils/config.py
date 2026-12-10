@@ -417,8 +417,10 @@ def get_replace_map() -> Dict[str, Any]:
         else:
             rendered_builtin_map[key] = value
 
-    if "replace_map" in GLOBAL_CONFIG_DATA:
-        return {**rendered_builtin_map, **GLOBAL_CONFIG_DATA["replace_map"]}
+    # 合并插件声明的 replace_map（含 auto_load: false 插件的私有配置）
+    plugin_map = get_plugin_replace_map()
+    if plugin_map:
+        return {**rendered_builtin_map, **plugin_map}
 
     return rendered_builtin_map
 
@@ -1070,6 +1072,37 @@ def get_agent_definition_dirs() -> List[str]:
         for p in GLOBAL_CONFIG_DATA.get("agent_definition_dirs", [])
         if p
     ]
+
+
+def get_plugin_replace_map() -> Dict[str, Any]:
+    """获取所有插件声明的替换映射（replace_map 扩展点）。
+
+    插件 config.yaml 通过 `replace_map` 字段声明输入框替换标记：
+        replace_map:
+          MyTag:
+            append: false
+            template: "替换模板内容"
+            description: "标记说明"
+
+    插件加载时 `replace_map` 已合并进全局配置顶层（见 utils._load_plugin_configs），
+    本函数额外从各插件私有配置 `plugin_configs.<plugin>` 中收集 `replace_map`，
+    用于 `auto_load: false` 的插件（其 replace_map 保留在私有配置中）。
+
+    返回:
+        Dict[str, Any]: 标记名 -> 替换配置 的合并字典（同名标记以全局配置为准）。
+    """
+    result: Dict[str, Any] = {}
+    for cfg in get_all_plugin_configs().values():
+        if not isinstance(cfg, dict):
+            continue
+        plugin_map = cfg.get("replace_map")
+        if isinstance(plugin_map, dict):
+            for key, value in plugin_map.items():
+                result.setdefault(key, value)
+    global_map = GLOBAL_CONFIG_DATA.get("replace_map")
+    if isinstance(global_map, dict):
+        result.update(global_map)
+    return result
 
 
 def get_plugin_orchestrations() -> List[Dict[str, Any]]:

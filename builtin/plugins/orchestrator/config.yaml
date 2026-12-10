@@ -18,6 +18,20 @@ builtin: true
 # --- 扩展点（路径用 {{plugin_dir}} 占位，运行时渲染为插件绝对路径）---
 rules_load_dirs:
   - "{{plugin_dir}}/rules"
+# --- 输入框替换标记（@ 快速加载）---
+# 输入 '@' 选择 Orchestrator 后，标记被替换为以下模板，快速加载编排规则。
+replace_map:
+  Orchestrator:
+    append: false
+    description: "快速加载通用编排器规则"
+    template: |
+      '<rule:orchestrator>'
+
+      请使用通用编排器（orchestrator CLI）按 plan 批量派发任务：
+      先阅读上方已加载的编排规则，再编写 plan
+      （unit 清单，每个 unit 带 task_desc 或 command），用
+      `orchestrator validate` 校验、`orchestrator dry_run` 预演、
+      `orchestrator run` 执行。
 # --- 生命周期钩子 ---
 # 内置插件不经过安装流程（不复制、无 post-install 钩子），也不声明钩子：
 # CLI 入口由 Jarvis 自身 pyproject.toml 的 [project.scripts] 登记

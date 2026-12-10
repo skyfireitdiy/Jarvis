@@ -20,6 +20,8 @@
 > `python -m jarvis.jarvis_plugins.orchestrator <子命令>`。
 
 并提供 **规则**（`rules/orchestrator.md`）指导 Agent 何时使用、怎么写 plan。
+输入框输入 `@` 选择 **Orchestrator** 即可快速加载编排规则（`replace_map` 声明，
+模板替换为 `'<rule:orchestrator>'` 并附使用指引）。
 
 ## 功能
 
