@@ -1786,9 +1786,11 @@ function getTerminalStyle(terminalContent) {
   color: var(--color-text-primary);
 }
 
-/* 折叠态：仅保留折叠栏，隐藏正文与终端 */
+/* 折叠态：仅保留折叠栏，隐藏正文与终端。
+   摘要文字调灰、降低对比，避免折叠消息抢占视觉焦点；展开后正文正常显示。 */
 .message-collapsed .message-preview {
-  color: var(--color-text-primary);
+  color: var(--color-text-secondary);
+  opacity: 0.6;
 }
 
 .message-hidden {
