@@ -1683,10 +1683,10 @@ function getTerminalStyle(terminalContent) {
   flex: 1;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: 4px;
+  padding: 2px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   background: var(--color-bg-tile);
   min-height: 0;
   /* 覆盖 .workspace-panel 继承下来的 user-select: none，使消息内容可选中、可 Ctrl+C 复制 */
@@ -1698,7 +1698,7 @@ function getTerminalStyle(terminalContent) {
   position: relative;
   background: color-mix(in srgb, var(--color-bg-tertiary) 45%, transparent);
   border-radius: var(--tile-radius);
-  padding: 2px 8px;
+  padding: 1px 8px;
   border: 1px solid var(--color-border-subtle);
   border-left: 2px solid var(--color-accent);
   transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
@@ -1730,7 +1730,7 @@ function getTerminalStyle(terminalContent) {
   gap: 5px;
   cursor: pointer;
   user-select: none;
-  min-height: 16px;
+  min-height: 14px;
 }
 
 .message-type-tag {
