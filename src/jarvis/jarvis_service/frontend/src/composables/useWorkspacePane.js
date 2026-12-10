@@ -471,7 +471,10 @@ function collectCollapsedPaneIds(node = workspacePaneTree.value, acc = []) {
 // 折叠后激活态兜底：被折叠的 pane 不可见，需把激活态转移到同 split 的兄弟子树的边缘 leaf。
 // 返回新的激活 pane id（无需转移时返回原 id）。
 function fallbackActivePaneAfterCollapse(parent, collapsedIndex) {
-  const sibling = parent.children[1 - collapsedIndex]
+  const children = parent.children || []
+  // 多子项：优先取折叠侧之后的兄弟，其次之前的兄弟（取最靠近折叠条的一侧）
+  const sibling = children[collapsedIndex + 1] || children[collapsedIndex - 1]
+  if (!sibling) return null
   const target = findWorkspacePaneEdgeLeaf(sibling, parent.direction === 'row' ? 'left' : 'up')
   return target ? target.id : null
 }
@@ -488,22 +491,40 @@ function togglePaneCollapse(paneId) {
 // 返回折叠后是否处于折叠态；参数非法返回 null。
 function togglePaneCollapseSide(splitNode, index) {
   if (!splitNode || splitNode.type !== 'split') return null
-  if (index !== 0 && index !== 1) return null
+  const childCount = (splitNode.children || []).length
+  if (!Number.isInteger(index) || index < 0 || index >= childCount) return null
+  // 折叠需要至少一个兄弟子项（split 恒有 >=2 个子项）
+  if (childCount < 2) return null
   const collapsed = isCollapsedSide(splitNode, index)
   if (collapsed) {
-    // 展开：恢复折叠前的 ratio（原尺寸）；若记录的 size 不可用则重新分配（0.5）
-    const size = Number(splitNode.collapsed?.size)
-    splitNode.ratio = Number.isFinite(size) ? clamp(size, EDITOR_PANE_MIN_RATIO, EDITOR_PANE_MAX_RATIO) : 0.5
+    // 展开：恢复折叠前的尺寸。两子项恢复 ratio；多子项恢复 sizes（缺省等分）
+    if (childCount > 2) {
+      if (Array.isArray(splitNode.collapsed?.sizes) && splitNode.collapsed.sizes.length === childCount) {
+        splitNode.sizes = splitNode.collapsed.sizes.slice()
+      } else {
+        splitNode.sizes = new Array(childCount).fill(1 / childCount)
+      }
+    } else {
+      const size = Number(splitNode.collapsed?.size)
+      splitNode.ratio = Number.isFinite(size) ? clamp(size, EDITOR_PANE_MIN_RATIO, EDITOR_PANE_MAX_RATIO) : 0.5
+    }
     splitNode.collapsed = null
     // 展开后把激活态交给被展开侧子树的边缘 leaf（用户点开它就是为了用它）
     const edge = findWorkspacePaneEdgeLeaf(splitNode.children[index], splitNode.direction === 'row' ? 'left' : 'up')
     if (edge) activateWorkspacePane(edge.id)
   } else {
-    // 折叠：兄弟子树必须存在且非空（split 恒有两个子项）
-    const sibling = splitNode.children[1 - index]
+    // 折叠：兄弟子树必须存在且非空（split 恒有 >=2 个子项）
+    const sibling = splitNode.children[index + 1] || splitNode.children[index - 1]
     if (!sibling) return null
-    // 记录折叠前的 ratio 作为原尺寸；若此前已折叠过另一侧（理论上不会同时折叠两侧），保留最新值
-    splitNode.collapsed = { side: index, size: Number.isFinite(Number(splitNode.ratio)) ? splitNode.ratio : 0.5 }
+    // 记录折叠前的尺寸作为原尺寸（两子项记 ratio，多子项记 sizes）
+    if (childCount > 2) {
+      const sizes = Array.isArray(splitNode.sizes) && splitNode.sizes.length === childCount
+        ? splitNode.sizes.slice()
+        : new Array(childCount).fill(1 / childCount)
+      splitNode.collapsed = { side: index, sizes }
+    } else {
+      splitNode.collapsed = { side: index, size: Number.isFinite(Number(splitNode.ratio)) ? splitNode.ratio : 0.5 }
+    }
     // 收集折叠侧子树内所有 leaf：折叠侧含被最大化的 pane 时清除最大化；含激活 pane 时转移激活态
     const collapsedLeafIds = []
     const walkLeaf = (n) => {
@@ -630,10 +651,11 @@ function findWorkspacePaneEdgeLeaf(node, dir) {
   if (node.type === 'leaf') return node
   const row = node.direction === 'row'
   const col = node.direction === 'column'
+  const children = node.children || []
   let childIdx = 0
   if ((dir === 'left' && row) || (dir === 'up' && col)) childIdx = 0
-  else if ((dir === 'right' && row) || (dir === 'down' && col)) childIdx = 1
-  return findWorkspacePaneEdgeLeaf(node.children[childIdx], dir)
+  else if ((dir === 'right' && row) || (dir === 'down' && col)) childIdx = children.length - 1
+  return findWorkspacePaneEdgeLeaf(children[childIdx], dir)
 }
 // 用 Ctrl+Alt+方向键在分割 pane 之间切换激活区域
 // dir: 'left'|'right'|'up'|'down'；返回是否已切换（未分割或无可切换 pane 时返回 false）
@@ -650,17 +672,19 @@ function moveActivePaneInDirection(dir) {
     if (childIdx < 0) continue
     const row = node.direction === 'row'
     const col = node.direction === 'column'
+    // 多子项：左侧/上方为「存在更靠前的兄弟」，右侧/下方为「存在更靠后的兄弟」
     const match =
-      (dir === 'left' && row && childIdx === 1) ||
-      (dir === 'right' && row && childIdx === 0) ||
-      (dir === 'up' && col && childIdx === 1) ||
-      (dir === 'down' && col && childIdx === 0)
+      (dir === 'left' && row && childIdx > 0) ||
+      (dir === 'right' && row && childIdx < node.children.length - 1) ||
+      (dir === 'up' && col && childIdx > 0) ||
+      (dir === 'down' && col && childIdx < node.children.length - 1)
     if (!match) continue
-    const targetChild = node.children[1 - childIdx]
+    const targetIdx = (dir === 'left' || dir === 'up') ? childIdx - 1 : childIdx + 1
+    const targetChild = node.children[targetIdx]
     // 目标子树整体处于折叠态：先展开它（折叠只是临时隐藏，导航到它就是「要用它」）。
     // 直接以「折叠该侧的 split + side」展开，避免嵌套 split 时按边缘 leaf 反查父 split 定位到内层。
-    if (isCollapsedSide(node, 1 - childIdx)) {
-      togglePaneCollapseSide(node, 1 - childIdx)
+    if (isCollapsedSide(node, targetIdx)) {
+      togglePaneCollapseSide(node, targetIdx)
     }
     const targetLeaf = findWorkspacePaneEdgeLeaf(targetChild, dir)
     if (targetLeaf) {
@@ -1598,20 +1622,33 @@ function isPaneActive(pane) {
 // 拖拽分隔条调整比例（限 0.15~0.85）
 // 说明：split 节点是 workspacePaneTree 内的可变对象，拖拽时直接改它的 ratio，
 // 由 Vue 的深层响应式驱动重渲染；拖拽期间不调用 layout()，结束后才重排一次，避免尺寸震荡。
+// 多子项 split（>=3，同向合并产生）：模板按等分渲染，拖拽时改写 split.sizes（各子项占比），
+// 只调整分隔条两侧的相邻两项，其余保持不变。
 let workspacePaneResizeContext = null
 const workspacePaneResizing = ref(false)
+// 多子项 split 的等分占比（与 WorkspacePaneTree 的 childStyle 保持一致）
+function getSplitSizes(splitNode) {
+  const count = (splitNode.children || []).length
+  if (Array.isArray(splitNode.sizes) && splitNode.sizes.length === count) return splitNode.sizes.slice()
+  return new Array(count).fill(1 / count)
+}
 function startWorkspacePaneResize(event, splitNode) {
   if (windowWidth.value <= 768) return
   const containerEl = event.currentTarget?.parentElement
   const rect = containerEl?.getBoundingClientRect?.() || { width: 0, height: 0 }
   const containerSize = splitNode.direction === 'row' ? rect.width : rect.height
   if (!containerSize) return
+  const multi = (splitNode.children || []).length > 2
   workspacePaneResizeContext = {
     splitNode,
     direction: splitNode.direction,
     startPos: splitNode.direction === 'row' ? event.clientX : event.clientY,
     startRatio: splitNode.ratio,
     containerSize,
+    multi,
+    // 多子项：记录拖拽起点时各子项占比，以及分隔条左侧子项下标
+    startSizes: multi ? getSplitSizes(splitNode) : null,
+    dividerIndex: multi ? Number(event.currentTarget?.dataset?.dividerIndex) : -1,
   }
   workspacePaneResizing.value = true
   document.addEventListener('mousemove', onWorkspacePaneResize)
@@ -1624,6 +1661,21 @@ function onWorkspacePaneResize(event) {
   if (!ctx) return
   const current = ctx.direction === 'row' ? event.clientX : event.clientY
   const delta = current - ctx.startPos
+  if (ctx.multi && ctx.startSizes) {
+    // 只调整分隔条两侧相邻两项：左侧增加 delta，右侧减少 delta（占比按容器尺寸换算）
+    const i = ctx.dividerIndex
+    if (i < 0 || i + 1 >= ctx.startSizes.length) return
+    const deltaRatio = delta / ctx.containerSize
+    const pair = ctx.startSizes[i] + ctx.startSizes[i + 1]
+    const minSize = 0.05
+    let left = ctx.startSizes[i] + deltaRatio
+    left = Math.max(minSize, Math.min(pair - minSize, left))
+    const sizes = ctx.startSizes.slice()
+    sizes[i] = left
+    sizes[i + 1] = pair - left
+    ctx.splitNode.sizes = sizes
+    return
+  }
   const nextRatio = ctx.startRatio + delta / ctx.containerSize
   ctx.splitNode.ratio = clamp(nextRatio, EDITOR_PANE_MIN_RATIO, EDITOR_PANE_MAX_RATIO)
 }
@@ -1654,25 +1706,34 @@ function sanitizeWorkspacePaneNode(raw) {
   if (!raw || typeof raw !== 'object') return null
   if (raw.type === 'split') {
     if (raw.direction !== 'row' && raw.direction !== 'column') return null
-    if (!Array.isArray(raw.children) || raw.children.length !== 2) return null
-    const left = sanitizeWorkspacePaneNode(raw.children[0])
-    const right = sanitizeWorkspacePaneNode(raw.children[1])
-    if (!left || !right) return null
+    if (!Array.isArray(raw.children) || raw.children.length < 2) return null
+    const children = raw.children.map(sanitizeWorkspacePaneNode)
+    if (children.some(child => !child)) return null
     let ratio = Number(raw.ratio)
     if (!Number.isFinite(ratio)) ratio = 0.5
     ratio = clamp(ratio, EDITOR_PANE_MIN_RATIO, EDITOR_PANE_MAX_RATIO)
-    // 折叠信息：side 必须是 0/1，size 必须是有限数并 clamp 到合法比例区间；
+    // 折叠信息：side 必须是合法子项下标，size 必须是有限数并 clamp 到合法比例区间；
     // 非法则丢弃折叠信息（回退展开态），绝不因脏数据导致白屏或 0 尺寸布局。
     let collapsed = null
     if (raw.collapsed && typeof raw.collapsed === 'object') {
       const side = Number(raw.collapsed.side)
-      if (side === 0 || side === 1) {
+      if (Number.isInteger(side) && side >= 0 && side < children.length) {
         let size = Number(raw.collapsed.size)
         if (!Number.isFinite(size)) size = 0.5
         collapsed = { side, size: clamp(size, EDITOR_PANE_MIN_RATIO, EDITOR_PANE_MAX_RATIO) }
+        // 多子项：折叠前尺寸以 sizes 记录，合法则一并保留
+        if (children.length > 2 && Array.isArray(raw.collapsed.sizes) && raw.collapsed.sizes.length === children.length) {
+          const sizes = raw.collapsed.sizes.map(Number)
+          if (sizes.every(s => Number.isFinite(s) && s > 0)) collapsed.sizes = sizes
+        }
       }
     }
-    const node = { type: 'split', direction: raw.direction, ratio, children: [left, right] }
+    const node = { type: 'split', direction: raw.direction, ratio, children }
+    // 多子项 split 的占比：仅当长度与子项数一致且均为正数时保留，否则渲染层回退等分
+    if (children.length > 2 && Array.isArray(raw.sizes) && raw.sizes.length === children.length) {
+      const sizes = raw.sizes.map(Number)
+      if (sizes.every(s => Number.isFinite(s) && s > 0)) node.sizes = sizes
+    }
     if (collapsed) node.collapsed = collapsed
     return node
   }
@@ -1807,8 +1868,18 @@ function serializeWorkspacePaneTree(tree) {
     if (node.type === 'split') {
       // 折叠信息随布局持久化：collapsed = { side, size }（size 为折叠前的 ratio）
       const out = { type: 'split', direction: node.direction, ratio: node.ratio, children: node.children.map(clone) }
-      if (node.collapsed && (node.collapsed.side === 0 || node.collapsed.side === 1)) {
-        out.collapsed = { side: node.collapsed.side, size: node.collapsed.size }
+      // 多子项 split 的占比随布局持久化（缺省等分）
+      if (Array.isArray(node.sizes) && node.sizes.length === node.children.length) {
+        out.sizes = node.sizes.slice()
+      }
+      if (node.collapsed && Number.isInteger(node.collapsed.side) && node.collapsed.side >= 0 && node.collapsed.side < node.children.length) {
+        const collapsed = { side: node.collapsed.side }
+        if (Array.isArray(node.collapsed.sizes) && node.collapsed.sizes.length === node.children.length) {
+          collapsed.sizes = node.collapsed.sizes.slice()
+        } else {
+          collapsed.size = node.collapsed.size
+        }
+        out.collapsed = collapsed
       }
       return out
     }

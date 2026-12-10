@@ -5,7 +5,7 @@
     class="workspace-pane-split"
     :class="node.direction === 'row' ? 'workspace-pane-split-row' : 'workspace-pane-split-column'"
   >
-    <template v-for="index in [0, 1]" :key="index">
+    <template v-for="(child, index) in node.children" :key="index">
     <div
       class="workspace-pane-split-child"
       :class="{ 'workspace-pane-split-child-collapsed': isCollapsed(index) }"
@@ -64,9 +64,10 @@
     </div>
     <!-- 折叠时隐藏分隔条（无可拖拽的两侧）；放在第一个 child 之后，保持 child-divider-child 顺序 -->
     <div
-      v-if="!node.collapsed && index === 0"
+      v-if="!node.collapsed && index < node.children.length - 1"
       class="workspace-pane-divider"
       :class="node.direction === 'row' ? 'workspace-pane-divider-vertical' : 'workspace-pane-divider-horizontal'"
+      :data-divider-index="index"
       @mousedown="$emit('startResize', $event, node)"
     ></div>
     </template>
@@ -240,6 +241,14 @@ function childStyle(index) {
   }
   // 另一侧被折叠时，本侧占满剩余空间
   if (props.node.collapsed) return { flexBasis: '100%', flexGrow: 1, flexShrink: 1 }
+  // 多子项（>=3，同向 split 合并产生）：按 sizes 占比渲染（缺省等分），避免依赖单一 ratio 模型
+  const children = props.node.children || []
+  if (children.length > 2) {
+    const sizes = Array.isArray(props.node.sizes) && props.node.sizes.length === children.length
+      ? props.node.sizes
+      : new Array(children.length).fill(1 / children.length)
+    return { flexBasis: `${sizes[index] * 100}%`, flexGrow: 0, flexShrink: 0 }
+  }
   const ratio = props.node.ratio
   const size = index === 0 ? ratio : 1 - ratio
   return { flexBasis: `${size * 100}%`, flexGrow: 0, flexShrink: 0 }

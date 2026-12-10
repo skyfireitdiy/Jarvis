@@ -1089,6 +1089,61 @@ describe('useWorkspacePane', () => {
     expect(tree.children.every(c => c.type === 'leaf')).toBe(true)
     expect(tree.children.map(c => c.id)).toEqual([sessionId, terminalId, mdId])
   })
+  // 回归：三 pane 同向合并后根 split 有 3 个 children，渲染层必须全部渲染（曾硬编码只渲染前两个，
+  // 导致第三个 pane 在树里存在但 DOM 中不可见）。此处直接挂载 WorkspacePaneTree 校验渲染。
+  it('WorkspacePaneTree：根 split 有 3 个 children 时全部渲染（三栏并排）', async () => {
+    const { mount } = await import('@vue/test-utils')
+    const { default: WorkspacePaneTree } = await import('../components/WorkspacePaneTree.vue')
+    const { api } = makeHarness()
+    const sessionId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(sessionId, 'column')
+    const terminalId = api.activePaneId.value
+    api.splitWorkspacePane(sessionId, 'row')
+    const mdId = api.activePaneId.value
+    expect(api.moveWorkspacePane(terminalId, sessionId, 'right')).toBe(true)
+    const tree = api.workspacePaneTree.value
+    expect(tree.children.length).toBe(3)
+    const wrapper = mount(WorkspacePaneTree, {
+      props: { node: tree, activePaneId: api.activePaneId.value },
+      global: { stubs: { WorkspacePaneHeader: true } },
+    })
+    const leaves = wrapper.findAll('.workspace-pane-leaf')
+    expect(leaves.length).toBe(3)
+    const ids = leaves.map(el => el.attributes('data-pane-id'))
+    expect(ids.sort()).toEqual([sessionId, terminalId, mdId].sort())
+    // 3 个子项之间应有 2 条分隔条
+    expect(wrapper.findAll('.workspace-pane-divider').length).toBe(2)
+    // 每个子项按等分渲染（flexBasis 约 33.33%）
+    const children = wrapper.findAll('.workspace-pane-split-child')
+    expect(children.length).toBe(3)
+    for (const child of children) {
+      expect(parseFloat(child.element.style.flexBasis)).toBeCloseTo(100 / 3, 5)
+    }
+    wrapper.unmount()
+  })
+  it('sanitizeWorkspacePaneNode：多子项 split 可持久化恢复（含 sizes）', async () => {
+    const { api } = makeHarness()
+    const layout = {
+      version: 3,
+      activePaneId: 'pane-3',
+      tree: {
+        type: 'split', direction: 'row', ratio: 0.5, sizes: [0.2, 0.3, 0.5],
+        children: [
+          { type: 'leaf', id: 'pane-1', view: 'file', sessionPanelId: null, agentId: null, content: null },
+          { type: 'leaf', id: 'pane-2', view: 'terminal', sessionPanelId: null, agentId: null, content: null },
+          { type: 'leaf', id: 'pane-3', view: 'preview', sessionPanelId: null, agentId: null, content: { previewKind: 'markdown' } },
+        ],
+      },
+    }
+    localStorage.setItem('jarvis_workspace_pane_layout', JSON.stringify(layout))
+    api.restoreWorkspacePaneLayout()
+    const tree = api.workspacePaneTree.value
+    expect(tree.type).toBe('split')
+    expect(tree.children.length).toBe(3)
+    expect(tree.children.map(c => c.id)).toEqual(['pane-1', 'pane-2', 'pane-3'])
+    expect(tree.sizes).toEqual([0.2, 0.3, 0.5])
+    expect(api.workspacePaneCount.value).toBe(3)
+  })
 
   // ===== tab 拖出/并入（detachTabToNewPane / moveTabToPane）=====
   it('detachTabToNewPane：session tab 拆出新 session pane，源 pane 保留剩余 tab', () => {
