@@ -108,9 +108,8 @@ export function usePlugins({
   // 若每次返回新实例，Vue 重渲染 <component :is> 时会视为不同组件反复卸载/重载，
   // 导致插件组件"先渲染正常、随后被清空为空"。
   const pluginSidebarCompCache = new Map()
-  // 当前激活的插件侧边栏 view 对应的异步组件（用于 <component :is> 渲染）
-  const activePluginSidebarComp = computed(() => {
-    const view = workspaceSidebarView.value
+  // 按 view 解析插件 sidebar_views 异步组件（主栏/副栏各自按自己的 view 调用，避免共用主栏视图）
+  function resolvePluginSidebarComp(view) {
     if (!isPluginSidebarView(view)) return null
     const ext = pluginSidebarViews.value.find(e => `plugin:${e.id}` === view)
     if (!ext) return null
@@ -118,11 +117,10 @@ export function usePlugins({
       pluginSidebarCompCache.set(ext.id, defineAsyncComponent(() => resolvePluginExtensionComponent(ext)))
     }
     return pluginSidebarCompCache.get(ext.id)
-  })
-  // 当前激活的插件 tool_panel view 对应的异步组件（复用 pluginSidebarCompCache 缓存，
+  }
+  // 按 view 解析插件 tool_panels 异步组件（复用 pluginSidebarCompCache 缓存，
   // 但用 plugin-tool: 前缀作 key，避免与同名 sidebar_views 扩展互相覆盖）
-  const activePluginToolPanelComp = computed(() => {
-    const view = workspaceSidebarView.value
+  function resolvePluginToolComp(view) {
     if (!isPluginToolView(view)) return null
     const ext = pluginToolPanels.value.find(e => `plugin-tool:${e.id}` === view)
     if (!ext) return null
@@ -131,7 +129,11 @@ export function usePlugins({
       pluginSidebarCompCache.set(cacheKey, defineAsyncComponent(() => resolvePluginExtensionComponent(ext)))
     }
     return pluginSidebarCompCache.get(cacheKey)
-  })
+  }
+  // 当前激活的插件侧边栏 view 对应的异步组件（用于 <component :is> 渲染）
+  const activePluginSidebarComp = computed(() => resolvePluginSidebarComp(workspaceSidebarView.value))
+  // 当前激活的插件 tool_panel view 对应的异步组件
+  const activePluginToolPanelComp = computed(() => resolvePluginToolComp(workspaceSidebarView.value))
   // 按 view 解析插件 pane 异步组件（供 pane 渲染按 pane.view 解析；复用 pluginSidebarCompCache
   // 缓存，但用 plugin-pane: 前缀作 key，避免与同名 sidebar_views / tool_panels 扩展互相覆盖）
   function resolvePluginPaneComp(view) {
@@ -153,17 +155,18 @@ export function usePlugins({
   // 侧边栏插件视图的渲染状态：'none' 非插件视图 / 'loading' 清单未加载完 /
   // 'unavailable' 清单已加载但找不到该扩展（插件已卸载或扩展被移除） / 'ready' 可渲染。
   // 渲染层据此区分「加载中」与「插件不可用」，避免恢复出纯空白侧边栏。
-  const pluginSidebarState = computed(() => {
-    const view = workspaceSidebarView.value
+  const pluginSidebarState = computed(() => pluginSidebarStateFor(workspaceSidebarView.value))
+  // 按指定 view 计算插件视图渲染状态（主栏/副栏各自按自己的 view 调用）
+  function pluginSidebarStateFor(view) {
     if (!isPluginView(view)) return 'none'
     if (!pluginExtensionsLoaded.value) return 'loading'
     const ready = isPluginSidebarView(view)
-      ? !!activePluginSidebarComp.value
+      ? !!resolvePluginSidebarComp(view)
       : isPluginToolView(view)
-        ? !!activePluginToolPanelComp.value
-        : !!activePluginPaneComp.value
+        ? !!resolvePluginToolComp(view)
+        : !!resolvePluginPaneComp(view)
     return ready ? 'ready' : 'unavailable'
-  })
+  }
   // 插件扩展清单加载完成后校验恢复出来的侧边栏视图：
   // 若持久化的 plugin:xxx 对应的插件已卸载（或扩展被移除），回退到内置的 agent 列表，
   // 否则侧边栏会一直停在一个渲染不出来的视图上（内容区空白）。
@@ -201,7 +204,10 @@ export function usePlugins({
     pluginSidebarCompCache,
     activePluginSidebarComp,
     activePluginToolPanelComp,
+    resolvePluginSidebarComp,
+    resolvePluginToolComp,
     resolvePluginPaneComp,
     activePluginPaneComp,
+    pluginSidebarStateFor,
   }
 }

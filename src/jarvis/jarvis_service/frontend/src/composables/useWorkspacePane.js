@@ -366,11 +366,14 @@ const {
   pluginSidebarCompCache,
   activePluginSidebarComp,
   activePluginToolPanelComp,
+  resolvePluginSidebarComp,
+  resolvePluginToolComp,
   resolvePluginPaneComp,
   activePluginPaneComp,
   pluginExtensionsLoaded,
   isPluginView,
   pluginSidebarState,
+  pluginSidebarStateFor,
 } = usePlugins({
   workspaceSidebarView,
   fetchPluginExtensions,
@@ -2336,10 +2339,13 @@ watch([workspaceSecondarySidebarView, showWorkspaceSecondarySidebar], () => {
     pluginSidebarCompCache,
     activePluginSidebarComp,
     activePluginToolPanelComp,
+    resolvePluginSidebarComp,
+    resolvePluginToolComp,
     resolvePluginPaneComp,
     activePluginPaneComp,
     pluginExtensionsLoaded,
     isPluginView,
     pluginSidebarState,
+    pluginSidebarStateFor,
   }
 }

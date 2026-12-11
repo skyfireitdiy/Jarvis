@@ -426,9 +426,9 @@
                 :availableNodeOptions="ctx.availableNodeOptions"
               />
             </div>
-            <div v-else-if="ctx.isPluginSidebarView(view) && ctx.activePluginSidebarComp" class="workspace-sidebar-content workspace-sidebar-plugin">
+            <div v-else-if="ctx.isPluginSidebarView(view) && ctx.resolvePluginSidebarComp(view)" class="workspace-sidebar-content workspace-sidebar-plugin">
               <component
-                :is="ctx.activePluginSidebarComp"
+                :is="ctx.resolvePluginSidebarComp(view)"
                 :workingDir="ctx.pluginSidebarWorkingDir"
                 :agentInfo="ctx.pluginActiveAgentInfo"
                 :userInfo="ctx.auth.userInfo || null"
@@ -439,9 +439,9 @@
                 :showToast="ctx.showToast"
               />
             </div>
-            <div v-else-if="ctx.isPluginToolView(view) && ctx.activePluginToolPanelComp" class="workspace-sidebar-content workspace-sidebar-plugin">
+            <div v-else-if="ctx.isPluginToolView(view) && ctx.resolvePluginToolComp(view)" class="workspace-sidebar-content workspace-sidebar-plugin">
               <component
-                :is="ctx.activePluginToolPanelComp"
+                :is="ctx.resolvePluginToolComp(view)"
                 :workingDir="ctx.pluginSidebarWorkingDir"
                 :agentInfo="ctx.pluginActiveAgentInfo"
                 :userInfo="ctx.auth.userInfo || null"
@@ -456,7 +456,7 @@
                  在插件清单未加载完时显示「加载中」，清单已加载但找不到扩展（插件已卸载）
                  时显示「不可用」，避免侧边栏内容区纯空白且无任何提示。 -->
             <div
-              v-else-if="ctx.isPluginView(view) && ctx.pluginSidebarState !== 'ready'"
+              v-else-if="ctx.isPluginView(view) && ctx.pluginSidebarStateFor(view) !== 'ready'"
               class="workspace-sidebar-content workspace-sidebar-plugin-state"
             >
               <div class="workspace-pane-placeholder">
@@ -464,10 +464,10 @@
                   🧩
                 </div>
                 <div class="workspace-placeholder-title">
-                  {{ ctx.pluginSidebarState === 'loading' ? '插件面板加载中…' : '插件面板不可用' }}
+                  {{ ctx.pluginSidebarStateFor(view) === 'loading' ? '插件面板加载中…' : '插件面板不可用' }}
                 </div>
                 <div class="workspace-placeholder-text">
-                  {{ ctx.pluginSidebarState === 'loading'
+                  {{ ctx.pluginSidebarStateFor(view) === 'loading'
                     ? '正在加载插件扩展清单，请稍候。'
                     : '该插件未安装或已卸载，请到「插件管理」中安装后重试。' }}
                 </div>

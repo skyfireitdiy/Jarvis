@@ -289,9 +289,10 @@ function resetLayout() {
 }
 
 // ---- 活动栏图标右键：直接在右侧副侧边栏打开该视图 ----
-// 仅内置侧边栏视图（kind==='sidebar' 且非插件）可移动；插件视图仍只在主侧栏渲染。
+// 所有侧边栏视图（kind==='sidebar'，含内置与插件 plugin:/plugin-tool:）都可放到副栏；
+// pane 类图标（plugin-pane:）不是侧栏视图，副栏不渲染，右键忽略。
 function handleIconRightClick(icon) {
-  if (!icon || icon.isPlugin) return
+  if (!icon) return
   if (icon.action?.kind !== 'sidebar') return
   showMoreMenu.value = false
   showCustomize.value = false
