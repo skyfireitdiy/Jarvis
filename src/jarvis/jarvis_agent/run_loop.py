@@ -1047,6 +1047,141 @@ class AgentRunLoop:
         # 默认不继续，走主循环后续逻辑
         return False, None
 
+    @staticmethod
+    def _parse_verdict(text: str) -> Optional[bool]:
+        """解析核查结论。
+
+        严格匹配独立行 ``[结论] YES`` / ``[结论] NO``（允许行首空白与大小写），
+        避免正文中顺带提及 ``YES``/``NO`` 造成误判。
+
+        返回:
+            Optional[bool]: True=完成，False=未完成，None=无法确定
+        """
+        if not text:
+            return None
+        pattern = re.compile(r"^\s*\[结论\]\s*(YES|NO)\s*$", re.IGNORECASE | re.MULTILINE)
+        matches = pattern.findall(text)
+        if not matches:
+            return None
+        # 取最后一次出现，尊重模型最终的结论
+        return matches[-1].upper() == "YES"
+
+    def _verify_completion_with_tools(
+        self, ag, confirm_prompt: str, max_rounds: int
+    ) -> Optional[bool]:
+        """在确认阶段运行可调工具的核查子循环，返回结构化结论。
+
+        模型可在核查期间调用工具（跑测试、看 git diff、查任务列表等）核实是否
+        真正完成，每轮执行工具后把结果回填，直到模型给出 ``[结论] YES/NO`` 或
+        达到轮次上限。核查过程使用独立的对话历史，结束后恢复，不污染主会话。
+
+        参数:
+            ag: agent 实例
+            confirm_prompt: 核查起始提示词
+            max_rounds: 最大核查轮次（<=0 时退化为单次文本确认，不调工具）
+
+        返回:
+            Optional[bool]: True=完成，False=未完成，None=无法确定（fail-closed）
+        """
+        model = getattr(ag, "model", None)
+        if model is None:
+            return None
+
+        # 隔离：保存主会话历史，核查结束后恢复（异常也保证恢复）
+        saved_messages = None
+        can_restore = hasattr(model, "get_messages") and hasattr(model, "set_messages")
+        if can_restore:
+            try:
+                saved_messages = model.get_messages()
+            except Exception:
+                can_restore = False
+
+        try:
+            if max_rounds <= 0:
+                # 退回旧的单次文本确认（不允许调工具）
+                resp = ag._call_model(confirm_prompt, False, False)
+                return self._parse_verdict(resp)
+
+            if ag._native_active():
+                return self._verify_native_loop(ag, confirm_prompt, max_rounds)
+            return self._verify_text_loop(ag, confirm_prompt, max_rounds)
+        finally:
+            if can_restore and saved_messages is not None:
+                try:
+                    model.set_messages(saved_messages)
+                except Exception:
+                    pass
+            # 清理核查残留状态，避免影响主循环
+            try:
+                ag._pending_native_tool_calls = None
+                ag._native_continue = False
+            except Exception:
+                pass
+
+    def _verify_native_loop(
+        self, ag, confirm_prompt: str, max_rounds: int
+    ) -> Optional[bool]:
+        """原生 function calling 下的核查子循环。"""
+        from jarvis.jarvis_utils.globals import get_interrupt
+
+        model = ag.model
+        tools = ag._native_tools()
+        content, calls = model.chat_native_once(
+            confirm_prompt, tools, append_user=True
+        )
+        # rounds 记录已完成的模型调用轮次（首轮已调用一次）
+        rounds = 1
+        while True:
+            if not calls:
+                verdict = self._parse_verdict(content or "")
+                if verdict is not None:
+                    return verdict
+                # 无工具调用且无结论：已无法进一步核实，fail-closed
+                return None
+            if rounds >= max_rounds or get_interrupt():
+                return None
+            rounds += 1
+            ag._pending_native_tool_calls = calls
+            ag._execute_pending_native_calls()
+            content, calls = model.chat_native_once(
+                None, tools, append_user=False
+            )
+
+    def _verify_text_loop(
+        self, ag, confirm_prompt: str, max_rounds: int
+    ) -> Optional[bool]:
+        """文本协议下的核查子循环：调模型 → 执行工具 → 结果回填 prompt。"""
+        from jarvis.jarvis_utils.globals import get_interrupt
+
+        prompt = confirm_prompt
+        rounds = 0
+        while True:
+            # 达轮次上限（max_rounds 表示最多模型调用轮次）：不再调用，fail-closed
+            if rounds >= max_rounds or get_interrupt():
+                return None
+            rounds += 1
+            resp = ag._call_model(prompt, False, False)
+            verdict = self._parse_verdict(resp or "")
+            if verdict is not None:
+                return verdict
+            # 尝试执行文本协议工具调用
+            try:
+                _need_return, tool_result = ag._call_tools(resp or "")
+            except Exception:
+                return None
+            tool_text = tool_result if isinstance(tool_result, str) else ""
+            if not tool_text.strip():
+                # 无工具调用且无结论：无法进一步核实，fail-closed
+                return None
+            prompt = join_prompts(
+                [
+                    "以下是工具执行结果，请据此继续核实任务是否真正完成。\n",
+                    tool_text,
+                    "\n请继续：如需更多信息可继续调用工具；"
+                    "核实完毕后，在独立行输出 [结论] YES 或 [结论] NO。",
+                ]
+            )
+
     def _check_auto_complete(self, ag, current_response: str) -> tuple[bool, Any]:
         """检查并处理自动完成
 
@@ -1089,10 +1224,12 @@ class AgentRunLoop:
             confirm_prompt_parts.append("3. 确认没有遗漏或未完成的工作项")
             confirm_prompt_parts.append("4. 确保结果质量符合预期标准")
             confirm_prompt_parts.append(
-                "\n如果所有验收准则都已通过，请回复 <!!!YES!!!>"
+                "\n你可以在核实期间调用工具（如运行测试、查看 git diff、检查任务列表）"
+                "来确认是否真正完成。"
             )
             confirm_prompt_parts.append(
-                "如果还有任何未完成或未验证的项目，请回复 <!!!NO!!!> 并继续执行任务"
+                "核实完毕后，请在独立的一行输出结论："
+                "全部通过则输出 [结论] YES，否则输出 [结论] NO。"
             )
 
             confirm_prompt = "\n".join(confirm_prompt_parts)
@@ -1102,23 +1239,36 @@ class AgentRunLoop:
                 current_time_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 confirm_prompt = f"[当前时间：{current_time_str}]\n\n" + confirm_prompt
 
-            # 询问 LLM
+            # 核查子循环：允许模型调工具核实，返回结构化结论
             try:
-                llm_response = ag._call_model(confirm_prompt, False, False)
+                from jarvis.jarvis_utils.config import get_auto_complete_verify_rounds
+
+                max_rounds = get_auto_complete_verify_rounds()
+                verdict = self._verify_completion_with_tools(
+                    ag, confirm_prompt, max_rounds
+                )
             except KeyboardInterrupt:
                 self._recover_interrupt_addon(ag)
                 return True, None
+            except Exception as e:
+                # 核查异常不阻塞主流程，按“未确认”处理（fail-closed）
+                save_exception(
+                    e,
+                    module="jarvis_agent.run_loop",
+                    function="_check_auto_complete",
+                )
+                verdict = None
 
-            # 解析响应
-            if "<!!!NO!!!>" in llm_response:
+            # 解析结论
+            if verdict is False:
                 ag.set_addon_prompt("LLM选择继续执行任务。")
                 PrettyOutput.auto_print("📝 LLM确认继续执行任务。")
                 return True, None
-            elif "<!!!YES!!!>" in llm_response:
+            elif verdict is True:
                 PrettyOutput.auto_print("✅ LLM确认完成当前任务。")
             else:
                 ag.set_addon_prompt("请续行任务。")
-                PrettyOutput.auto_print("⚠ LLM响应不明确，默认继续执行任务。")
+                PrettyOutput.auto_print("⚠ LLM未能明确确认完成，默认继续执行任务。")
                 return True, None
 
         # 执行自动完成（交互模式直接执行，非交互模式LLM确认后执行）

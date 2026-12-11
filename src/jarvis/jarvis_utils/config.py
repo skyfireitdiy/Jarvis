@@ -2370,6 +2370,23 @@ def is_skip_predefined_tasks() -> bool:
     return GLOBAL_CONFIG_DATA.get("skip_predefined_tasks", False) is True
 
 
+def get_auto_complete_verify_rounds() -> int:
+    """获取自动完成核查子循环的最大轮次。
+
+    非交互模式下检测到 !!!COMPLETE!!! 标记后，允许模型在确认阶段调用工具
+    （跑测试、看 git diff、查任务列表等）核实是否真正完成，最多执行该轮次。
+    默认 4；设为 0 时退回旧的单次文本确认（不允许调工具核实）。
+
+    返回:
+        int: 最大核查轮次，默认 4
+    """
+    try:
+        value = int(GLOBAL_CONFIG_DATA.get("auto_complete_verify_rounds", 4))
+    except (TypeError, ValueError):
+        return 4
+    return max(value, 0)
+
+
 def get_addon_prompt_threshold() -> int:
     """
     获取附加提示的触发阈值（字符数）。
