@@ -235,7 +235,42 @@ describe('useActivityBarLayout', () => {
     expect(api.isActive(sidebar, { showSidebar: false, sidebarView: sidebar.action.view, mainView: 'file' })).toBe(false)
     expect(api.isActive(main, { showSidebar: true, sidebarView: 'agents', mainView: main.action.view })).toBe(true)
   })
-
+  it('isActive 副栏显示某视图时该图标高亮', () => {
+    const { api } = makeHarness()
+    const sidebar = api.allIcons.value.find((i) => i.action.kind === 'sidebar')
+    // 主栏未显示，但副栏显示该视图 -> 高亮
+    expect(api.isActive(sidebar, {
+      showSidebar: false, sidebarView: 'agents',
+      showSecondarySidebar: true, secondarySidebarView: sidebar.action.view,
+      mainView: 'file',
+    })).toBe(true)
+    // 主副栏都未显示 -> 不高亮
+    expect(api.isActive(sidebar, {
+      showSidebar: false, sidebarView: 'agents',
+      showSecondarySidebar: false, secondarySidebarView: sidebar.action.view,
+      mainView: 'file',
+    })).toBe(false)
+  })
+  it('activeIn 区分主栏/副栏激活位置', () => {
+    const { api } = makeHarness()
+    const sidebar = api.allIcons.value.find((i) => i.action.kind === 'sidebar')
+    const view = sidebar.action.view
+    // 主栏显示 -> 'main'
+    expect(api.activeIn(sidebar, {
+      showSidebar: true, sidebarView: view,
+      showSecondarySidebar: false, secondarySidebarView: 'files', mainView: 'file',
+    })).toBe('main')
+    // 仅副栏显示 -> 'secondary'
+    expect(api.activeIn(sidebar, {
+      showSidebar: false, sidebarView: 'agents',
+      showSecondarySidebar: true, secondarySidebarView: view, mainView: 'file',
+    })).toBe('secondary')
+    // 都未显示 -> null
+    expect(api.activeIn(sidebar, {
+      showSidebar: false, sidebarView: 'agents',
+      showSecondarySidebar: false, secondarySidebarView: 'files', mainView: 'file',
+    })).toBe(null)
+  })
   it('插件列表变化时清理已消失图标的持久化记录', () => {
     const { pluginSidebarViews } = makeHarness({
       sidebarViews: [makeExt({ id: 'p1' })],

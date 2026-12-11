@@ -57,6 +57,8 @@
         :isMaximized="isWorkspaceMaximized"
         :showSidebar="showWorkspaceSidebar"
         :sidebarView="workspaceSidebarView"
+        :showSecondarySidebar="showWorkspaceSecondarySidebar"
+        :secondarySidebarView="workspaceSecondarySidebarView"
         :mainView="workspaceMainView"
         :resizeDirections="workspaceResizeDirections"
         :embedded="true"
@@ -78,6 +80,8 @@
         @setSidebarView="toggleWorkspaceSidebarView"
         @setMainView="toggleWorkspaceMainView"
         @openSecondarySidebar="moveWorkspaceSidebarViewToSecondary"
+        @focusSecondarySidebar="focusWorkspaceSecondarySidebar"
+        @closeSecondarySidebar="closeWorkspaceSecondarySidebar"
         @openPane="openPluginPane"
         @startResize="startWorkspacePanelResize"
         @openSettings="showSettingsModal = true; pushOverlayState()"
@@ -142,7 +146,7 @@
                 @editAccess="editAgentAccess"
               />
             </div>
-            <WorkspaceSidebarContent v-else :view="workspaceSidebarView" />
+            <WorkspaceSidebarContent v-else :view="workspaceSidebarView" :ctx="workspaceSidebarCtx" />
           </aside>
         </template>
         <!-- 工作区恒为 pane 树（分割数量≥1）：唯一 leaf 承载主区域视图，
@@ -506,14 +510,16 @@
         </template>
         <!-- 右侧副侧边栏：与主侧边栏并存，可同时看 Agent 列表 + 目录树。
              只承载内置视图（agents/files/search/git/timers/orchestration），插件视图仍只在主侧栏。 -->
-        <aside v-if="showWorkspaceSecondarySidebar && windowWidth > 768" class="workspace-sidebar workspace-sidebar-secondary" :style="{ width: workspaceSecondarySidebarWidth + 'px' }">
-          <div class="workspace-sidebar-resize-handle workspace-sidebar-secondary-resize-handle" @mousedown="startWorkspaceSecondarySidebarResize($event)"></div>
-          <div class="workspace-sidebar-header">
-            <span class="workspace-sidebar-title">{{ workspaceSecondarySidebarTitle }}</span>
-            <button class="icon-btn-small workspace-sidebar-close-desktop" tabindex="-1" @mousedown.prevent @click="closeWorkspaceSecondarySidebar" title="关闭副侧边栏">✕</button>
-          </div>
-          <WorkspaceSidebarContent :view="workspaceSecondarySidebarView" />
-        </aside>
+        <template #secondary-sidebar>
+          <aside v-if="showWorkspaceSecondarySidebar && windowWidth > 768" class="workspace-sidebar workspace-sidebar-secondary" :style="{ width: workspaceSecondarySidebarWidth + 'px' }">
+            <div class="workspace-sidebar-resize-handle workspace-sidebar-secondary-resize-handle" @mousedown="startWorkspaceSecondarySidebarResize($event)"></div>
+            <div class="workspace-sidebar-header">
+              <span class="workspace-sidebar-title">{{ workspaceSecondarySidebarTitle }}</span>
+              <button class="icon-btn-small workspace-sidebar-close-desktop" tabindex="-1" @mousedown.prevent @click="closeWorkspaceSecondarySidebar" title="关闭副侧边栏">✕</button>
+            </div>
+            <WorkspaceSidebarContent :view="workspaceSecondarySidebarView" :ctx="workspaceSidebarCtx" />
+          </aside>
+        </template>
       </WorkspacePanel>
 
       <!-- 空状态：无任何可见 Panel 时的宠物大厅（所有 Agent 的迷你宠物自由游动） -->
@@ -1606,7 +1612,7 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, reactive, ref, triggerRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, triggerRef, watch } from 'vue'
 // 必须用 ESM 版入口：包根路径在打包时会被解析到 min/（AMD 格式），
 // 拿不到 monaco.lsp（Monaco 内置的 LSP 客户端），也无法按 ESM 方式使用。
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.main.js'
@@ -3376,6 +3382,7 @@ const {
   closeWorkspaceSecondarySidebar,
   moveWorkspaceSidebarViewToSecondary,
   openWorkspaceSecondarySidebar,
+  focusWorkspaceSecondarySidebar,
   startWorkspaceSecondarySidebarResize,
   closeWorkspaceTab,
   createWorkspaceForAgent,
@@ -9533,7 +9540,9 @@ onUnmounted(() => {
   overlayReturnFocusEl = null
 })
 
-provide('workspaceSidebarCtx', {
+// 传给侧边栏内容组件的上下文：用 reactive 包装，使组件内 ctx.xxx 访问时
+// ref/computed 自动解包，行为与原先模板直接绑定 setup 变量一致。
+const workspaceSidebarCtx = reactive({
   UI_ICONS, activeAgents, activePipelineId, activePluginSidebarComp, activePluginToolPanelComp, agentList, auth, availableNodeOptions, clearGitCustomDir, clearGlobalSearch, closeFileTreeFilter, commitGitChanges, deleteTimer, downloadGitPatch, effectiveGitAgentId, effectiveGlobalSearchAgentId, ensureWorkspaceSidebarFileTree, enterGitRangeSelect, exitGitRangeSelect, expandedAgents, fetchGitLog, fetchPipelineFile, fetchWithAuth, fileSearchResults, fileTreeDropTargetPath, fileTreeFilter, fileTreeSelectedAgentId, fileTreeSelectedPath, fileTreeState, formatGitCommitTooltip, formatGitRelativeTime, gatewayUrl, getFileTypeIcon, getFilteredFileTreeNodes, getHttpProtocol, getNodeDisplayName, getStatusClass, getWorkingDirDisplay, gitBranches, gitCommitDetailLoading, gitCommitFiles, gitCurrentBranch, gitCustomDir, gitFileStatus, gitLog, gitLogError, gitLogHasMore, gitLogLoading, gitLogTotal, gitPatchLoading, gitRangeSelectMode, gitRefClass, gitSelectedCommit, gitSelectedCommits, gitSelectedFile, gitTags, globalSearchAgentId, globalSearchCaseSensitive, globalSearchError, globalSearchExecuted, globalSearchFileGlob, globalSearchLoading, globalSearchMode, globalSearchQuery, globalSearchResults, globalSearchTotalFiles, globalSearchTotalMatches, globalSearchWholeWord, handleApproval, handleFileTreeDragEnd, handleFileTreeDragLeave, handleFileTreeDragOver, handleFileTreeDragStart, handleFileTreeDrop, handleFileTreeFilterKeydown, handleFileTreeKeydown, handleFileTreeNodeClick, isPluginSidebarView, isPluginToolView, isPluginView, isStoppedNodeCollapsed, isWaitingInput, manageTimers, onFileTreeFilterInput, onGitAgentChange, onOrchestrationJumpAgent, openFileSearchResult, openFileTreeContextMenu, openGitCommitContextMenu, openGitDirDialog, openGlobalSearchResult, openOpenDirDialog, openOrchestrationOverlay, openWorkspaceFile, pipelineList, pluginActiveAgentInfo, pluginSidebarState, pluginSidebarWorkingDir, refreshGitView, removePipeline, removeWorkspaceDir, resolveAgentRelativePath, runGlobalSearch, selectFileTreeNode, selectPipeline, selectedAgentId, setGlobalSearchMode, shortGitHash, showConfirm, showGitCommitInfoModal, showToast, stoppedAgentsByNode, toggleAgentExpanded, toggleGitCommitDetail, toggleGitRangeSelect, toggleStoppedNodeCollapse, viewGitFileDiff, viewGitTargetDiff, virtualWorkspaceSessions, windowWidth,
 })
 

@@ -23,12 +23,12 @@
           v-for="icon in mainIcons"
           :key="icon.id"
           class="workspace-activity-button"
-          :class="{ active: isActive(icon, { showSidebar, sidebarView, mainView }) }"
+          :class="{ active: isActive(icon, { showSidebar, sidebarView, showSecondarySidebar, secondarySidebarView, mainView }), 'active-main': iconActiveIn(icon) === 'main', 'active-secondary': iconActiveIn(icon) === 'secondary' }"
           tabindex="-1"
           :title="icon.title"
           @mousedown.prevent
           @click="handleIconClick(icon)"
-          @contextmenu.prevent.stop="openIconContextMenu(icon, $event)"
+          @contextmenu.prevent.stop="handleIconRightClick(icon)"
         >
           <span v-if="icon.isPlugin" class="workspace-activity-plugin-icon" v-html="icon.icon"></span>
           <span v-else class="workspace-activity-inline-icon" v-html="icon.icon"></span>
@@ -54,7 +54,7 @@
           v-for="icon in moreIcons"
           :key="icon.id"
           class="workspace-activity-menu-item"
-          :class="{ active: isActive(icon, { showSidebar, sidebarView, mainView }) }"
+          :class="{ active: isActive(icon, { showSidebar, sidebarView, showSecondarySidebar, secondarySidebarView, mainView }) }"
           @click="handleIconClick(icon)"
         >
           <span v-if="icon.isPlugin" class="workspace-activity-plugin-icon" v-html="icon.icon"></span>
@@ -110,17 +110,6 @@
         <div class="workspace-activity-customize-footer">
           <button class="workspace-activity-customize-reset" @click="resetLayout">恢复默认</button>
         </div>
-      </div>
-      <!-- 活动栏图标右键菜单：把该侧边栏视图移到右侧副侧边栏 -->
-      <div
-        v-if="iconContextMenu"
-        class="workspace-activity-context-menu"
-        :style="{ left: iconContextMenu.x + 'px', top: iconContextMenu.y + 'px' }"
-        @click.stop
-      >
-        <button class="workspace-activity-menu-item" @click="moveIconToSecondary">
-          <span class="workspace-activity-menu-label">移到右侧副侧边栏</span>
-        </button>
       </div>
       <slot name="sidebar"></slot>
       <div class="workspace-panel-content workspace-panel-content-main">
@@ -180,6 +169,7 @@
         </div>
         </template>
       </div>
+      <slot name="secondary-sidebar"></slot>
     </div>
     <div
       v-for="direction in resizeDirections"
@@ -215,6 +205,8 @@ const props = defineProps({
   isMaximized: Boolean,
   showSidebar: Boolean,
   sidebarView: String,
+  showSecondarySidebar: Boolean,
+  secondarySidebarView: String,
   mainView: { type: String, default: 'file' },
   resizeDirections: Array,
   isAdmin: { type: Boolean, default: false },
@@ -238,6 +230,8 @@ const emit = defineEmits([
   'setSidebarView',
   'setMainView',
   'openSecondarySidebar',
+  'focusSecondarySidebar',
+  'closeSecondarySidebar',
   'openPane',
   'startResize',
   'closeSidebar',
@@ -257,7 +251,14 @@ const activityLayout = useActivityBarLayout({
   pluginPaneViews: computed(() => props.pluginPaneViews),
   isAdmin: computed(() => props.isAdmin),
 })
-const { mainIcons, moreIcons, orderedIcons, hiddenIds, isActive, dispatch, move, moveTo, reset, maxVisible, visibleIcons } = activityLayout
+const { mainIcons, moreIcons, orderedIcons, hiddenIds, isActive, activeIn, dispatch, move, moveTo, reset, maxVisible, visibleIcons } = activityLayout
+
+// 活动栏图标激活态上下文（主栏/副栏显示状态），用于计算高亮位置
+const activeCtx = computed(() => ({ showSidebar: props.showSidebar, sidebarView: props.sidebarView, showSecondarySidebar: props.showSecondarySidebar, secondarySidebarView: props.secondarySidebarView, mainView: props.mainView }))
+// 图标激活位置：'main' | 'secondary' | null，用于区分主/副栏高亮样式
+function iconActiveIn(icon) {
+  return activeIn(icon, activeCtx.value)
+}
 
 // 「更多」菜单与自定义面板开关
 const showMoreMenu = ref(false)
@@ -265,6 +266,14 @@ const showCustomize = ref(false)
 
 // 分发图标 action 到 emit（composable 的 dispatch 需传入 emit）
 function handleIconClick(icon) {
+  // 若该视图已在副侧边栏显示，点击图标只聚焦副栏该视图，不再在主栏重复打开
+  if (icon?.action?.kind === 'sidebar'
+    && props.showSecondarySidebar
+    && props.secondarySidebarView === icon.action.view) {
+    emit('focusSecondarySidebar', icon.action.view)
+    showMoreMenu.value = false
+    return
+  }
   dispatch(icon, emit)
   // 点击菜单内图标执行跳转后自动关闭「更多」菜单（Issue #225）
   showMoreMenu.value = false
@@ -279,20 +288,20 @@ function resetLayout() {
   reset()
 }
 
-// ---- 活动栏图标右键菜单：移到右侧副侧边栏 ----
+// ---- 活动栏图标右键：直接在右侧副侧边栏打开该视图 ----
 // 仅内置侧边栏视图（kind==='sidebar' 且非插件）可移动；插件视图仍只在主侧栏渲染。
-const iconContextMenu = ref(null) // { x, y, view }
-function openIconContextMenu(icon, event) {
+function handleIconRightClick(icon) {
   if (!icon || icon.isPlugin) return
   if (icon.action?.kind !== 'sidebar') return
   showMoreMenu.value = false
   showCustomize.value = false
-  iconContextMenu.value = { x: event.clientX, y: event.clientY, view: icon.action.view }
-}
-function moveIconToSecondary() {
-  const view = iconContextMenu.value?.view
-  iconContextMenu.value = null
-  if (view) emit('openSecondarySidebar', view)
+  const view = icon.action.view
+  // toggle：该视图已在副栏显示时，右键隐藏副栏；否则在副栏打开该视图
+  if (props.showSecondarySidebar && props.secondarySidebarView === view) {
+    emit('closeSecondarySidebar')
+    return
+  }
+  emit('openSecondarySidebar', view)
 }
 
 // ---- 自定义面板拖拽排序（Issue #260）----
@@ -610,6 +619,21 @@ defineExpose({
   border-color: var(--color-border-active);
 }
 
+/* 主栏激活：实心强调底色（沿用默认 active 外观） */
+.workspace-activity-button.active-main {
+  color: var(--color-text-primary);
+  background: var(--color-accent-subtle);
+  border-color: var(--color-border-active);
+}
+
+/* 副栏激活：透明底 + 左侧强调条 + 描边，与主栏激活区分 */
+.workspace-activity-button.active-secondary {
+  color: var(--color-accent);
+  background: transparent;
+  border-color: var(--color-accent);
+  box-shadow: inset 3px 0 0 var(--color-accent);
+}
+
 /* Agent 图标：使用主图标（Jarvis 吉祥物），需缩放到与 emoji 图标视觉一致。
    agent 图标通过 v-html 注入（无 data-v 属性），scoped 的 [data-v] 选择器匹配不到，
    必须用 :deep() 穿透 scoped，否则 img 会以固有尺寸 64x64 + fill 显示并被容器裁切。 */
@@ -697,20 +721,6 @@ defineExpose({
   margin: 4px 0;
   background: var(--color-border-subtle);
 }
-/* 活动栏图标右键菜单（fixed 定位跟随鼠标） */
-.workspace-activity-context-menu {
-  position: fixed;
-  z-index: 1200;
-  min-width: 180px;
-  display: flex;
-  flex-direction: column;
-  padding: 4px;
-  background: var(--color-bg-primary);
-  border: 1px solid var(--color-border-active);
-  border-radius: var(--tile-radius);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
-}
-
 /* 自定义活动栏面板 */
 .workspace-activity-customize {
   position: absolute;

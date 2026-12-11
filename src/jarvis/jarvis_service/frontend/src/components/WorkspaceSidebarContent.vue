@@ -606,7 +606,6 @@
 </template>
 
 <script setup>
-import { inject } from 'vue'
 import ManageSidebar from './ManageSidebar.vue'
 import PluginSidebar from './PluginSidebar.vue'
 import OrchestrationView from './OrchestrationView.vue'
@@ -614,9 +613,22 @@ import OrchestrationView from './OrchestrationView.vue'
 defineProps({
   // 当前要渲染的内置视图：files / search / timers / plugins / orchestration / git
   view: { type: String, required: true },
+  // 侧边栏依赖的 workspace 状态与操作（由 App.vue 构造后通过 prop 传入）。
+  // 本组件位于 WorkspacePanel 的具名 slot 内，slot 内容组件的 parent 是宿主
+  // WorkspacePanel 而非 App，provide/inject 无法跨 slot 边界，故改用 props 传递。
+  ctx: { type: Object, required: true },
 })
-
-// 侧边栏内容依赖的 workspace 状态与操作由 App.vue 通过 provide 注入，
-// 主栏与副栏共用同一份上下文，避免模板重复导致的漂移。
-const ctx = inject('workspaceSidebarCtx')
 </script>
+
+<!-- 侧边栏内容原本渲染在 App.vue 内，依赖 App.vue 的 scoped 样式；
+    抽成组件后元素带的是本组件的 data-v，App.vue 的 scoped 选择器无法命中，
+    故在此以 scoped 方式重新引入所需的共享样式（选择器编译为本组件 data-v，命中组件内元素）。 -->
+<style scoped src="../styles/app-editor-sidebar.css"></style>
+<style scoped src="../styles/app-git-view.css"></style>
+<style scoped src="../styles/app-agent-window.css"></style>
+<style scoped src="../styles/app-split-pane.css"></style>
+<style scoped src="../styles/app-toggle-switch.css"></style>
+<style scoped src="../styles/app-orchestrate.css"></style>
+<style scoped src="../styles/app-chat.css"></style>
+<style scoped src="../styles/app-session-panel.css"></style>
+<style scoped src="../styles/app-responsive.css"></style>

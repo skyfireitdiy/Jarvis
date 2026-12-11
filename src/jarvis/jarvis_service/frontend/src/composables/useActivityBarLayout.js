@@ -211,15 +211,23 @@ export function useActivityBarLayout({ pluginSidebarViews, pluginToolPanels, plu
   const mainIcons = computed(() => visibleIcons.value.slice(0, maxVisible.value))
   const moreIcons = computed(() => visibleIcons.value.slice(maxVisible.value))
 
-  // 判断某图标是否处于激活态
-  function isActive(icon, { showSidebar, sidebarView, mainView }) {
+  // 判断某图标的激活位置：'main' 主栏激活 / 'secondary' 副栏激活 / null 未激活
+  function activeIn(icon, { showSidebar, sidebarView, showSecondarySidebar, secondarySidebarView, mainView }) {
     if (icon.action.kind === 'sidebar') {
-      return showSidebar && sidebarView === icon.action.view
+      // 主栏优先：同一视图可能在主栏或副栏显示，需区分高亮样式
+      if (showSidebar && sidebarView === icon.action.view) return 'main'
+      if (showSecondarySidebar && secondarySidebarView === icon.action.view) return 'secondary'
+      return null
     }
     if (icon.action.kind === 'main') {
-      return mainView === icon.action.view
+      return mainView === icon.action.view ? 'main' : null
     }
-    return false
+    return null
+  }
+
+  // 判断某图标是否处于激活态（主栏或副栏任一显示即激活）
+  function isActive(icon, ctx) {
+    return activeIn(icon, ctx) !== null
   }
 
   // 分发 action 到 emit
@@ -300,6 +308,7 @@ export function useActivityBarLayout({ pluginSidebarViews, pluginToolPanels, plu
     hiddenIds,
     maxVisible,
     isActive,
+    activeIn,
     dispatch,
     setHidden,
     move,

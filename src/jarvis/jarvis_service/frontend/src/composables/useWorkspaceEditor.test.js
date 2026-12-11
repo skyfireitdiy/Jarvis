@@ -118,6 +118,11 @@ function makeHarness(overrides = {}) {
   const showWorkspaceSidebar = ref(false)
   const workspaceSidebarView = ref('files')
   const workspaceMainView = ref('file')
+  const showWorkspaceSecondarySidebar = ref(false)
+  const workspaceSecondarySidebarView = ref('files')
+  const workspaceSecondarySidebarWidth = ref(300)
+  const workspaceSecondarySidebarResizeState = ref({ active: false, startX: 0, startWidth: 0 })
+  const saveWorkspaceSecondarySidebarWidth = vi.fn()
   const workspacePaneCount = ref(1)
   const workspacePanelInteraction = ref({ active: false, mode: null, direction: null, startX: 0, startY: 0, startTop: 0, startLeft: 0, startWidth: 0, startHeight: 0 })
   const workspacePanelRect = ref({ top: 0, left: 0, width: 800, height: 600 })
@@ -229,6 +234,11 @@ function makeHarness(overrides = {}) {
     showWorkspaceSidebar,
     workspaceSidebarView,
     workspaceMainView,
+    showWorkspaceSecondarySidebar,
+    workspaceSecondarySidebarView,
+    workspaceSecondarySidebarWidth,
+    workspaceSecondarySidebarResizeState,
+    saveWorkspaceSecondarySidebarWidth,
     workspacePaneCount,
     workspacePanelInteraction,
     workspacePanelRect,
@@ -291,6 +301,7 @@ function makeHarness(overrides = {}) {
       globalSearchWholeWord, globalSearchLoading, globalSearchError, globalSearchResults,
       globalSearchTotalFiles, globalSearchTotalMatches, globalSearchExecuted, globalSearchMode,
       fileSearchResults, showWorkspaceSidebar, workspaceSidebarView, workspaceMainView,
+      showWorkspaceSecondarySidebar, workspaceSecondarySidebarView,
       workspacePaneCount, workspacePanelInteraction, workspacePanelRect, workspacePanelRectBeforeMaximize,
       isWorkspaceMaximized, splitWorkspaceContainerRefs, editorContainerRef, editorShortcutLocked,
       effectiveGlobalSearchAgentId, fileTreeState, expandedAgents, fileTreeExpanded, fileTreeLoading,
@@ -517,6 +528,59 @@ describe('useWorkspaceEditor', () => {
     })
   })
 
+  describe('moveWorkspaceSidebarViewToSecondary', () => {
+    it('主栏正显示同一视图时，主栏切到替代视图并打开副栏（不出现两个相同视图）', () => {
+      const { api, refs } = makeHarness()
+      refs.showWorkspaceSidebar.value = true
+      refs.workspaceSidebarView.value = 'files'
+      api.moveWorkspaceSidebarViewToSecondary('files')
+      // 副栏打开 files
+      expect(refs.showWorkspaceSecondarySidebar.value).toBe(true)
+      expect(refs.workspaceSecondarySidebarView.value).toBe('files')
+      // 主栏切到 agents，避免与副栏重复
+      expect(refs.workspaceSidebarView.value).toBe('agents')
+    })
+
+    it('主栏显示不同视图时，主栏保持不变', () => {
+      const { api, refs } = makeHarness()
+      refs.showWorkspaceSidebar.value = true
+      refs.workspaceSidebarView.value = 'git'
+      api.moveWorkspaceSidebarViewToSecondary('files')
+      expect(refs.workspaceSidebarView.value).toBe('git')
+      expect(refs.workspaceSecondarySidebarView.value).toBe('files')
+      expect(refs.showWorkspaceSecondarySidebar.value).toBe(true)
+    })
+
+    it('主栏移走 files 时替代视图为 agents；移走非 files 时替代视图为 files', () => {
+      const { api, refs } = makeHarness()
+      refs.showWorkspaceSidebar.value = true
+      refs.workspaceSidebarView.value = 'git'
+      api.moveWorkspaceSidebarViewToSecondary('git')
+      expect(refs.workspaceSidebarView.value).toBe('files')
+    })
+
+    it('主栏未打开时，只打开副栏，不改主栏视图', () => {
+      const { api, refs } = makeHarness()
+      refs.showWorkspaceSidebar.value = false
+      refs.workspaceSidebarView.value = 'files'
+      api.moveWorkspaceSidebarViewToSecondary('files')
+      expect(refs.showWorkspaceSecondarySidebar.value).toBe(true)
+      expect(refs.workspaceSidebarView.value).toBe('files')
+    })
+
+    it('focusWorkspaceSecondarySidebar 确保副栏显示该视图，主栏不受影响', () => {
+      const { api, refs } = makeHarness()
+      refs.showWorkspaceSidebar.value = true
+      refs.workspaceSidebarView.value = 'agents'
+      refs.showWorkspaceSecondarySidebar.value = true
+      refs.workspaceSecondarySidebarView.value = 'files'
+      api.focusWorkspaceSecondarySidebar('git')
+      expect(refs.showWorkspaceSecondarySidebar.value).toBe(true)
+      expect(refs.workspaceSecondarySidebarView.value).toBe('git')
+      // 主栏保持 agents 不变
+      expect(refs.workspaceSidebarView.value).toBe('agents')
+    })
+  })
   describe('scheduleWorkspaceLayout', () => {
     it('同帧多次调用只执行一次 layout（rAF 合并）', async () => {
       const { api } = makeHarness()

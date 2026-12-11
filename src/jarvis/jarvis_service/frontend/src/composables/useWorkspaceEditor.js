@@ -340,8 +340,20 @@ function closeWorkspaceSecondarySidebar() {
     layoutMonacoEditor()
   })
 }
-// 把某内置视图「移到」副侧边栏：在副栏打开该视图（主栏保持不变，用户可自行关闭）。
+// 把某内置视图「移到」副侧边栏：在副栏打开该视图。
+// 若主栏当前正显示同一视图，则主栏自动切到另一个视图，避免主副栏出现两个相同视图。
 function moveWorkspaceSidebarViewToSecondary(view) {
+  if (!view) return
+  // 主栏当前显示的正是要移走的视图：主栏切到替代视图（files 与 agents 互为兜底）
+  if (showWorkspaceSidebar.value && workspaceSidebarView.value === view) {
+    setWorkspaceSidebarView(view === 'files' ? 'agents' : 'files')
+  }
+  openWorkspaceSecondarySidebar(view)
+}
+
+// 点击活动栏图标时，该视图已在副栏显示：聚焦副栏该视图（不重复在主栏打开）。
+// openWorkspaceSecondarySidebar 幂等——确保副栏可见且切到该视图并刷新数据，主栏不受影响。
+function focusWorkspaceSecondarySidebar(view) {
   if (!view) return
   openWorkspaceSecondarySidebar(view)
 }
@@ -2715,6 +2727,7 @@ function openWorkspaceGlobalSearch(mode = 'content') {
     closeWorkspaceSecondarySidebar,
     moveWorkspaceSidebarViewToSecondary,
     openWorkspaceSecondarySidebar,
+    focusWorkspaceSecondarySidebar,
     startWorkspaceSecondarySidebarResize,
     closeWorkspaceTab,
     createWorkspaceForAgent,
