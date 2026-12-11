@@ -423,10 +423,7 @@ class AgentRunLoop:
                 return False
             model_instance.set_messages(compressed)
             return True
-        except Exception as e:
-            PrettyOutput.auto_print(
-                f"⚠ 插件上下文压缩失败（回落到内置压缩）: {e}"
-            )
+        except Exception:
             return False
 
     def check_and_compress_context(
@@ -488,9 +485,6 @@ class AgentRunLoop:
                 and not self.agent._pre_compressing
             ):
                 if self.agent._check_and_use_pre_compressed_summary():
-                    PrettyOutput.auto_print(
-                        "✅ 后台预压缩已完成，立即应用摘要压缩上下文"
-                    )
                     return
 
             if should_compress:
@@ -507,10 +501,6 @@ class AgentRunLoop:
 
                     # 如果当前消息超过总token的30%，进行截断处理
                     if message_ratio > 0.3:
-                        PrettyOutput.auto_print(
-                            f"⚠ 当前消息占上下文比例过高（{message_ratio:.0%}），已截断"
-                        )
-
                         # 截断策略：保留前后20%
                         # 注意：current_prompt 可能是字符串或多模态列表
                         if isinstance(current_prompt, str):
@@ -550,7 +540,6 @@ class AgentRunLoop:
                         should_compress = token_limit_triggered or turn_limit_triggered
 
                         if not should_compress:
-                            PrettyOutput.auto_print("✅ 截断后无需压缩")
                             return  # 直接返回，不执行压缩
 
                 # 确定触发原因
@@ -560,16 +549,6 @@ class AgentRunLoop:
                     trigger_reason = "Token限制触发"
                 else:
                     trigger_reason = "对话轮次限制触发"
-
-                # 打印触发信息
-                if token_limit_triggered:
-                    PrettyOutput.auto_print(
-                        f"🔍 {trigger_reason}，当前剩余token: {remaining_tokens}/{max_input_tokens} (剩余 {remaining_tokens / max_input_tokens * 100:.1f}%)"
-                    )
-                else:
-                    PrettyOutput.auto_print(
-                        f"🔍 {trigger_reason}，当前对话轮次: {conversation_turn + 1}/{conversation_turn_threshold}"
-                    )
 
                 try:
                     # 优先交给插件声明的上下文压缩策略（context_compressors
@@ -581,9 +560,6 @@ class AgentRunLoop:
                         remaining_tokens,
                         trigger_reason,
                     ):
-                        PrettyOutput.auto_print(
-                            "✅ 插件上下文压缩策略完成，对话上下文已更新"
-                        )
                         return
 
                     # 使用自适应压缩：根据任务类型动态选择压缩策略
@@ -591,10 +567,9 @@ class AgentRunLoop:
 
                     if compression_success:
                         # 自适应压缩成功，摘要已作为消息插入到历史中
-                        PrettyOutput.auto_print("✅ 自适应压缩完成，对话上下文已更新")
+                        pass
                     else:
                         # 自适应压缩失败，回退到完整摘要压缩
-                        PrettyOutput.auto_print("⚠️ 自适应压缩失败，回退到完整摘要压缩")
                         summary_text = self.agent._summarize_and_clear_history(
                             trigger_reason=trigger_reason
                         )
@@ -609,14 +584,12 @@ class AgentRunLoop:
                             # 全量压缩清空了 session.prompt，设置强制继续标志，
                             # 使后续轮次即使无工具调用也不落入 _get_next_user_action 交还用户
                             self.agent._force_continue_after_compress = True
-
-                        PrettyOutput.auto_print("✅ 完整摘要压缩完成，对话上下文已更新")
-                except Exception as e:
+                except Exception:
                     # 压缩失败不影响对话流程
-                    PrettyOutput.auto_print(f"⚠️ 自动压缩失败: {str(e)}")
-        except Exception as e:
+                    pass
+        except Exception:
             # 压缩检查失败不影响对话流程
-            PrettyOutput.auto_print(f"⚠️ 压缩检查失败: {str(e)}")
+            pass
 
     def _handle_summary(self, ag, current_response: str) -> tuple[bool, str]:
         """处理SUMMARY标记
@@ -632,7 +605,6 @@ class AgentRunLoop:
         if ot("!!!SUMMARY!!!") not in current_response:
             return False, current_response
 
-        PrettyOutput.auto_print(f"ℹ️ {ot('!!!SUMMARY!!!')}")
         # 移除标记，避免在后续处理中出现
         current_response = current_response.replace(ot("!!!SUMMARY!!!"), "").strip()
         # 在总结前获取git diff（仅对CodeAgent类型）
@@ -644,7 +616,6 @@ class AgentRunLoop:
         except KeyboardInterrupt:
             raise
         except Exception as e:
-            PrettyOutput.auto_print(f"⚠️ 获取git diff失败: {str(e)}")
             self._git_diff = f"获取git diff失败: {str(e)}"
         # 广播总结前事件（手动触发总结场景，不影响主流程）
         # 注意：此场景为用户主动请求总结，auto_completed=False
@@ -837,7 +808,6 @@ class AgentRunLoop:
             try:
                 from jarvis.jarvis_utils.git_utils import get_latest_commit_hash
 
-                PrettyOutput.auto_print("📝 AutoComplete: 正在提交代码...")
                 end_commit = get_latest_commit_hash()
                 commits = ag.git_manager.show_commit_between(
                     ag.start_commit, end_commit
@@ -864,16 +834,12 @@ class AgentRunLoop:
                 save_exception(
                     e, module="jarvis_agent.run_loop", function="_execute_auto_complete"
                 )
-                PrettyOutput.auto_print(f"⚠ AutoComplete: 提交代码失败: {str(e)}")
 
         if ag.return_control_on_auto_complete:
             ag.return_control_on_auto_complete = False
             if ag.non_interactive:
                 ag.set_non_interactive(False)
             ag.run_input_handlers_next_turn = True
-            PrettyOutput.auto_print(
-                "🤝 AutoComplete 已完成当前自动执行阶段，现已恢复交互模式并将控制权交还给用户。"
-            )
             return True, None
         else:
             # 完成校验 Hook：自动完成时、生成总结之前执行（仅拦截自动完成链路）
@@ -976,9 +942,6 @@ class AgentRunLoop:
 
                 if "<!!!YES!!!>" in judgment:
                     # 应调用工具，注入FixToolCall提示词
-                    PrettyOutput.auto_print(
-                        "🔍 首轮无工具调用，cheap LLM判断应调用工具，注入修复提示词"
-                    )
                     fix_prompt = build_fix_prompt(
                         content=current_response,
                         error_msg="首轮未调用工具，请据工具说明修正输出",
@@ -1012,7 +975,6 @@ class AgentRunLoop:
                     from jarvis.jarvis_agent.utils import fix_tool_call_with_llm
 
                     error_msg = "连续2次对话无工具调用，请使用工具来完成当前任务"
-                    PrettyOutput.auto_print(f"⚠ {error_msg}")
 
                     # 尝试使用大模型修复
                     fixed_content = fix_tool_call_with_llm(
@@ -1059,7 +1021,9 @@ class AgentRunLoop:
         """
         if not text:
             return None
-        pattern = re.compile(r"^\s*\[结论\]\s*(YES|NO)\s*$", re.IGNORECASE | re.MULTILINE)
+        pattern = re.compile(
+            r"^\s*\[结论\]\s*(YES|NO)\s*$", re.IGNORECASE | re.MULTILINE
+        )
         matches = pattern.findall(text)
         if not matches:
             return None
@@ -1126,9 +1090,7 @@ class AgentRunLoop:
 
         model = ag.model
         tools = ag._native_tools()
-        content, calls = model.chat_native_once(
-            confirm_prompt, tools, append_user=True
-        )
+        content, calls = model.chat_native_once(confirm_prompt, tools, append_user=True)
         # rounds 记录已完成的模型调用轮次（首轮已调用一次）
         rounds = 1
         while True:
@@ -1143,9 +1105,7 @@ class AgentRunLoop:
             rounds += 1
             ag._pending_native_tool_calls = calls
             ag._execute_pending_native_calls()
-            content, calls = model.chat_native_once(
-                None, tools, append_user=False
-            )
+            content, calls = model.chat_native_once(None, tools, append_user=False)
 
     def _verify_text_loop(
         self, ag, confirm_prompt: str, max_rounds: int
@@ -1262,13 +1222,11 @@ class AgentRunLoop:
             # 解析结论
             if verdict is False:
                 ag.set_addon_prompt("LLM选择继续执行任务。")
-                PrettyOutput.auto_print("📝 LLM确认继续执行任务。")
                 return True, None
             elif verdict is True:
-                PrettyOutput.auto_print("✅ LLM确认完成当前任务。")
+                pass
             else:
                 ag.set_addon_prompt("请续行任务。")
-                PrettyOutput.auto_print("⚠ LLM未能明确确认完成，默认继续执行任务。")
                 return True, None
 
         # 执行自动完成（交互模式直接执行，非交互模式LLM确认后执行）

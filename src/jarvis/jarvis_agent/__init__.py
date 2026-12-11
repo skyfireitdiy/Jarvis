@@ -374,12 +374,6 @@ class Agent:
         Clears the current conversation history by delegating to the session manager.
         直接调用关键流程函数，事件总线仅用于非关键流程（如日志、监控等）。
         """
-        # 获取当前会话文件路径用于提示
-        from jarvis.jarvis_utils.dialogue_recorder import get_global_recorder
-
-        recorder = get_global_recorder()
-        session_file_path = recorder.get_session_file_path()
-
         # 关键流程：直接调用 memory_manager 确保记忆提示
         try:
             self.memory_manager._ensure_memory_prompt(agent=self)
@@ -402,11 +396,6 @@ class Agent:
         self._no_tool_call_count = 0
         # 重置最近一次LLM响应内容
         self._last_response_content = ""
-
-        # 提示用户会话文件位置
-        if Path(session_file_path).exists():
-            PrettyOutput.auto_print(f"💾 当前会话记录已保存到: {session_file_path}")
-            PrettyOutput.auto_print("🤖 大模型可以读取此文件了解完整对话历史")
 
         # 重置后重新设置系统提示词，确保系统约束仍然生效
         try:
@@ -473,9 +462,6 @@ class Agent:
 
         # 更新 session.prompt
         self.session.prompt = new_prompt
-
-        # 记录日志
-        PrettyOutput.auto_print(f"✅ 已添加 {len(content)} 个多模态内容块到对话上下文")
 
     def get_tool_usage_prompt(self) -> str:
         """获取工具使用提示"""
@@ -1096,10 +1082,8 @@ class Agent:
                 self.system_prompt = optimized_prompt
                 # 重新设置系统提示词到模型
                 self._setup_system_prompt()
-        except Exception as e:
-            PrettyOutput.auto_print(
-                f"⚠️ 系统提示词优化失败: {str(e)}，继续使用原始系统提示词"
-            )
+        except Exception:
+            pass
 
     def set_user_data(self, key: str, value: Any) -> None:
         """Sets user data in the session."""
@@ -1813,13 +1797,6 @@ class Agent:
         # 防御: 模型可能返回空响应(None或空字符串)，统一为空字符串并告警。
         # 但原生工具调用返回 tool_calls 时 content 为空是正常情况（模型决定调用工具而非回复文本），不告警。
         if not response and not self._pending_native_tool_calls:
-            try:
-                PrettyOutput.auto_print("⚠️ 模型返回空响应，已使用空字符串回退。")
-            except Exception as e:
-                save_exception(
-                    e, module="jarvis_agent.__init__", function="_invoke_model"
-                )
-                pass
             response = ""
 
         # 事件：模型调用后
@@ -2135,15 +2112,6 @@ class Agent:
             ret = self.model.chat_until_success(safe_summary_prompt)
             # 防御: 总结阶段模型可能返回空响应(None或空字符串)，统一为空字符串并告警
             if not ret:
-                try:
-                    PrettyOutput.auto_print(
-                        "⚠️ 总结阶段模型返回空响应，已使用空字符串回退。"
-                    )
-                except Exception as e:
-                    save_exception(
-                        e, module="jarvis_agent.__init__", function="_complete_task"
-                    )
-                    pass
                 ret = ""
             result = ret
 
@@ -2429,13 +2397,6 @@ class Agent:
             # 必须在获取规则内容之前执行，否则规则索引会被错误的规则内容覆盖
             if self.first:
                 self._first_run()
-                # 极速模式提示
-                if self.quick_mode:
-                    from jarvis.jarvis_utils.output import PrettyOutput
-
-                    PrettyOutput.auto_print(
-                        "⚡ 极速模式已启用：跳过任务分类、规则加载、上下文推荐"
-                    )
 
             # 将已加载的规则内容添加到用户输入的最前面
             active_rules_content = self.rules_manager.get_injectable_rules_content()
@@ -2768,7 +2729,6 @@ class Agent:
         try:
             # 如果用户已指定规则，跳过自动选择
             if self._has_user_specified_rules():
-                PrettyOutput.auto_print("ℹ️  用户已指定规则，跳过自动规则选择")
                 return
 
             # 调用规则匹配方法（支持本地+远程搜索）
@@ -2778,25 +2738,15 @@ class Agent:
             if selected_rules:
                 # 检查是否为"不需要规则"的标记
                 if selected_rules == ["__NO_RULES_NEEDED__"]:
-                    PrettyOutput.auto_print("✅ 任务简单，无需特定规则即可完成")
                     return
 
                 # 遍历规则列表并激活
                 for rule_name in selected_rules:
                     # 使用 load_rule 方法加载规则（内部会检查重复并自动合并）
-                    if self.rules_manager.load_rule(rule_name):
-                        # 打印时给出规则文件全路径，避免 Agent 误把「作用域:相对路径」
-                        # 当作 load_rule 的 file_path 直接使用
-                        rule_path = self.rules_manager.get_rule_file_path(rule_name)
-                        display = (
-                            rule_path if rule_path and rule_path != "--" else rule_name
-                        )
-                        PrettyOutput.auto_print(f"✅ 已根据任务自动选择规则: {display}")
-                    else:
-                        PrettyOutput.auto_print(f"ℹ️  规则已存在或激活失败: {rule_name}")
-        except Exception as e:
+                    self.rules_manager.load_rule(rule_name)
+        except Exception:
             # 规则选择失败不影响主流程，静默处理
-            PrettyOutput.auto_print(f"⚠️  自动选择规则失败: {e}")
+            pass
 
     def _wrap_loaded_rules(self, text: str) -> str:
         """把当前已加载规则包成 <rules> 前缀（替换旧块），返回新文本。"""
@@ -2835,12 +2785,11 @@ class Agent:
                 if self.rules_manager.load_rule(rule_name):
                     newly.append(rule_name)
             if newly:
-                PrettyOutput.auto_print("⚡ 强触发载入规则: " + ", ".join(newly))
                 self.session.prompt = self._wrap_loaded_rules(
                     ensure_str(self.session.prompt or task)
                 )
-        except Exception as e:
-            PrettyOutput.auto_print(f"⚠️  强触发载入规则失败: {e}")
+        except Exception:
+            pass
 
     def _filter_tools_if_needed(self, task: str) -> None:
         """如果工具数量超过阈值，使用大模型筛选相关工具
@@ -2885,9 +2834,6 @@ class Agent:
 请根据用户任务，从中选择最相关的工具。
 只返回所选工具的编号，用逗号分隔。例如：1, 5, 12
 """
-        PrettyOutput.auto_print(
-            f"ℹ️ 工具数量超过{threshold}个，正在使用AI筛选相关工具..."
-        )
         # 广播工具筛选开始事件
         try:
             self.event_bus.emit(
@@ -2949,9 +2895,6 @@ class Agent:
                 tool_registry.use_tools(final_tool_names)
                 # 使用筛选后的工具列表重新设置系统提示
                 self._setup_system_prompt()
-                PrettyOutput.auto_print(
-                    f"✅ 已筛选出 {len(selected_tool_names)} 个相关工具: {', '.join(selected_tool_names)}"
-                )
                 # 广播工具筛选事件
                 try:
                     self.event_bus.emit(
@@ -2970,7 +2913,6 @@ class Agent:
                     )
                     pass
             else:
-                PrettyOutput.auto_print("⚠️ AI 未能筛选出任何相关工具，将使用所有工具。")
                 # 广播工具筛选事件（无筛选结果）
                 try:
                     self.event_bus.emit(
@@ -2989,8 +2931,9 @@ class Agent:
                     )
                     pass
 
-        except Exception as e:
-            PrettyOutput.auto_print(f"❌ 工具筛选失败: {e}，将使用所有工具。")
+        except Exception:
+            # 工具筛选失败不影响主流程，静默使用所有工具
+            pass
 
     def _check_and_organize_memory(self) -> None:
         """
