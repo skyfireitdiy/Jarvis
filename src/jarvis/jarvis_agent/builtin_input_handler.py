@@ -998,6 +998,12 @@ def builtin_input_handler(user_input: str, agent_: Any) -> Tuple[str, bool]:
         elif tag == "Clear":
             agent.clear_history()
             return "", True
+        elif tag == "ShowPin":
+            if agent.pin_content and agent.pin_content.strip():
+                PrettyOutput.auto_print(f"📌 当前固定内容:\n{agent.pin_content}")
+            else:
+                PrettyOutput.auto_print("📌 当前没有固定内容")
+            return "", True
         elif tag == "ClearPin":
             agent.pin_content = ""
             PrettyOutput.auto_print("🧹 已清理固定内容")

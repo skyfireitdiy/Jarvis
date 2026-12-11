@@ -228,6 +228,7 @@ def _update_completion_usage(file_path: str) -> None:
 BUILTIN_COMMANDS = [
     ("Summary", "总结"),
     ("Pin", "固定/置顶内容"),
+    ("ShowPin", "查看当前固定内容"),
     ("ClearPin", "清理固定内容"),
     ("Goal", "设置/替换当前目标"),
     ("ClearGoal", "清理当前目标"),

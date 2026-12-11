@@ -125,6 +125,31 @@ class TestGoalParsing:
         assert agent.goal_content == "目标内容"
         assert agent.pin_content == "固定内容"
 
+    def test_show_pin_prints_content(self):
+        """ShowPin 打印当前固定内容并立即返回"""
+        agent = _make_handler_agent()
+        builtin_input_handler("'<Pin>' 固定内容ABC", agent)
+        with patch(
+            "jarvis.jarvis_agent.builtin_input_handler.PrettyOutput.auto_print"
+        ) as mock_print:
+            result, need_further = builtin_input_handler("'<ShowPin>'", agent)
+        assert need_further is True  # 立即返回，不触发 LLM
+        assert result == ""
+        printed = "\n".join(str(c.args[0]) for c in mock_print.call_args_list)
+        assert "固定内容ABC" in printed
+
+    def test_show_pin_empty(self):
+        """ShowPin 在无固定内容时提示为空，且不清空 pin_content"""
+        agent = _make_handler_agent()
+        with patch(
+            "jarvis.jarvis_agent.builtin_input_handler.PrettyOutput.auto_print"
+        ) as mock_print:
+            _, need_further = builtin_input_handler("'<ShowPin>'", agent)
+        assert need_further is True
+        assert agent.pin_content == ""
+        printed = "\n".join(str(c.args[0]) for c in mock_print.call_args_list)
+        assert "没有固定内容" in printed
+
 
 class TestGoalCompression:
     """history_compressor 的 goal_content 压缩保留"""
