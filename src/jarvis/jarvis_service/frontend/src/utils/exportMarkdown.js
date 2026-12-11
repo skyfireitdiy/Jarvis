@@ -1,38 +1,34 @@
 /**
  * 导出会话消息为 Markdown 工具模块
- * 把消息数组（可已按过滤条件筛选）转换为 Markdown 文本并触发浏览器下载。
+ * 把消息数组（可已按过滤条件筛选）转换为人类可读的 Markdown 文本并触发浏览器下载。
+ *
+ * 设计目标：导出的文档应「像一份对话记录」——用户与 Agent 的原文完整保留，
+ * Agent 的每一步工具调用/终端执行以简洁步骤呈现，而运行统计类噪音
+ * （模型响应耗时、文件读取成功提示等）默认过滤，避免淹没真正的内容。
  */
 
-// output_type 中文名（与 SessionPanel 的类型标签保持一致）
-const TYPE_LABELS = {
-  user_input: '用户',
-  stream: 'Agent',
-  execution: '执行',
-  diff: 'Diff',
-  system: '系统',
-  code: '代码',
-  result: '结果',
-  error: '错误',
-  info: '信息',
-  planning: '规划',
-  progress: '进度',
-  success: '成功',
-  warning: '警告',
-  debug: '调试',
-  user: '用户',
-  tool: '工具',
-  start: '开始',
-  target: '目标',
-  stop: '停止',
-  retry: '重试',
-  rollback: '回滚',
-  directory: '目录',
-  statistics: '统计',
-}
+// 各 output_type 的归类：决定导出时的呈现方式
+// - user：用户输入原文
+// - agent：Agent 回复原文（STREAM / RESULT / 其它模型输出）
+// - tool：工具调用（一步操作）
+// - execution：终端执行
+// - diff：代码变更
+// - error/warning：错误与警告（保留，提醒问题）
+// - noise：纯运行状态/统计，导出时默认跳过
+const USER_TYPES = new Set(['user_input', 'user'])
+const AGENT_TYPES = new Set(['stream', 'result'])
+const TOOL_TYPES = new Set(['tool'])
+const EXEC_TYPES = new Set(['execution'])
+const DIFF_TYPES = new Set(['diff'])
+const ALERT_TYPES = new Set(['error', 'warning'])
+// 运行状态/统计类：不是「Agent 做了什么」的实质步骤，默认不导出
+const NOISE_TYPES = new Set([
+  'success', 'info', 'progress', 'statistics', 'debug',
+  'start', 'target', 'stop', 'retry', 'rollback', 'system', 'planning', 'code', 'directory',
+])
 
-function typeLabel(item) {
-  const t = String(item.output_type || '').toLowerCase()
-  return TYPE_LABELS[t] || item.output_type || '消息'
+function normType(item) {
+  return String(item?.output_type || '').toLowerCase()
 }
 
 // 时间戳格式化为本地可读时间；无法解析时返回空串
@@ -68,19 +64,75 @@ function diffToMarkdown(text) {
   return text || ''
 }
 
-// 单条消息转 Markdown 片段
+// 工具调用：把后端给出的可读文本清理为紧凑的单步骤描述。
+// 后端 text 形如「🔧 执行工具 xxx\n   action = ...\n   ...」。
+// 导出时保留工具名与关键参数，去掉多余首尾空白，参数缩进统一为两空格。
+function toolToMarkdown(text) {
+  const raw = String(text || '').trim()
+  if (!raw) return ''
+  const lines = raw.split('\n').map((l) => l.replace(/\s+$/, ''))
+  // 第一行通常是「🔧 执行工具 xxx」，原样保留；其余参数行统一缩进
+  return lines.map((l, i) => (i === 0 ? l : `  ${l.trim()}`)).join('\n')
+}
+
+// 单条消息转 Markdown 片段；返回 null 表示该消息应被跳过
 function messageToMarkdown(item) {
-  const label = typeLabel(item)
+  const t = normType(item)
+  if (NOISE_TYPES.has(t)) return null
+
   const time = formatTime(item.timestamp)
-  const agent = item.agent_name ? ` · ${item.agent_name}` : ''
-  const meta = time ? ` · ${time}` : ''
+  const timeSuffix = time ? ` · ${time}` : ''
+  const agent = item.agent_name ? `（${item.agent_name}）` : ''
 
-  const isDiff = String(item.output_type || '').toUpperCase() === 'DIFF'
-  let body = isDiff ? diffToMarkdown(item.text) : String(item.text || '')
-  body = body.replace(/\s+$/, '')
+  // 用户输入：原文，用引用块突出，保留换行
+  if (USER_TYPES.has(t)) {
+    const body = String(item.text || '').replace(/\s+$/, '')
+    if (!body) return null
+    const quoted = body.split('\n').map((l) => `> ${l}`).join('\n')
+    return `## 👤 用户${timeSuffix}\n\n${quoted}\n`
+  }
 
-  const header = `### ${label}${agent}${meta}`
-  return `${header}\n\n${body || '_（无文本内容）_'}\n`
+  // Agent 回复：原文（Markdown），直接呈现
+  if (AGENT_TYPES.has(t)) {
+    const body = String(item.text || '').replace(/\s+$/, '')
+    if (!body) return null
+    return `## 🤖 Agent${agent}${timeSuffix}\n\n${body}\n`
+  }
+
+  // 工具调用：紧凑步骤
+  if (TOOL_TYPES.has(t)) {
+    const body = toolToMarkdown(item.text)
+    if (!body) return null
+    return `**🔧 工具调用**${timeSuffix}\n\n${body}\n`
+  }
+
+  // 终端执行：代码块
+  if (EXEC_TYPES.has(t)) {
+    const body = String(item.text || '').replace(/\s+$/, '')
+    if (!body) return null
+    return `**▶ 终端执行**${timeSuffix}\n\n\`\`\`\n${body}\n\`\`\`\n`
+  }
+
+  // 代码变更
+  if (DIFF_TYPES.has(t)) {
+    const body = diffToMarkdown(item.text)
+    if (!body) return null
+    return `**📝 代码变更**${timeSuffix}\n\n${body}\n`
+  }
+
+  // 错误 / 警告：保留，提醒问题
+  if (ALERT_TYPES.has(t)) {
+    const body = String(item.text || '').replace(/\s+$/, '')
+    if (!body) return null
+    const icon = t === 'error' ? '❌' : '⚠️'
+    const label = t === 'error' ? '错误' : '警告'
+    return `**${icon} ${label}**${timeSuffix}\n\n${body}\n`
+  }
+
+  // 其它未知类型：保留原文，标注类型，避免信息丢失
+  const body = String(item.text || '').replace(/\s+$/, '')
+  if (!body) return null
+  return `**${item.output_type || '消息'}**${timeSuffix}\n\n${body}\n`
 }
 
 /**
@@ -96,15 +148,20 @@ export function messagesToMarkdown(messages, meta = {}) {
   lines.push(`# ${title}`)
   if (meta.subtitle) lines.push(`\n> ${meta.subtitle}`)
   lines.push(`\n> 导出时间：${formatTime(Date.now())}　消息数：${list.length}\n`)
-  if (!list.length) {
+
+  const blocks = []
+  for (const item of list) {
+    const block = messageToMarkdown(item)
+    if (block) blocks.push(block)
+  }
+
+  if (!blocks.length) {
     lines.push('\n_（没有可导出的消息）_\n')
     return lines.join('\n')
   }
+
   lines.push('\n---\n')
-  for (const item of list) {
-    lines.push(messageToMarkdown(item))
-    lines.push('---\n')
-  }
+  lines.push(blocks.join('\n---\n'))
   return lines.join('\n')
 }
 

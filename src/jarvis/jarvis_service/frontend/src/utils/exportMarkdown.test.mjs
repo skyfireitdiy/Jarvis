@@ -11,9 +11,9 @@ test('生成包含标题、消息数与各消息的 Markdown', () => {
   const md = messagesToMarkdown(messages, { title: '测试会话' })
   assert.ok(md.includes('# 测试会话'))
   assert.ok(md.includes('消息数：2'))
-  assert.ok(md.includes('### 用户'))
-  assert.ok(md.includes('你好'))
-  assert.ok(md.includes('### Agent · A1'))
+  assert.ok(md.includes('## 👤 用户'))
+  assert.ok(md.includes('> 你好'))
+  assert.ok(md.includes('## 🤖 Agent（A1）'))
   assert.ok(md.includes('# 标题\n正文'))
 })
 
@@ -31,8 +31,32 @@ test('DIFF 消息解析为文件路径', () => {
   assert.ok(md.includes('+3 / -1'))
 })
 
+test('运行状态噪音（success/info/progress 等）默认被过滤', () => {
+  const messages = [
+    { output_type: 'user_input', text: '做点什么' },
+    { output_type: 'success', text: '✅ 模型响应完成: 1.2秒' },
+    { output_type: 'progress', text: '50%' },
+    { output_type: 'result', text: '完成了' },
+  ]
+  const md = messagesToMarkdown(messages)
+  assert.ok(md.includes('做点什么'))
+  assert.ok(md.includes('完成了'))
+  assert.ok(!md.includes('模型响应完成'))
+  assert.ok(!md.includes('50%'))
+})
+
+test('工具调用以紧凑步骤呈现', () => {
+  const messages = [
+    { output_type: 'tool', text: '🔧 执行工具 read_file\n    path = a.js\n    line = 1' },
+  ]
+  const md = messagesToMarkdown(messages)
+  assert.ok(md.includes('🔧 工具调用'))
+  assert.ok(md.includes('🔧 执行工具 read_file'))
+})
+
 test('未知类型显示原值', () => {
   const messages = [{ output_type: 'CUSTOM_TYPE', text: 'x' }]
   const md = messagesToMarkdown(messages)
-  assert.ok(md.includes('### CUSTOM_TYPE'))
+  assert.ok(md.includes('**CUSTOM_TYPE**'))
+  assert.ok(md.includes('x'))
 })
