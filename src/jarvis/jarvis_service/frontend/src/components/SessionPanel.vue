@@ -129,6 +129,7 @@
           <!-- 折叠栏：类型标签 + 单行摘要 + 展开/折叠按钮（始终显示） -->
           <div class="message-collapse-bar" @click="toggleMessage(entry.item, entry.index)">
             <span class="message-type-tag">{{ messageTypeLabel(entry.item) }}</span>
+            <span class="message-collapse-time" v-show="!isExpanded(entry.item, entry.index) && entry.item.timestamp">{{ formatMessageTime(entry.item.timestamp) }}</span>
             <span class="message-preview" v-show="!isExpanded(entry.item, entry.index)">{{ messagePreview(entry.item) }}</span>
             <span class="message-bar-spacer" v-show="isExpanded(entry.item, entry.index)"></span>
             <button class="icon-btn copy-message-btn" @click.stop="copyToClipboard(entry.item.text, entry.index)" title="复制到剪贴板" v-if="entry.item.text">
@@ -1765,6 +1766,16 @@ function getTerminalStyle(terminalContent) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 折叠栏时间戳：折叠态在摘要前显示消息时间，等宽数字避免抖动 */
+.message-collapse-time {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--color-text-secondary);
+  opacity: 0.6;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .message-preview {
