@@ -255,6 +255,24 @@
       </div>
 
       <div class="form-group">
+        <label>会话消息字号</label>
+        <div class="form-help" style="margin-bottom:10px">调整会话消息正文的字体大小（像素），不同用户可依习惯设置，默认 11px。</div>
+        <div class="opacity-row">
+          <input
+            type="range"
+            min="9"
+            max="20"
+            step="1"
+            class="opacity-slider"
+            :value="localMessageFontSize"
+            @input="onMessageFontSizeInput($event.target.value)"
+            @change="onMessageFontSizeCommit"
+          />
+          <span class="opacity-value">{{ localMessageFontSize }}px</span>
+        </div>
+      </div>
+
+      <div class="form-group">
         <label>主题色</label>
         <div class="form-help" style="margin-bottom:10px">选择一个基础色，界面强调色、边框、光晕等会自动推导出一整套配色。</div>
         <div class="theme-color-row">
@@ -338,6 +356,8 @@ const props = defineProps({
   wallpaperUrl: { type: String, default: '' },
   // 界面透明度（20~100，100 表示完全不透明）
   uiOpacity: { type: Number, default: 100 },
+  // 会话消息正文字号（px）
+  messageFontSize: { type: Number, default: 11 },
   // 主题色（十六进制，如 #20c8ff），用于推导整套强调色变量
   themeColor: { type: String, default: '#20c8ff' },
   // 预设主题色列表
@@ -369,7 +389,9 @@ const emit = defineEmits([
   'saveWallpaperSetting',
   'update:uiOpacity',
   'saveUiOpacitySetting',
-  'saveThemeColorSetting'
+  'saveThemeColorSetting',
+  'update:messageFontSize',
+  'saveMessageFontSizeSetting'
 ])
 
 // 本地状态
@@ -396,6 +418,8 @@ const WALLPAPER_MAX_COUNT = 20
 const canUploadMore = computed(() => gatewayWallpapers.value.length < WALLPAPER_MAX_COUNT)
 // 界面透明度（20~100）
 const localUiOpacity = ref(normalizeOpacity(props.uiOpacity))
+// 会话消息正文字号（px）
+const localMessageFontSize = ref(normalizeMessageFontSize(props.messageFontSize))
 // 主题色（本地副本，选择后立即向上同步并持久化）
 const localThemeColor = ref(normalizeThemeColor(props.themeColor))
 const changePasswordForm = ref({ old_password: '', new_password: '', confirm_password: '' })
@@ -459,6 +483,13 @@ function normalizeOpacity(value) {
   const num = Number(value)
   if (!Number.isFinite(num)) return 100
   return Math.min(100, Math.max(20, Math.round(num)))
+}
+
+// 会话消息正文字号归一化到 9~20 的整数
+function normalizeMessageFontSize(value) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return 11
+  return Math.min(20, Math.max(9, Math.round(num)))
 }
 
 // 主题色归一化为 #rrggbb（非法输入回退到默认色）
@@ -681,6 +712,16 @@ function onUiOpacityCommit() {
   emit('saveUiOpacitySetting', localUiOpacity.value)
 }
 
+// 消息字号滑块：拖动时实时预览（不落盘），松手后持久化
+function onMessageFontSizeInput(value) {
+  localMessageFontSize.value = normalizeMessageFontSize(value)
+  emit('update:messageFontSize', localMessageFontSize.value)
+}
+
+function onMessageFontSizeCommit() {
+  emit('saveMessageFontSizeSetting', localMessageFontSize.value)
+}
+
 // 主题色选择：立即生效并持久化（父组件负责推导整套强调色变量）
 function selectThemeColor(value) {
   localThemeColor.value = normalizeThemeColor(value)
@@ -730,6 +771,9 @@ watch(() => props.uiOpacity, (newVal) => {
   // 上传/拖动过程中避免被父组件回写覆盖
   if (wallpaperUploading.value) return
   localUiOpacity.value = normalizeOpacity(newVal)
+})
+watch(() => props.messageFontSize, (newVal) => {
+  localMessageFontSize.value = normalizeMessageFontSize(newVal)
 })
 watch(() => props.themeColor, (newVal) => {
   localThemeColor.value = normalizeThemeColor(newVal)

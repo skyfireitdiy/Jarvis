@@ -849,6 +849,7 @@
       :daemonPort="daemonPort"
       :wallpaperUrl="wallpaperUrl"
       :uiOpacity="uiOpacity"
+      :messageFontSize="messageFontSize"
       :themeColor="themeColor"
       :themeColorPresets="THEME_COLOR_PRESETS"
       :defaultThemeColor="DEFAULT_THEME_COLOR"
@@ -872,6 +873,8 @@
       @saveWallpaperSetting="saveWallpaperSetting"
       @update:uiOpacity="uiOpacity = $event"
       @saveUiOpacitySetting="saveUiOpacitySetting"
+      @update:messageFontSize="messageFontSize = $event"
+      @saveMessageFontSizeSetting="saveMessageFontSizeSetting"
       @saveThemeColorSetting="saveThemeColorSetting"
       @confirmClearHistory="confirmClearHistory"
       @disconnectAll="disconnectAll"
@@ -6558,6 +6561,7 @@ const wallpaperAbsoluteUrl = computed(() => {
 const appearanceStyle = computed(() => ({
   '--jarvis-wallpaper': wallpaperAbsoluteUrl.value ? `url("${wallpaperAbsoluteUrl.value}")` : 'none',
   '--jarvis-ui-opacity': String(uiOpacity.value / 100),
+  '--jarvis-message-font-size': `${messageFontSize.value}px`,
   ...buildThemeColorVars(themeColor.value)
 }))
 function saveWallpaperSetting(nextUrl = wallpaperUrl.value) {
@@ -6586,6 +6590,35 @@ function saveThemeColorSetting(nextValue = themeColor.value) {
     localStorage.setItem(THEME_COLOR_STORAGE_KEY, themeColor.value)
   } catch (error) {
     console.warn('[APPEARANCE] Failed to save theme color setting:', error)
+  }
+}
+// 会话消息正文字号（px）：不同用户习惯不同，做成可配置项，持久化到 localStorage，
+// 通过 CSS 变量 --jarvis-message-font-size 驱动 .message-body 字号。
+const MESSAGE_FONT_SIZE_STORAGE_KEY = 'jarvis_message_font_size'
+const MESSAGE_FONT_SIZE_MIN = 9
+const MESSAGE_FONT_SIZE_MAX = 20
+const MESSAGE_FONT_SIZE_DEFAULT = 11
+function normalizeMessageFontSize(value) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return MESSAGE_FONT_SIZE_DEFAULT
+  return Math.min(MESSAGE_FONT_SIZE_MAX, Math.max(MESSAGE_FONT_SIZE_MIN, Math.round(num)))
+}
+function loadMessageFontSize() {
+  try {
+    const raw = localStorage.getItem(MESSAGE_FONT_SIZE_STORAGE_KEY)
+    return raw === null ? MESSAGE_FONT_SIZE_DEFAULT : normalizeMessageFontSize(raw)
+  } catch (error) {
+    console.warn('[APPEARANCE] Failed to load message font size setting:', error)
+    return MESSAGE_FONT_SIZE_DEFAULT
+  }
+}
+const messageFontSize = ref(loadMessageFontSize())
+function saveMessageFontSizeSetting(nextValue = messageFontSize.value) {
+  messageFontSize.value = normalizeMessageFontSize(nextValue)
+  try {
+    localStorage.setItem(MESSAGE_FONT_SIZE_STORAGE_KEY, String(messageFontSize.value))
+  } catch (error) {
+    console.warn('[APPEARANCE] Failed to save message font size setting:', error)
   }
 }
 // 主题色变化后，已存在的 xterm 终端需重新读取强调色（canvas 绘制，CSS 变量不生效）。

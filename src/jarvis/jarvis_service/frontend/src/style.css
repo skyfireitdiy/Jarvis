@@ -899,7 +899,7 @@ button:disabled {
 .message-body {
   color: #d6e4f0 !important;
   font-family: "Consolas", "Microsoft YaHei", monospace !important;
-  font-size: 11px !important;
+  font-size: var(--jarvis-message-font-size, 11px) !important;
 }
 
 /* Markdown 表格边框 */
