@@ -5623,6 +5623,16 @@ function exitCurrentNonInteractive() {
   const agent = getCurrentAgentOrNull()
   if (agent) exitNonInteractiveMode(agent)
 }
+// 当前 Agent 进入无人值守模式（等价于 '<Quiet>'）
+function enterCurrentQuietMode() {
+  const agent = getCurrentAgentOrNull()
+  if (agent) enterQuietMode(agent)
+}
+// 当前 Agent 进入自动完成模式（等价于 '<AutoComplete>'）
+function enterCurrentAutoCompleteMode() {
+  const agent = getCurrentAgentOrNull()
+  if (agent) enterAutoCompleteMode(agent)
+}
 // 对当前 Agent 发送人工介入信号
 function interruptCurrentAgent() {
   const panel = getCurrentPanel()
@@ -5827,6 +5837,8 @@ const commandPaletteCtx = computed(() => ({
   toggleCurrentAutoScroll,
   toggleCurrentAutoRead,
   exitCurrentNonInteractive,
+  enterCurrentQuietMode,
+  enterCurrentAutoCompleteMode,
   interruptCurrentAgent,
   // 当前 Agent 侧边栏操作（重命名/复制/权限管理/无损重生/删除）
   renameCurrentAgent: () => { const a = getCurrentAgentOrNull(); if (a) renameAgent(a) },
@@ -7838,6 +7850,8 @@ const {
   deleteAgentGroup,
   viewRules,
   exitNonInteractiveMode,
+  enterQuietMode,
+  enterAutoCompleteMode,
   viewTools,
   renameAgent,
   confirmRename,

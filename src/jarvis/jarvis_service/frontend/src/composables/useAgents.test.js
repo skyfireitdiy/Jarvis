@@ -1478,6 +1478,20 @@ describe('useAgents', () => {
     await api.exitNonInteractiveMode({ agent_id: 'a1', node_id: 'master' })
     expect(agentStatuses.value.get('a1').non_interactive).toBe(false)
   })
+  it('enterQuietMode：成功后把本地状态标记为非交互', async () => {
+    const { api, fetchWithAuth, agentStatuses } = makeHarness()
+    agentStatuses.value.set('a1', { execution_status: 'running', non_interactive: false })
+    fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ success: true }) })
+    await api.enterQuietMode({ agent_id: 'a1', node_id: 'master' })
+    expect(agentStatuses.value.get('a1').non_interactive).toBe(true)
+  })
+  it('enterAutoCompleteMode：成功后把本地状态标记为非交互', async () => {
+    const { api, fetchWithAuth, agentStatuses } = makeHarness()
+    agentStatuses.value.set('a1', { execution_status: 'running', non_interactive: false })
+    fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ success: true }) })
+    await api.enterAutoCompleteMode({ agent_id: 'a1', node_id: 'master' })
+    expect(agentStatuses.value.get('a1').non_interactive).toBe(true)
+  })
   it('openCreateAgentModal：加载数据并打开弹窗', async () => {
     const { api, fetchWithAuth, showCreateAgentModal, newAgentNodeId, getDefaultCreateAgentNodeId } = makeHarness()
     fetchWithAuth.mockResolvedValue({

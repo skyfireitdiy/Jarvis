@@ -1893,6 +1893,66 @@ export function useAgents({
     }
   }
 
+  async function enterQuietMode(agent) {
+    if (!agent || !agent.agent_id) {
+      console.warn('[ENTER QUIET] Invalid agent:', agent)
+      return
+    }
+
+    try {
+      const { host, port } = getGatewayAddress()
+      const targetNodeId = String(agent?.node_id || '').trim() || String(getCurrentAgentNodeId() || 'master').trim() || 'master'
+      const response = await fetchWithAuth(buildNodeHttpUrl(host, port, targetNodeId, `agent/${agent.agent_id}/enter_quiet`), {
+        method: 'POST'
+      })
+
+      if (!response.ok) {
+        console.warn(`[ENTER QUIET] Failed for agent ${agent.agent_id}:`, response.status)
+        return
+      }
+
+      const result = await response.json()
+      if (result.success) {
+        const current = agentStatuses.value.get(agent.agent_id) || {}
+        agentStatuses.value.set(agent.agent_id, {...current, non_interactive: true})
+      } else {
+        console.warn(`[ENTER QUIET] Failed for agent ${agent.agent_id}:`, result.error || 'Unknown error')
+      }
+    } catch (error) {
+      console.error(`[ENTER QUIET] Error for agent ${agent.agent_id}:`, error)
+    }
+  }
+
+  async function enterAutoCompleteMode(agent) {
+    if (!agent || !agent.agent_id) {
+      console.warn('[ENTER AUTO-COMPLETE] Invalid agent:', agent)
+      return
+    }
+
+    try {
+      const { host, port } = getGatewayAddress()
+      const targetNodeId = String(agent?.node_id || '').trim() || String(getCurrentAgentNodeId() || 'master').trim() || 'master'
+      const response = await fetchWithAuth(buildNodeHttpUrl(host, port, targetNodeId, `agent/${agent.agent_id}/enter_auto_complete`), {
+        method: 'POST'
+      })
+
+      if (!response.ok) {
+        console.warn(`[ENTER AUTO-COMPLETE] Failed for agent ${agent.agent_id}:`, response.status)
+        return
+      }
+
+      const result = await response.json()
+      if (result.success) {
+        const current = agentStatuses.value.get(agent.agent_id) || {}
+        agentStatuses.value.set(agent.agent_id, {...current, non_interactive: true})
+      } else {
+        console.warn(`[ENTER AUTO-COMPLETE] Failed for agent ${agent.agent_id}:`, result.error || 'Unknown error')
+      }
+    } catch (error) {
+      console.error(`[ENTER AUTO-COMPLETE] Error for agent ${agent.agent_id}:`, error)
+    }
+  }
+
   async function viewTools(agent) {
     if (!agent || !agent.agent_id) {
       console.warn('[TOOLS] Invalid agent:', agent)
@@ -2790,6 +2850,8 @@ export function useAgents({
     deleteAgentGroup,
     viewRules,
     exitNonInteractiveMode,
+    enterQuietMode,
+    enterAutoCompleteMode,
     viewTools,
     renameAgent,
     confirmRename,

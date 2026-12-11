@@ -1399,6 +1399,38 @@ def run_cli(
                 except Exception as e:
                     return {"success": False, "error": str(e)}
 
+            @custom_app.post("/enter_quiet")
+            async def enter_quiet():
+                """进入无人值守模式（等价于 '<Quiet>' 命令）。"""
+                from jarvis.jarvis_utils.globals import get_current_agent
+
+                agent = get_current_agent()
+                if agent is None:
+                    return {"success": False, "error": "No active agent"}
+                try:
+                    agent.set_non_interactive(True)
+                    return {"success": True, "message": "已切换到无人值守模式（非交互模式）"}
+                except Exception as e:
+                    return {"success": False, "error": str(e)}
+
+            @custom_app.post("/enter_auto_complete")
+            async def enter_auto_complete():
+                """进入自动完成模式（等价于 '<AutoComplete>' 命令）。"""
+                from jarvis.jarvis_utils.globals import get_current_agent
+
+                agent = get_current_agent()
+                if agent is None:
+                    return {"success": False, "error": "No active agent"}
+                try:
+                    agent.set_non_interactive(True)
+                    agent.return_control_on_auto_complete = True
+                    return {
+                        "success": True,
+                        "message": "已切换到自动完成模式：Agent 完成后将恢复交互并把控制权交还给用户",
+                    }
+                except Exception as e:
+                    return {"success": False, "error": str(e)}
+
             @custom_app.get("/diff")
             async def get_diff_api() -> dict:
                 """获取 diff（若工作目录为 git 仓库，返回工作区未提交变更的 diff）。"""
