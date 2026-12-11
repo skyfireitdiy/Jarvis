@@ -1852,7 +1852,7 @@ function getTerminalStyle(terminalContent) {
 }
 
 .message-body {
-  font-size: 13px;
+  font-size: 11px;
   line-height: 1.6;
   word-break: break-word;
   font-family: 'Consolas', 'Microsoft YaHei', sans-serif;
