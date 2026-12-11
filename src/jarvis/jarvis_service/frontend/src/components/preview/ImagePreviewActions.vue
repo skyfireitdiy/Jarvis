@@ -102,3 +102,27 @@ defineProps({
 })
 defineEmits(['refresh', 'zoom-in', 'zoom-out', 'fit', 'reset', 'rotate', 'copy-image', 'export-pdf', 'dock', 'undock', 'close'])
 </script>
+
+<style scoped>
+/* 预览头部操作按钮收敛尺寸：全局 .icon-btn 为 36×36 灰底，对预览头部偏大，
+   这里改为 24×24、透明底、hover 才显底色。scoped 直接命中组件自身按钮，
+   避免经由 App.vue 的 scoped 样式表无法穿透子组件的问题。 */
+.icon-btn {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 14px;
+}
+.icon-btn:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  transform: none;
+}
+.icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+</style>
