@@ -239,6 +239,11 @@ export function useAgents({
       return '已完成'
     }
 
+    // Agent 异常退出（进程非 0 退出码 / 监控异常），后端置 status='error'
+    if (agentStatus === 'error') {
+      return '异常退出'
+    }
+
     // 如果没有运行状态数据，显示 Agent 状态
     if (!statusData) {
       return '运行中'
@@ -272,6 +277,11 @@ export function useAgents({
     // 优先使用 agent 状态：如果 agent 已停止，直接显示 stopped
     if (agent.status === 'stopped') {
       return 'stopped'
+    }
+
+    // Agent 异常退出：后端置 status='error'，需与运行中区分开
+    if (agent.status === 'error') {
+      return 'error'
     }
 
     // 非 stopped 状态：使用 execution_status

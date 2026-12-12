@@ -1018,6 +1018,18 @@ defineExpose({
   box-shadow: var(--tile-shadow);
 }
 
+/* Agent 异常退出：与 stopped 区分，用高饱和红 + 脉冲提示需关注 */
+.agent-status-dot.error {
+  background: var(--color-error);
+  box-shadow: 0 0 0 2px rgba(255, 60, 72, 0.25);
+  animation: agent-error-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes agent-error-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(255, 60, 72, 0.25); }
+  50% { box-shadow: 0 0 0 4px rgba(255, 60, 72, 0.12); }
+}
+
 .agent-status-dot.waiting_multi {
   background: var(--color-warning);
   box-shadow: var(--tile-shadow);

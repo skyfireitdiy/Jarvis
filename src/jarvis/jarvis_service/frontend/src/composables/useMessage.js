@@ -625,7 +625,11 @@ function handleMessage(message, agentId = null) {
       const agentInList = agentList.value.find(a => a.agent_id === targetAgentId)
       if (agentInList) {
         // 如果 execution_status 表示停止（如 'stopped' 或 'finished'），更新 agent.status
-        if (['stopped', 'finished'].includes(payload.execution_status)) {
+        // 注意：后端异常退出时 payload.status='error' 但 execution_status 被映射为 'stopped'，
+        // 此处须保留 error 语义，否则 Agent 列表会把异常退出误显示为正常停止/运行中
+        if (payload.status === 'error') {
+          agentInList.status = 'error'
+        } else if (['stopped', 'finished'].includes(payload.execution_status)) {
           agentInList.status = 'stopped'
         } else if (payload.execution_status === 'running') {
           agentInList.status = 'running'

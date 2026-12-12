@@ -512,6 +512,11 @@ describe('useAgents', () => {
     agentStatuses.value.set('a1', { execution_status: 'waiting_confirm' })
     expect(api.getStatusClass({ agent_id: 'a1', status: 'running' })).toBe('waiting_confirm')
   })
+  it('getStatusClass/getStatusText：异常退出识别为 error 而非 running', () => {
+    const { api } = makeHarness()
+    expect(api.getStatusClass({ agent_id: 'a1', status: 'error' })).toBe('error')
+    expect(api.getStatusText({ agent_id: 'a1', status: 'error' })).toBe('异常退出')
+  })
   it('isWaitingInput：等待态判定', () => {
     const { api, agentStatuses } = makeHarness()
     expect(api.isWaitingInput({ agent_id: 'a1', status: 'running' })).toBe(false)
