@@ -22,33 +22,40 @@
               <div class="combo-field" ref="workDirComboEl">
                 <input
                   :value="workDir"
-                  @input="$emit('update:workDir', $event.target.value)"
-                  @focus="workDirDropdownOpen = true"
+                  @input="onWorkDirInput"
+                  @focus="onWorkDirFocus"
+                  @keydown.down.prevent="moveActive(1)"
+                  @keydown.up.prevent="moveActive(-1)"
+                  @keydown.enter.prevent="onWorkDirEnter"
                   @keydown.esc="workDirDropdownOpen = false"
                   type="text"
                   class="form-control"
                   placeholder="/path/to/workspace"
                   autocomplete="off"
                   role="combobox"
-                  :aria-expanded="workDirDropdownOpen ? 'true' : 'false'" />
+                  :aria-expanded="workDirDropdownOpen ? 'true' : 'false'"
+                  aria-autocomplete="list" />
                 <button
                   v-if="filteredRecentWorkDirs.length > 0"
                   type="button"
                   class="combo-toggle"
                   tabindex="-1"
                   aria-label="展开历史工作目录"
-                  @click="workDirDropdownOpen = !workDirDropdownOpen">
+                  @click="toggleWorkDirDropdown">
                   <span class="combo-caret"></span>
                 </button>
-                <ul v-if="workDirDropdownOpen && filteredRecentWorkDirs.length > 0" class="combo-dropdown">
+                <ul v-if="workDirDropdownOpen" class="combo-dropdown">
                   <li
-                    v-for="(dir, index) in filteredRecentWorkDirs"
-                    :key="index"
+                    v-for="(dir, index) in workDirOptions"
+                    :key="dir.path"
                     class="combo-option"
+                    :class="{ active: index === activeIndex }"
                     :title="dir.path"
-                    @mousedown.prevent="selectWorkDir(dir.path)">
+                    @mousedown.prevent="selectWorkDir(dir.path)"
+                    @mouseenter="activeIndex = index">
                     {{ dir.path }}
                   </li>
+                  <li v-if="workDirOptions.length === 0" class="combo-empty">无匹配的历史工作目录</li>
                 </ul>
               </div>
               <button class="select-dir-btn" type="button" title="选择目录" aria-label="选择目录" @click="$emit('selectDir')">
@@ -255,19 +262,62 @@ const filteredRecentWorkDirs = computed(() => {
   return (props.recentWorkDirs || []).filter(d => d && d.nodeId === props.currentNodeId)
 })
 
-// 工作目录可编辑下拉：展开状态与容器引用
+// 工作目录可编辑下拉：展开状态、容器引用与键盘高亮项
 const workDirDropdownOpen = ref(false)
 const workDirComboEl = ref(null)
+const activeIndex = ref(-1)
+
+// 按输入内容从历史工作目录中筛选（不区分大小写，匹配路径任意位置）
+const workDirOptions = computed(() => {
+  const q = (props.workDir || '').trim().toLowerCase()
+  if (!q) return filteredRecentWorkDirs.value
+  return filteredRecentWorkDirs.value.filter(d => (d.path || '').toLowerCase().includes(q))
+})
+
+function onWorkDirInput(event) {
+  emit('update:workDir', event.target.value)
+  activeIndex.value = -1
+  workDirDropdownOpen.value = true
+}
+
+function onWorkDirFocus() {
+  workDirDropdownOpen.value = true
+  activeIndex.value = -1
+}
+
+function toggleWorkDirDropdown() {
+  workDirDropdownOpen.value = !workDirDropdownOpen.value
+  activeIndex.value = -1
+}
+
+function moveActive(step) {
+  if (!workDirDropdownOpen.value) {
+    workDirDropdownOpen.value = true
+    return
+  }
+  const len = workDirOptions.value.length
+  if (len === 0) return
+  activeIndex.value = (activeIndex.value + step + len) % len
+}
+
+function onWorkDirEnter() {
+  if (!workDirDropdownOpen.value) return
+  const opt = workDirOptions.value[activeIndex.value]
+  if (opt) selectWorkDir(opt.path)
+  else workDirDropdownOpen.value = false
+}
 
 function selectWorkDir(path) {
   emit('update:workDir', path)
   workDirDropdownOpen.value = false
+  activeIndex.value = -1
 }
 
 // 点击下拉外部时收起
 function handleDocClick(event) {
   if (workDirComboEl.value && !workDirComboEl.value.contains(event.target)) {
     workDirDropdownOpen.value = false
+    activeIndex.value = -1
   }
 }
 
@@ -824,9 +874,17 @@ onUnmounted(() => {
   text-overflow: ellipsis;
 }
 
-.combo-option:hover {
+.combo-option:hover,
+.combo-option.active {
   background: var(--color-accent-subtle);
   color: var(--color-accent);
+}
+
+.combo-empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  text-align: center;
 }
 
 .select-dir-btn {
