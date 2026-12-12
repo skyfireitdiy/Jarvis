@@ -2643,6 +2643,14 @@ async def _handle_file_tree_watch_request(
                 timeout=10.0,
             )
             resp_payload = (response or {}).get("payload") or {}
+            logger.info(
+                "[FILE_TREE_WATCH] remote %s node=%s agent=%s dir=%s -> %s",
+                action,
+                target_node_id,
+                agent_id,
+                dir_path,
+                resp_payload,
+            )
             if resp_payload.get("success"):
                 return {
                     "success": True,

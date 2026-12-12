@@ -198,6 +198,49 @@ def test_child_change_push_skipped_without_connection():
     asyncio.run(manager._send_file_tree_change("a1", "/tmp/x", []))
 
 
+def test_child_change_push_falls_back_to_explicit_ws():
+    """provider 未注入时用 set_child_websocket 记录的连接兜底，避免变化被丢弃。"""
+    manager = _make_manager()
+    ws = _FakeWS()
+    manager.set_child_websocket(ws)
+
+    asyncio.run(
+        manager._send_file_tree_change("a1", "/tmp/x", [{"type": "modified"}])
+    )
+
+    assert len(ws.sent) == 1
+    assert json.loads(ws.sent[0])["type"] == NODE_FILE_TREE_CHANGE
+
+
+def test_child_change_push_prefers_provider_over_explicit_ws():
+    """provider 有值时优先用它（重连后 provider 指向最新连接）。"""
+    manager = _make_manager()
+    stale, fresh = _FakeWS(), _FakeWS()
+    manager.set_child_websocket(stale)
+    manager.set_child_connection_provider(lambda: fresh)
+
+    asyncio.run(manager._send_file_tree_change("a1", "/tmp/x", []))
+
+    assert len(fresh.sent) == 1
+    assert stale.sent == []
+
+
+def test_child_change_push_provider_error_falls_back():
+    """provider 抛异常时按无连接处理并回退显式引用，不向上抛。"""
+    manager = _make_manager()
+    ws = _FakeWS()
+
+    def _boom():
+        raise RuntimeError("provider down")
+
+    manager.set_child_connection_provider(_boom)
+    manager.set_child_websocket(ws)
+
+    asyncio.run(manager._send_file_tree_change("a1", "/tmp/x", []))
+
+    assert len(ws.sent) == 1
+
+
 def test_child_schedule_push_without_loop_does_not_raise():
     """无事件循环引用时回调必须安静返回（否则 watchdog 线程会刷警告）。"""
     manager = _make_manager()

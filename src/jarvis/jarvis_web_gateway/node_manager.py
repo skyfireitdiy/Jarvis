@@ -137,10 +137,22 @@ class NodeConnectionManager:
         # 本进程事件循环引用：文件树监听回调来自 watchdog/定时器线程，
         # 需 run_coroutine_threadsafe 切回事件循环再发送。
         self._event_loop: Optional[asyncio.AbstractEventLoop] = None
+        # child 侧「当前 master 连接」的 websocket。推送目录变化时优先用它，
+        # 因为 _child_connection_provider 可能尚未注入或指向旧连接。
+        self._child_ws: Optional[Any] = None
 
     def set_child_connection_provider(self, provider: Callable[[], Any]) -> None:
         """注入「获取 child 到 master 的连接」的 callable（仅 child 侧调用）。"""
         self._child_connection_provider = provider
+
+    def set_child_websocket(self, websocket: Optional[Any]) -> None:
+        """记录 child 侧当前 master 连接（仅 child 侧调用）。
+
+        与 set_child_connection_provider 互补：provider 是惰性取值（每次调用
+        才读 ChildNodeClient._ws），本方法记录显式引用，供推送路径在 provider
+        缺失时兜底，并便于测试直接注入。
+        """
+        self._child_ws = websocket
 
     async def handle_node_websocket(self, websocket: WebSocket) -> None:
         await websocket.accept()
@@ -702,6 +714,11 @@ class NodeConnectionManager:
         if not isinstance(events, list):
             return
         if self._router is None:
+            logger.warning(
+                "[FILE_TREE_WATCH] drop change: router not initialized agent_id=%s dir=%s",
+                agent_id,
+                dir_path,
+            )
             return
         try:
             self._router.publish(
@@ -1632,6 +1649,24 @@ class NodeConnectionManager:
         self._file_tree_watch_manager = manager
         return manager
 
+    def _resolve_child_ws(self) -> Optional[Any]:
+        """取 child 侧当前到 master 的连接（provider 优先，其次显式引用）。
+
+        provider 由 ChildNodeClient 注入且每次调用才读取其 _ws，正常情况下
+        一定可用；显式引用 _child_ws 作为兜底，避免 provider 缺失时目录变化
+        被静默丢弃。
+        """
+        provider = self._child_connection_provider
+        if provider is not None:
+            try:
+                ws = provider()
+            except Exception as e:  # noqa: BLE001 - 取连接失败按无连接处理
+                logger.debug("[FILE_TREE_WATCH] child ws provider failed: %r", e)
+                ws = None
+            if ws is not None:
+                return ws
+        return self._child_ws
+
     def _schedule_file_tree_change_push(
         self, agent_id: str, dir_path: str, events: List[Dict[str, Any]]
     ) -> None:
@@ -1656,10 +1691,7 @@ class NodeConnectionManager:
         self, agent_id: str, dir_path: str, events: List[Dict[str, Any]]
     ) -> None:
         """把目录变化推给 master（仅 child 侧）。"""
-        provider = self._child_connection_provider
-        if provider is None:
-            return
-        ws = provider()
+        ws = self._resolve_child_ws()
         if ws is None:
             return
         try:
@@ -2629,6 +2661,7 @@ class ChildNodeClient:
                 )
                 pass
             self._ws = None
+            self._node_connection_manager.set_child_websocket(None)
 
     async def _run(self) -> None:
         config = self._node_runtime.config
@@ -2669,6 +2702,7 @@ class ChildNodeClient:
                         )
                         pass
                     self._ws = None
+                    self._node_connection_manager.set_child_websocket(None)
                 # 连接断开：只清理本连接的 agent WS 推送泵，避免后台任务泄漏
                 # 且不误杀重连后新连接上已启动的泵
                 self._node_connection_manager._stop_all_agent_ws_pumps(
@@ -2771,6 +2805,8 @@ class ChildNodeClient:
         # 智能判断是否需要使用代理：检查目标地址是否属于内网或no_proxy列表
         proxy_url = self._get_proxy_for_url(ws_url)
         self._ws = await websockets.connect(ws_url, close_timeout=10, proxy=proxy_url)
+        # 让 NodeConnectionManager 也持有当前连接引用（目录变化推送兜底用）
+        self._node_connection_manager.set_child_websocket(self._ws)
         # 记录「当前这条连接」的 id（master 侧 handle_node_websocket 用同一个
         # uuid 标记该连接）。推送泵据此归属连接，断连清理时只清自己的泵。
         self._connection_id = str(uuid.uuid4())
