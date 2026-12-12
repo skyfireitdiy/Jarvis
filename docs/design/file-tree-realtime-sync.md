@@ -151,7 +151,8 @@ cd src/jarvis/jarvis_service/frontend && npm run test:vitest
 - `test_file_tree_watch_node_route.py`（9）：**节点代理路径分发** + **按 Agent 归属节点路由**
   （file-tree 相关 4 个文件合计 63 passed）
 - `useFileTree.test.js`：展开注册 / 折叠注销 / 重复展开不重复注册 / 不支持时静默降级 /
-  推送只刷新对应目录 / 已折叠不刷新 / 连续推送合并 / 无 `node_id` 不发请求
+  推送只刷新对应目录 / 已折叠不刷新 / 连续推送合并 / **请求打到 Agent 归属节点
+  （URL 形如 `/api/node/<node_id>/file-tree/watch`，body 带 `node_id`）**
 - `useMessage.test.js`：`file_tree_change` payload 透传 / 未注入不抛异常 / 回调异常不打断分发
 
 ### 5.2 端到端实测（master 本机）
@@ -210,9 +211,27 @@ WebSocket 客户端认证：`Sec-WebSocket-Protocol: jarvis-ws, jarvis-token.<ur
 ### 6.4 坑位 3：`agent_route_registry` 可能为空
 master 重启后路由表需等子节点连上并完成 `AGENT_LIST_REQUEST` 重建才填充。
 若此时为空，按 Agent 路由会回退到本地节点。
-**当前前端不受影响**（前端 URL 第二段是字面量 `file-tree`，解析出的 `node_id` 即本节点，
-永远命中本地分支），但这也意味着**跨节点实时刷新目前需要前端传真实 `node_id` 才生效**，
-属于后续待补项（见 §7）。
+
+**前端已改为显式传 `node_id`（已修复）**：此前 `useFileTree.js` 调用
+`buildNodeHttpUrl(host, port, 'file-tree', action)`，而该函数签名是
+`buildNodeHttpUrl(host, port, nodeId, path)`——第三个参数是 **nodeId**，于是
+URL 变成 `/api/node/file-tree/watch`（nodeId 被写成字面量 `file-tree`、path 为空），
+后端解析出的目标节点是 `file-tree` 而非真实节点，实际永远命中本地分支。
+修复后取 Agent 归属节点：
+
+```js
+const targetNodeId = String(agent.node_id || '').trim() || 'master'
+buildNodeHttpUrl(host, port, targetNodeId, `file-tree/${action}`)
+// body 同时带上 node_id，后端以显式值为准
+JSON.stringify({ agent_id, dir_path, node_id: targetNodeId })
+```
+
+后端路由优先级：**显式 `node_id` > `agent_route_registry` 查到的归属节点 > 本地节点**。
+因此前端显式传参后不再依赖 `agent_route_registry` 是否已填充，冷启动窗口也不受影响。
+
+> 教训：`buildNodeHttpUrl(host, port, nodeId, path)` 的参数顺序容易误用——把路径写在
+> 第三位会把路径当成节点名。新增调用点时应断言生成 URL 形如
+> `/api/node/<node_id>/<path>`（已在 `useFileTree.test.js` 加断言）。
 
 ### 6.5 跨节点实测（worker-83，已通过）
 
@@ -298,6 +317,6 @@ master 节点保持走单例（master 的 conn_mgr 管理器回调语义是"回�
    引用计数。同一前端连接重复展开/折叠会成对增减，正常使用不会泄漏；但若前端
    异常退出而未注销，计数会残留，需等节点断线重连清理。实测中"unwatch 后仍收到
    推送"均可用此语义解释（多次 watch 只 unwatch 一次），清空计数后即停止推送。
-5. **前端尚未传真实 `node_id`**：见 §6.4，跨节点实时刷新需前端把 `node_id` 传成
-   Agent 归属节点（或依赖 `agent_route_registry` 可用）才真正生效。
-6. **`agent_route_registry` 冷启动为空**：master 重启后短时间内按 Agent 路由会回退本地。
+5. **`agent_route_registry` 冷启动为空**：master 重启后短时间内按 Agent 路由会回退本地。
+   前端现已显式传 `node_id`（见 §6.4），因此该窗口对目录树实时刷新不再有影响；
+   但其他仅传 `agent_id` 的调用点仍可能受影响。

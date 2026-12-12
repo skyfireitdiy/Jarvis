@@ -1170,11 +1170,18 @@ async function requestFileTreeWatch(agentId, dirPath, action) {
   const agent = resolveFileTreeAgent(agentId)
   if (!agent || !agent.node_id || !dirPath) return false
   const { host, port } = getGatewayAddress()
+  // 按 Agent 归属节点路由：Agent 跑在 worker 上时，必须把请求发给该节点，
+  // 由子节点自己监听目录后回传 master 广播；否则会落到本节点分支去监听一个
+  // 本机不存在的路径，静默失败（watching=false）。
+  const targetNodeId = String(agent.node_id || '').trim() || 'master'
   try {
-    const response = await fetchWithAuth(buildNodeHttpUrl(host, port, 'file-tree', action), {
-      method: 'POST',
-      body: JSON.stringify({ agent_id: agentId, dir_path: dirPath }),
-    })
+    const response = await fetchWithAuth(
+      buildNodeHttpUrl(host, port, targetNodeId, `file-tree/${action}`),
+      {
+        method: 'POST',
+        body: JSON.stringify({ agent_id: agentId, dir_path: dirPath, node_id: targetNodeId }),
+      }
+    )
     const result = await response.json().catch(() => ({}))
     if (!response.ok || !result.success) return false
     return result.data?.watching === true

@@ -1042,14 +1042,19 @@ describe('useFileTree', () => {
     }
 
     it('展开目录时注册监听（携带 agent_id 与 dir_path，支持跨节点路由）', async () => {
-      const { api, watchCalls } = makeWatchHarness()
+      const { api, watchCalls, fetchWithAuth } = makeWatchHarness()
       await api.initFileTree('agent-1', '/home/user/proj')
       const root = api.fileTreeState.value.get('agent-1')[0]
       await api.handleFileTreeNodeClick('agent-1', root)
       await flush()
       expect(watchCalls).toEqual([
-        { action: 'watch', agent_id: 'agent-1', dir_path: '/home/user/proj' },
+        { action: 'watch', agent_id: 'agent-1', dir_path: '/home/user/proj', node_id: 'node-1' },
       ])
+      // 请求必须打到 Agent 归属节点（跨节点路由），而不是字面量 'file-tree'
+      const watchUrl = fetchWithAuth.mock.calls
+        .map(([url]) => String(url))
+        .find((url) => url.endsWith('/file-tree/watch'))
+      expect(watchUrl).toContain('/api/node/node-1/file-tree/watch')
     })
 
     it('折叠目录时注销监听（释放后端 inotify 句柄）', async () => {
@@ -1104,7 +1109,7 @@ describe('useFileTree', () => {
       api.toggleAgentExpanded('agent-1') // 收起 Agent
       await flush()
       expect(watchCalls.filter((c) => c.action === 'unwatch')).toEqual([
-        { action: 'unwatch', agent_id: 'agent-1', dir_path: '/home/user/proj' },
+        { action: 'unwatch', agent_id: 'agent-1', dir_path: '/home/user/proj', node_id: 'node-1' },
       ])
     })
 
