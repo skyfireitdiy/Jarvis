@@ -77,10 +77,12 @@
             <div class="radio-group">
               <label class="radio-label" title="适用于日常任务和通用操作">
                 <input type="radio" :checked="agentType === 'agent'" @change="$emit('update:agentType', 'agent')" />
+                <span class="radio-dot"></span>
                 <span class="radio-text">通用 Agent</span>
               </label>
               <label class="radio-label" title="专注于代码分析和开发任务">
                 <input type="radio" :checked="agentType === 'code_agent'" @change="$emit('update:agentType', 'code_agent')" />
+                <span class="radio-dot"></span>
                 <span class="radio-text">代码 Agent</span>
               </label>
             </div>
@@ -732,33 +734,40 @@ onUnmounted(() => {
   border-color: var(--color-accent);
 }
 
+/* 原生 radio 隐藏，仅保留可访问性与键盘焦点 */
 .create-agent-modal .radio-label input[type="radio"] {
-  appearance: none;
-  -webkit-appearance: none;
-  flex: 0 0 auto;
-  box-sizing: border-box;
-  width: 10px;
-  height: 10px;
-  min-width: 0;
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
   margin: 0;
   padding: 0;
+  pointer-events: none;
+}
+
+/* 自绘圆点：直径 9px，略小于 13px 文字 */
+.create-agent-modal .radio-dot {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
   border: 1.5px solid var(--color-border-subtle);
   border-radius: 50%;
   background: var(--color-bg-primary);
-  cursor: pointer;
   position: relative;
+  line-height: 0;
 }
 
-.create-agent-modal .radio-label input[type="radio"]:hover {
-  border-color: var(--color-border-subtle);
+.create-agent-modal .radio-label:hover .radio-dot {
+  border-color: var(--color-accent);
 }
 
-.create-agent-modal .radio-label input[type="radio"]:checked {
+.create-agent-modal .radio-label:has(input:checked) .radio-dot {
   border-color: var(--color-accent);
   background: var(--color-accent-subtle);
 }
 
-.create-agent-modal .radio-label input[type="radio"]:checked::before {
+.create-agent-modal .radio-label:has(input:checked) .radio-dot::before {
   content: '';
   position: absolute;
   top: 50%;
@@ -768,6 +777,10 @@ onUnmounted(() => {
   height: 4px;
   background: var(--color-accent);
   border-radius: 50%;
+}
+
+.create-agent-modal .radio-label:has(input:focus-visible) .radio-dot {
+  box-shadow: 0 0 0 2px var(--color-accent-subtle);
 }
 
 .create-agent-modal .radio-text {
