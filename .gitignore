@@ -23,6 +23,8 @@ plantuml-images
 package-lock.json
 package.json
 !src/jarvis/jarvis_service/frontend/package-lock.json
+!desktop/package.json
+!desktop/package-lock.json
 node_modules
 
 *.pyc
@@ -195,3 +197,7 @@ jobs/
 .reversa/
 _reversa_sdd/
 .jarvis/rules/reversa/
+
+# desktop 客户端：打包产物忽略，构建资源（图标）入库
+desktop/release/
+!desktop/build/
