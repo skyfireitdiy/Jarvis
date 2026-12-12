@@ -736,9 +736,12 @@ onUnmounted(() => {
   appearance: none;
   -webkit-appearance: none;
   flex: 0 0 auto;
+  box-sizing: border-box;
   width: 10px;
   height: 10px;
+  min-width: 0;
   margin: 0;
+  padding: 0;
   border: 1.5px solid var(--color-border-subtle);
   border-radius: 50%;
   background: var(--color-bg-primary);
