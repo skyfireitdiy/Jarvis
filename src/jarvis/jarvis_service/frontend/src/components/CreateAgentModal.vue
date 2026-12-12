@@ -735,9 +735,11 @@ onUnmounted(() => {
 .create-agent-modal .radio-label input[type="radio"] {
   appearance: none;
   -webkit-appearance: none;
-  width: 15px;
-  height: 15px;
-  border: 2px solid var(--color-border-subtle);
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  border: 1.5px solid var(--color-border-subtle);
   border-radius: 50%;
   background: var(--color-bg-primary);
   cursor: pointer;
@@ -759,8 +761,8 @@ onUnmounted(() => {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 7px;
-  height: 7px;
+  width: 5px;
+  height: 5px;
   background: var(--color-accent);
   border-radius: 50%;
 }
