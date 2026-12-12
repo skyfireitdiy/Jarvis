@@ -1086,7 +1086,9 @@ class WebSocketConnectionManager:
                     logger.error(
                         "[WS MESSAGE] handle failed session_id=%s type=%s: %s",
                         session_id,
-                        (message or {}).get("type") if isinstance(message, dict) else "?",
+                        (message or {}).get("type")
+                        if isinstance(message, dict)
+                        else "?",
                         exc,
                     )
                     try:
@@ -1999,9 +2001,7 @@ class WebSocketConnectionManager:
                 # daemon 侧会回填实际使用的解释器（master 可能未指定，由节点按
                 # 自身平台决定）；前端标签与后续恢复都依赖该字段。
                 if not result_data.get("interpreter"):
-                    result_data["interpreter"] = (
-                        payload.get("interpreter") or "cmd.exe"
-                    )
+                    result_data["interpreter"] = payload.get("interpreter") or "cmd.exe"
                 result_msg = {
                     "type": "terminal_created",
                     "payload": result_data,
@@ -2064,7 +2064,9 @@ class WebSocketConnectionManager:
                     )
         except Exception as e:
             save_exception(
-                e, module="jarvis_web_gateway.app", function="_forward_terminal_to_daemon"
+                e,
+                module="jarvis_web_gateway.app",
+                function="_forward_terminal_to_daemon",
             )
             logger.error(
                 "[WS MESSAGE] Failed to forward terminal request to daemon node %s: %s",
@@ -2664,8 +2666,28 @@ async def _handle_file_tree_watch_request(
                 },
             }
 
-        # 本节点：直接操作监听管理器
-        manager = get_file_tree_watch_manager()
+        # 本节点：直接操作监听管理器。
+        # 注意：child 节点必须用 NodeConnectionManager 的监听管理器——它的
+        # on_change 回调会把变化经 NODE_FILE_TREE_CHANGE 回传 master，再由
+        # master 广播给前端。若误用进程级单例（init_file_tree_watch_manager
+        # 创建的那个），回调只会广播给本节点自己的前端，master 侧永远收不到
+        # 跨节点的 file_tree_change。
+        manager = None
+        is_child_node = bool(
+            getattr(getattr(runtime, "config", None), "is_child", False)
+        )
+        if (
+            is_child_node
+            and conn_mgr is not None
+            and hasattr(conn_mgr, "_get_file_tree_watch_manager")
+        ):
+            try:
+                manager = conn_mgr._get_file_tree_watch_manager()
+            except Exception as e:  # noqa: BLE001 - 取管理器失败降级到单例
+                logger.warning("[FILE_TREE_WATCH] child manager unavailable: %r", e)
+                manager = None
+        if manager is None:
+            manager = get_file_tree_watch_manager()
         if manager is None:
             return {
                 "success": False,
@@ -2892,6 +2914,7 @@ def create_app(
             ContextCompressorRegistry,
         )
         from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+
         context_compressor_registry = ContextCompressorRegistry.instance()
         context_compressor_registry.load_plugin_compressors()
         PluginRegistry.instance().set_context_compressor_revoker(
@@ -2911,6 +2934,7 @@ def create_app(
             MessageRendererRegistry,
         )
         from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+
         message_renderer_registry = MessageRendererRegistry.instance()
         message_renderer_registry.load_plugin_renderers()
         PluginRegistry.instance().set_message_renderer_revoker(
@@ -2930,6 +2954,7 @@ def create_app(
             ApprovalPolicyRegistry,
         )
         from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+
         approval_policy_registry = ApprovalPolicyRegistry.instance()
         approval_policy_registry.load_plugin_policies()
         PluginRegistry.instance().set_approval_policy_revoker(
@@ -2950,6 +2975,7 @@ def create_app(
             SessionStoreRegistry,
         )
         from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+
         session_store_registry = SessionStoreRegistry.instance()
         session_store_registry.load_plugin_stores()
         PluginRegistry.instance().set_session_store_revoker(
@@ -2973,9 +2999,7 @@ def create_app(
         _extension_problems = validate_extensions()
         if _extension_problems:
             for _problem in _extension_problems:
-                PrettyOutput.auto_print(
-                    f"❌ 插件扩展点声明表自检失败: {_problem}"
-                )
+                PrettyOutput.auto_print(f"❌ 插件扩展点声明表自检失败: {_problem}")
             save_exception(
                 RuntimeError(
                     "插件扩展点声明表自检失败: " + "; ".join(_extension_problems)
@@ -3089,7 +3113,9 @@ def create_app(
                     3600, _run_plugin_update_check, persist=False, builtin=True
                 )
 
-        timer_manager.schedule_after(60, _first_plugin_update_check, persist=False, builtin=True)
+        timer_manager.schedule_after(
+            60, _first_plugin_update_check, persist=False, builtin=True
+        )
 
     # 保存 router 到全局，用于状态更新时推送消息
     global _router, _terminal_session_manager, _node_connection_manager, _node_runtime
@@ -3377,7 +3403,9 @@ def create_app(
     # 调用；并加载插件声明的网关路由/中间件（gateway 扩展点）。
     # 插件路由默认带 token 认证（verify_token），与内置路由冲突时不挂载。
     try:
-        from jarvis.jarvis_web_gateway.gateway_extensions import GatewayExtensionRegistry
+        from jarvis.jarvis_web_gateway.gateway_extensions import (
+            GatewayExtensionRegistry,
+        )
         from jarvis.jarvis_tools.plugin_registry import PluginRegistry
 
         gateway_registry = GatewayExtensionRegistry.instance()
@@ -3575,9 +3603,7 @@ def create_app(
             request.query_params.get("include_capabilities"), default=False
         ):
             sessions = [
-                _slim_session_capabilities(
-                    s, include_names=True, include_full=False
-                )
+                _slim_session_capabilities(s, include_names=True, include_full=False)
                 for s in sessions
             ]
         return {"success": True, "sessions": sessions}
@@ -6988,6 +7014,7 @@ def create_app(
                 # 启动时的目录（可能是任意非仓库目录），不指定 cwd 会让 git 在
                 # 非仓库目录下执行并报 "不是git仓库"。
                 from jarvis.jarvis_utils.template_utils import get_jarvis_src_dir
+
                 src_dir = get_jarvis_src_dir()
                 try:
                     result = subprocess.run(
@@ -7427,7 +7454,9 @@ def create_app(
                                     node_id=str(
                                         (agent or {}).get("node_id") or node_id
                                     ),
-                                    status=str((agent or {}).get("status") or "running"),
+                                    status=str(
+                                        (agent or {}).get("status") or "running"
+                                    ),
                                     working_dir=(agent or {}).get("working_dir"),
                                     port=(agent or {}).get("port"),
                                 )
@@ -7752,32 +7781,47 @@ def create_app(
                     for node_info in node_runtime.node_registry.list_all():
                         node_id = str((node_info or {}).get("node_id") or "")
                         node_status = str((node_info or {}).get("status") or "")
-                        if node_id == node_runtime.local_node_id or node_status != "online":
+                        if (
+                            node_id == node_runtime.local_node_id
+                            or node_status != "online"
+                        ):
                             continue
                         try:
-                            list_response = await node_connection_manager.send_request_to_node(
-                                node_id,
-                                AGENT_LIST_REQUEST,
-                                {},
-                                timeout=10.0,
+                            list_response = (
+                                await node_connection_manager.send_request_to_node(
+                                    node_id,
+                                    AGENT_LIST_REQUEST,
+                                    {},
+                                    timeout=10.0,
+                                )
                             )
                             list_payload = list_response.get("payload") or {}
                             if not list_payload.get("success"):
                                 continue
                             for candidate in list_payload.get("agents") or []:
-                                candidate_id = str((candidate or {}).get("agent_id") or "")
+                                candidate_id = str(
+                                    (candidate or {}).get("agent_id") or ""
+                                )
                                 if candidate_id != agent_id:
                                     continue
                                 node_runtime.agent_route_registry.register(
                                     AgentRouteInfo(
                                         agent_id=agent_id,
-                                        node_id=str((candidate or {}).get("node_id") or node_id),
-                                        status=str((candidate or {}).get("status") or "running"),
-                                        working_dir=(candidate or {}).get("working_dir"),
+                                        node_id=str(
+                                            (candidate or {}).get("node_id") or node_id
+                                        ),
+                                        status=str(
+                                            (candidate or {}).get("status") or "running"
+                                        ),
+                                        working_dir=(candidate or {}).get(
+                                            "working_dir"
+                                        ),
                                         port=(candidate or {}).get("port"),
                                     )
                                 )
-                                resolved_target_node = str((candidate or {}).get("node_id") or node_id)
+                                resolved_target_node = str(
+                                    (candidate or {}).get("node_id") or node_id
+                                )
                                 break
                         except Exception:
                             continue
@@ -9270,7 +9314,9 @@ def create_app(
 
         return _capability_call_callback, metadata
 
-    def _build_plugin_timer_action_callback(action_type: str, action_params: Dict[str, Any]):
+    def _build_plugin_timer_action_callback(
+        action_type: str, action_params: Dict[str, Any]
+    ):
         """构建插件注册的定时动作 callback（timer_actions 扩展点）。
 
         从 TimerActionRegistry 查询插件注册的动作，到点后调用插件的
@@ -9298,9 +9344,7 @@ def create_app(
             except Exception as e:
                 from jarvis.jarvis_utils.output import PrettyOutput
 
-                PrettyOutput.auto_print(
-                    f"⚠️ 插件定时动作 '{action_type}' 执行失败: {e}"
-                )
+                PrettyOutput.auto_print(f"⚠️ 插件定时动作 '{action_type}' 执行失败: {e}")
 
         return _plugin_timer_action_callback, metadata
 
@@ -12408,6 +12452,7 @@ def create_app(
                         "output": captured,
                     },
                 }
+
             def _manage_error(fallback_code: str, fallback_msg: str) -> Dict[str, Any]:
                 """把插件管理函数内部捕获的详细输出（captured）作为错误信息返回，
                 避免前端只看到笼统的「安装失败」而无法定位原因。"""
@@ -12444,7 +12489,9 @@ def create_app(
                     return {
                         "success": False,
                         "data": {"node_id": local_node_id, "output": captured},
-                        "error": _manage_error("UNINSTALL_PLUGIN_FAILED", "插件卸载失败"),
+                        "error": _manage_error(
+                            "UNINSTALL_PLUGIN_FAILED", "插件卸载失败"
+                        ),
                     }
                 if rest.endswith("/upgrade"):
                     name = rest[: -len("/upgrade")].strip("/")
@@ -12642,7 +12689,6 @@ def create_app(
                 _mock_req.state.user_info, _required_perm
             )
             if _perm_resp:
-
                 return _perm_resp
 
         if normalized_method == "GET" and normalized_path == "/directories":
@@ -13190,7 +13236,9 @@ def create_app(
             # 旧版单张壁纸没有时间戳，排到最后
             ts = int(match.group(1)) if match.group(1) else 0
             entries.append((ts, path))
-        entries.sort(key=lambda item: (item[0], os.path.basename(item[1])), reverse=True)
+        entries.sort(
+            key=lambda item: (item[0], os.path.basename(item[1])), reverse=True
+        )
         return [path for _, path in entries]
 
     def _find_wallpaper_file() -> Optional[str]:
@@ -13540,9 +13588,7 @@ def create_app(
             }
 
     @app.post("/api/file-tree/watch", dependencies=[Depends(verify_token)])
-    async def file_tree_watch(
-        request: Request, body: Dict[str, Any]
-    ) -> Dict[str, Any]:
+    async def file_tree_watch(request: Request, body: Dict[str, Any]) -> Dict[str, Any]:
         """注册目录监听（前端展开目录时调用）。
 
         请求体：{"agent_id": str, "dir_path": str, "node_id": str(可选)}
@@ -13983,6 +14029,7 @@ def create_app(
         if forwarded is not None:
             return forwarded
         return await _handle_git_patch_request(payload)
+
     @app.post("/api/git/commit", dependencies=[Depends(verify_token)])
     async def git_commit(request: Request, body: Dict[str, Any]) -> Dict[str, Any]:
         """在指定 git 仓库目录执行 commit 工具（写操作）。
@@ -14196,13 +14243,15 @@ def create_app(
                 )
                 if daemon_session is not None:
                     try:
-                        resp = await daemon_capability_manager.send_node_terminal_request(
-                            daemon_session.get("session_id"),
-                            "terminal_attach",
-                            {"terminal_id": terminal_id},
-                            frontend_session_id=session_id,
-                            user_id=None,
-                            is_admin=True,
+                        resp = (
+                            await daemon_capability_manager.send_node_terminal_request(
+                                daemon_session.get("session_id"),
+                                "terminal_attach",
+                                {"terminal_id": terminal_id},
+                                frontend_session_id=session_id,
+                                user_id=None,
+                                is_admin=True,
+                            )
                         )
                         if resp.get("success"):
                             data = resp.get("data") or {}
@@ -14225,7 +14274,9 @@ def create_app(
                             "success": False,
                             "error": {
                                 "code": "NOT_FOUND",
-                                "message": str(resp.get("error") or "daemon 终端不存在"),
+                                "message": str(
+                                    resp.get("error") or "daemon 终端不存在"
+                                ),
                             },
                         }
                     except Exception as e:

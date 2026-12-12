@@ -73,7 +73,9 @@ def test_watch_requires_auth(client):
 def test_watch_missing_params(client):
     """缺少 agent_id 或 dir_path 时返回 INVALID_PARAMS。"""
     resp = client.post(
-        "/api/file-tree/watch", json={"agent_id": "", "dir_path": ""}, headers=_headers()
+        "/api/file-tree/watch",
+        json={"agent_id": "", "dir_path": ""},
+        headers=_headers(),
     )
     assert resp.status_code == 200
     body = resp.json()
@@ -225,3 +227,104 @@ def test_publish_without_router_is_noop(monkeypatch):
     """_router 为 None 时广播不抛异常。"""
     monkeypatch.setattr(gateway_app, "_router", None)
     gateway_app._publish_file_tree_change("a", "/tmp", [])
+
+
+# ----------------------------------------------------------------------
+# child 节点必须用 NodeConnectionManager 的监听管理器（跨节点回传 master）
+# ----------------------------------------------------------------------
+def test_child_node_uses_connection_manager_watcher(tmp_path):
+    """child 节点注册监听时必须走 conn_mgr 的管理器。
+
+    跨节点场景：master 把 /file-tree/watch 经 node_http_proxy 转发到 child，
+    child 用 app 的 dispatcher 处理。此时若用进程级单例（on_change 只广播给
+    本节点前端），变化永远不会回传 master，master 侧收不到 file_tree_change。
+    """
+    import asyncio
+    from jarvis.jarvis_web_gateway.node_config import build_node_runtime_config
+    from jarvis.jarvis_web_gateway.node_runtime import NodeRuntime
+
+    child_cfg = build_node_runtime_config(
+        node_mode="child",
+        node_id="worker-x",
+        master_url="wss://master.example",
+        node_secret="test-token-for-child-node",
+    )
+    child_runtime = NodeRuntime(child_cfg)
+
+    conn_mgr = MagicMock()
+    child_manager = MagicMock()
+    child_manager.watch.return_value = True
+    conn_mgr._get_file_tree_watch_manager.return_value = child_manager
+
+    result = asyncio.run(
+        gateway_app._handle_file_tree_watch_request(
+            {"action": "watch", "agent_id": "a1", "dir_path": str(tmp_path)},
+            node_runtime=child_runtime,
+            node_connection_manager=conn_mgr,
+        )
+    )
+
+    assert result == {"success": True, "data": {"watching": True}}
+    child_manager.watch.assert_called_once_with("a1", str(tmp_path))
+
+
+def test_child_node_unwatch_uses_connection_manager_watcher(tmp_path):
+    """child 节点注销监听同样走 conn_mgr 的管理器。"""
+    import asyncio
+    from jarvis.jarvis_web_gateway.node_config import build_node_runtime_config
+    from jarvis.jarvis_web_gateway.node_runtime import NodeRuntime
+
+    child_cfg = build_node_runtime_config(
+        node_mode="child",
+        node_id="worker-x",
+        master_url="wss://master.example",
+        node_secret="test-token-for-child-node",
+    )
+    child_runtime = NodeRuntime(child_cfg)
+
+    conn_mgr = MagicMock()
+    child_manager = MagicMock()
+    conn_mgr._get_file_tree_watch_manager.return_value = child_manager
+
+    result = asyncio.run(
+        gateway_app._handle_file_tree_watch_request(
+            {"action": "unwatch", "agent_id": "a1", "dir_path": str(tmp_path)},
+            node_runtime=child_runtime,
+            node_connection_manager=conn_mgr,
+        )
+    )
+
+    assert result == {"success": True, "data": {"watching": False}}
+    child_manager.unwatch.assert_called_once_with("a1", str(tmp_path))
+
+
+def test_master_node_does_not_use_connection_manager_watcher(tmp_path):
+    """master 节点仍用进程级单例，不误用 conn_mgr 的管理器。
+
+    master 的 conn_mgr 管理器回调是「回传 master」，在 master 本机用它会
+    绕一圈且语义错误，必须保持走单例。
+    """
+    import asyncio
+    from jarvis.jarvis_web_gateway.node_config import build_node_runtime_config
+    from jarvis.jarvis_web_gateway.node_runtime import NodeRuntime
+
+    master_runtime = NodeRuntime(build_node_runtime_config(node_mode="master"))
+    init_file_tree_watch_manager()
+    singleton = gateway_app.get_file_tree_watch_manager()
+    assert singleton is not None
+
+    conn_mgr = MagicMock()
+    try:
+        result = asyncio.run(
+            gateway_app._handle_file_tree_watch_request(
+                {"action": "watch", "agent_id": "a1", "dir_path": str(tmp_path)},
+                node_runtime=master_runtime,
+                node_connection_manager=conn_mgr,
+            )
+        )
+        assert result == {"success": True, "data": {"watching": True}}
+        assert singleton.is_watching("a1", str(tmp_path)) is True
+        conn_mgr._get_file_tree_watch_manager.assert_not_called()
+    finally:
+        singleton.unwatch("a1", str(tmp_path))
+        shutdown_file_tree_watch_manager()

@@ -135,7 +135,7 @@ useMessage({
 # 后端
 python3 -m pytest tests/jarvis_web_gateway/ \
   --ignore=tests/jarvis_web_gateway/test_browser_ext_capabilities_e2e.py
-# → 403 passed
+# → 409 passed
 
 # 前端
 cd src/jarvis/jarvis_service/frontend && npm run test:vitest
@@ -145,9 +145,11 @@ cd src/jarvis/jarvis_service/frontend && npm run test:vitest
 覆盖要点：
 
 - `test_file_tree_watcher.py`（17）：引用计数、防抖、忽略规则、OSError 降级、shutdown
-- `test_file_tree_watch_api.py`（10）：接口鉴权、参数校验、注册/注销、广播消息结构
+- `test_file_tree_watch_api.py`（13）：接口鉴权、参数校验、注册/注销、广播消息结构，
+  **child 节点必须用 `NodeConnectionManager` 的监听管理器、master 节点必须用进程级单例**
 - `test_node_file_tree_watch.py`（21）：子节点侧 watch/unwatch、变化回传、master 广播、断线清理
 - `test_file_tree_watch_node_route.py`（9）：**节点代理路径分发** + **按 Agent 归属节点路由**
+  （file-tree 相关 4 个文件合计 63 passed）
 - `useFileTree.test.js`：展开注册 / 折叠注销 / 重复展开不重复注册 / 不支持时静默降级 /
   推送只刷新对应目录 / 已折叠不刷新 / 连续推送合并 / 无 `node_id` 不发请求
 - `useMessage.test.js`：`file_tree_change` payload 透传 / 未注入不抛异常 / 回调异常不打断分发
@@ -212,6 +214,76 @@ master 重启后路由表需等子节点连上并完成 `AGENT_LIST_REQUEST` 重
 永远命中本地分支），但这也意味着**跨节点实时刷新目前需要前端传真实 `node_id` 才生效**，
 属于后续待补项（见 §7）。
 
+### 6.5 跨节点实测（worker-83，已通过）
+
+前置：worker-83 已升级到含本特性的版本（7.7.2）并重启，master 侧 `list_nodes`
+可见 `worker-83 online`。
+
+| 步骤 | 结果 |
+| --- | --- |
+| `POST /api/node/worker-83/file-tree/watch`（`dir_path=/tmp/ft_remote`） | 200，`{"success":true,"data":{"watching":true}}` |
+| 经 `POST /api/node/worker-83/file-write` 在 worker 上创建文件 | master 侧 WebSocket 收到 `file_tree_change`，`events` 含 `created` + `modified` |
+| 再次写入同一文件 | 收到 `file_tree_change`，`events` 含 `modified` |
+| 经 `POST /api/node/worker-83/file-delete` 删除文件 | 收到 `file_tree_change`，`events` 含 `deleted` |
+| `POST /api/node/worker-83/file-tree/unwatch` 后写文件 | **不再**收到推送（无泄漏） |
+
+实测脚本要点：WebSocket 用
+`ws://<master>/api/node/master/ws`，subprotocols 为
+`["jarvis-ws", "jarvis-token." + urlencode(token)]`；连上后先收到 `{"type":"ready"}`，
+随后才是业务消息。
+
+### 6.6 踩坑 4：child 节点误用进程级监听管理器（跨节点收不到推送的真因）
+
+这是跨节点实测失败**最隐蔽**的一个坑，值得单独记录。
+
+**现象**：master 侧 `POST /api/node/worker-83/file-tree/watch` 返回
+`{"success":true,"data":{"watching":true}}`，worker 上确实写入了文件，
+watchdog 也确实产生了 inotify 事件，但 master 侧 WebSocket **一条
+`file_tree_change` 都收不到**。
+
+**排查过程**（关键：不能只看"返回 true"就认为成功）：
+
+1. 在 worker 上单独跑脚本直接 new 一个 `FileTreeWatchManager` → 能收到事件，
+   说明 watchdog 与文件系统监听本身没问题。
+2. 在 worker 上单独跑脚本构造 `NodeConnectionManager` + `FakeWS`，调用
+   `_get_file_tree_watch_manager()` 并 watch → `FakeWS.sent` 里确实有
+   `node_file_tree_change`，说明 child 侧"监听 + 回传 master"链路代码也没问题。
+3. 给 worker 进程挂上文件日志（`sitecustomize` 注入 FileHandler，因为 child 的
+   stdout 是 socket，看不到日志），复现后看日志：worker **收到了**
+   `node_http_proxy_request`（`path='file-tree/watch'`，`normalized='/file-tree/watch'`
+   完全正确），但**没有任何 `[FILE_TREE_WATCH]` 日志**，且响应在 1~2ms 内返回。
+4. 结论：`_dispatch_node_http_request()` 命中了 `/file-tree/watch` 分支，但
+   `_handle_file_tree_watch_request()` 里取到的管理器**不是** conn_mgr 那个。
+
+**根因**：进程里存在**两个**监听管理器实例：
+
+- `init_file_tree_watch_manager(on_change=_publish_file_tree_change)` 在 `lifespan`
+  启动时创建的**进程级单例**，回调只把变化广播给**本节点自己的前端**；
+- `NodeConnectionManager._get_file_tree_watch_manager()` 惰性创建的**另一个实例**，
+  回调是 `_schedule_file_tree_change_push`，会把变化经 `NODE_FILE_TREE_CHANGE`
+  **回传 master**。
+
+原实现里本节点分支统一调 `get_file_tree_watch_manager()`（单例）。这在 master 上
+正确，但在 **child 上就是错的**：child 用单例监听，事件被广播给 child 自己的前端
+（而 child 上没有前端连着），master 永远收不到。同时因为 `manager.watch()` 本身
+成功返回 True，接口层返回 `watching:true`，形成"看起来成功、实际不通"的假象。
+
+**修复**（`app.py::_handle_file_tree_watch_request`）：本节点分支先判断
+`runtime.config.is_child`，child 节点优先取
+`conn_mgr._get_file_tree_watch_manager()`（带回传回调），取不到才降级到单例；
+master 节点保持走单例（master 的 conn_mgr 管理器回调语义是"回传 master"，
+在本机用它等于绕一圈且语义错误）。
+
+**回归测试**（`tests/jarvis_web_gateway/test_file_tree_watch_api.py`）：
+
+- `test_child_node_uses_connection_manager_watcher`
+- `test_child_node_unwatch_uses_connection_manager_watcher`
+- `test_master_node_does_not_use_connection_manager_watcher`
+
+> 教训：同一个能力存在多个实例（单例 vs. 带副作用的实例）时，"取哪个实例"必须
+> 按节点角色显式分支，不能靠"默认取单例"。而且**接口返回 true 不等于链路通**，
+> 跨节点特性必须端到端验证"变化是否真的到达对端"。
+
 ## 7. 已知限制
 
 1. **子节点断线重连后不会自动恢复监听**：master 侧监听状态是内存态，worker 重连后
@@ -219,10 +291,13 @@ master 重启后路由表需等子节点连上并完成 `AGENT_LIST_REQUEST` 重
 2. **监听为单层非递归**：展开 `a` 后 `a/b/c` 内变化不会触发 `a` 的刷新，
    因为 `a/b` 未展开、未注册监听。这与"用户当前可见内容"语义一致。
 3. **跨节点依赖子节点版本**：worker 节点必须运行包含 `file_tree_watcher.py` 的
-   代码版本，否则 `NODE_FILE_TREE_WATCH_REQUEST` 会返回 `INTERNAL_ERROR`，
-   前端退化为手动刷新（不报错）。实测环境 `worker-83` 仍为 7.7.0（无该文件），
-   `POST /api/node/worker-83/file-tree/watch` 返回 404 `unsupported node api path`，
-   需 `git pull` + 重启 `jarvis-child.service` 后重测。
-4. **前端尚未传真实 `node_id`**：见 §6.4，跨节点实时刷新需前端把 `node_id` 传成
+   代码版本，否则 `/file-tree/watch` 会返回 `unsupported node api path`（404），
+   前端退化为手动刷新（不报错）。实测环境 `worker-83` 已升级到 7.7.2 并验证通过；
+   `worker-94` 仍为 7.7.0，需 `git pull` + 重启后才会生效。
+4. **同一目录多次 watch 需配对 unwatch**：监听管理器按 `(agent_id, dir_path)` 做
+   引用计数。同一前端连接重复展开/折叠会成对增减，正常使用不会泄漏；但若前端
+   异常退出而未注销，计数会残留，需等节点断线重连清理。实测中"unwatch 后仍收到
+   推送"均可用此语义解释（多次 watch 只 unwatch 一次），清空计数后即停止推送。
+5. **前端尚未传真实 `node_id`**：见 §6.4，跨节点实时刷新需前端把 `node_id` 传成
    Agent 归属节点（或依赖 `agent_route_registry` 可用）才真正生效。
-5. **`agent_route_registry` 冷启动为空**：master 重启后短时间内按 Agent 路由会回退本地。
+6. **`agent_route_registry` 冷启动为空**：master 重启后短时间内按 Agent 路由会回退本地。
