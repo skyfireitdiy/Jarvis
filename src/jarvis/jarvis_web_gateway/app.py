@@ -2539,6 +2539,79 @@ def _resolve_agent_node_id(runtime: Any, agent_id: str) -> str:
     return str(getattr(route, "node_id", "") or "").strip()
 
 
+def _record_file_tree_subscription(
+    conn_mgr: Any,
+    node_id: str,
+    agent_id: str,
+    dir_path: str,
+    action: str,
+) -> None:
+    """登记/注销「前端在某个子节点上订阅的目录」。
+
+    child 断线时其进程内监听会被清理（避免 inotify 句柄泄漏），重连后若不重放，
+    前端必须重新展开目录才能恢复实时刷新。这里记录订阅意图，由
+    NodeConnectionManager 在 child 上线时重放 watch。
+
+    降级：登记失败只记日志，不影响 watch 本身的结果。
+    """
+    try:
+        subscriptions = getattr(conn_mgr, "_file_tree_watch_subscriptions", None)
+        if subscriptions is None:
+            return
+        key = (str(agent_id or ""), str(dir_path or ""))
+        node_key = str(node_id or "")
+        if not node_key or not key[0] or not key[1]:
+            return
+        if action == "watch":
+            subscriptions.setdefault(node_key, set()).add(key)
+        else:
+            node_subs = subscriptions.get(node_key)
+            if node_subs is not None:
+                node_subs.discard(key)
+                if not node_subs:
+                    subscriptions.pop(node_key, None)
+    except Exception as e:  # noqa: BLE001 - 登记失败不影响监听
+        logger.debug("[FILE_TREE_WATCH] record subscription failed: %r", e)
+
+
+def _record_file_tree_subscription_from_proxy(
+    conn_mgr: Any,
+    node_id: str,
+    path: str,
+    request_body: str,
+    response_body: str,
+) -> None:
+    """从节点 HTTP 代理流量中登记目录监听订阅。
+
+    前端统一经 ``/api/node/{node_id}/file-tree/watch`` 访问，该路径由节点 HTTP
+    代理转发到目标 child 执行（child 侧走「本地节点」分支），因此 master 侧
+    ``_handle_file_tree_watch_request`` 的远程分支不会被走到。重放 watch 由
+    master 发起，订阅表必须记在 master 侧，故在此补充登记。
+
+    降级：任何解析失败都静默忽略，绝不影响代理请求本身。
+    """
+    try:
+        normalized = str(path or "").strip("/")
+        if normalized not in ("file-tree/watch", "file-tree/unwatch"):
+            return
+        action = "watch" if normalized.endswith("/watch") else "unwatch"
+        req = json.loads(request_body) if request_body else {}
+        if not isinstance(req, dict):
+            return
+        resp = json.loads(response_body) if response_body else {}
+        if not isinstance(resp, dict) or not resp.get("success"):
+            return
+        _record_file_tree_subscription(
+            conn_mgr,
+            node_id,
+            str(req.get("agent_id") or ""),
+            str(req.get("dir_path") or ""),
+            action,
+        )
+    except Exception as e:  # noqa: BLE001 - 解析失败不影响代理
+        logger.debug("[FILE_TREE_WATCH] record subscription from proxy failed: %r", e)
+
+
 async def _handle_file_tree_watch_request(
     payload: Dict[str, Any],
     node_runtime: Any = None,
@@ -2654,6 +2727,11 @@ async def _handle_file_tree_watch_request(
                 resp_payload,
             )
             if resp_payload.get("success"):
+                # 登记/注销「前端订阅的目录」：child 断线会清理其进程内监听，
+                # 重连后由 NodeConnectionManager 按此表重放 watch，前端无需重新展开。
+                _record_file_tree_subscription(
+                    conn_mgr, target_node_id, agent_id, dir_path, action
+                )
                 return {
                     "success": True,
                     "data": {"watching": bool(resp_payload.get("watching"))},
@@ -6182,6 +6260,16 @@ def create_app(
             if "body" in payload:
                 logger.info(
                     f"[NODE HTTP PROXY] 请求成功: node_id={normalized_node_id}, path={path}, status_code={payload.get('status_code', 200)}"
+                )
+                # 目录实时监听：请求由远端 child 实际执行（child 走本地分支），
+                # 因此订阅意图必须在 master 侧（代理层）登记——重放 watch 的执行者
+                # 是 master，child 自己记的表 master 读不到。
+                _record_file_tree_subscription_from_proxy(
+                    node_connection_manager,
+                    normalized_node_id,
+                    str(path or ""),
+                    body,
+                    payload.get("body", ""),
                 )
                 return Response(
                     content=payload.get("body", ""),

@@ -140,6 +140,12 @@ class NodeConnectionManager:
         # child 侧「当前 master 连接」的 websocket。推送目录变化时优先用它，
         # 因为 _child_connection_provider 可能尚未注入或指向旧连接。
         self._child_ws: Optional[Any] = None
+        # master 侧：按节点登记「前端订阅的目录」，用于 child 断线重连后重放监听。
+        # 结构：node_id -> {(agent_id, dir_path)}。
+        # child 断线时其进程内监听会被清理（避免 inotify 句柄泄漏），重连后若不
+        # 重放，前端需重新展开目录才会恢复实时刷新——这里记录订阅意图，重连时
+        # 自动重新下发 watch，使前端无需感知节点抖动。
+        self._file_tree_watch_subscriptions: Dict[str, set] = {}
 
     def set_child_connection_provider(self, provider: Callable[[], Any]) -> None:
         """注入「获取 child 到 master 的连接」的 callable（仅 child 侧调用）。"""
@@ -282,6 +288,10 @@ class NodeConnectionManager:
 
         # 读循环启动后再触发路由重建，保证响应能被读循环投递
         rebuild_task = asyncio.create_task(_rebuild_agent_routes())
+        # child 断线时其进程内文件树监听已被清理（见下方断线分支），重连后必须
+        # 重放 watch，否则前端要重新展开目录才会恢复实时刷新。同样等读循环起来
+        # 再发请求，避免响应无人投递而空等 timeout。
+        asyncio.create_task(self._replay_file_tree_watches(node_id))
 
         try:
             while True:
@@ -1749,6 +1759,58 @@ class NodeConnectionManager:
         except Exception as e:  # noqa: BLE001 - 降级，不影响手动刷新
             logger.warning("[FILE_TREE_WATCH] child handle failed: %r", e)
             return _resp(False, False, "INTERNAL_ERROR")
+
+    async def _replay_file_tree_watches(self, node_id: str) -> None:
+        """child 上线/重连后重放该节点上前端已订阅的目录监听。
+
+        child 断线时其进程内监听会被清理，若不重放，前端必须重新展开目录才能
+        恢复实时刷新。订阅表由 master 侧 `_record_file_tree_subscription` 维护。
+
+        降级：重放失败（节点刚连上还不稳定、目录已删除等）只记日志，不影响
+        节点连接本身；前端仍可手动刷新。
+        """
+        subscriptions = getattr(self, "_file_tree_watch_subscriptions", None)
+        if not subscriptions:
+            return
+        pending = list(subscriptions.get(node_id) or ())
+        if not pending:
+            return
+        replayed = 0
+        for agent_id, dir_path in pending:
+            try:
+                response = await self.send_request_to_node(
+                    node_id,
+                    NODE_FILE_TREE_WATCH_REQUEST,
+                    {"action": "watch", "agent_id": agent_id, "dir_path": dir_path},
+                    timeout=10.0,
+                )
+                payload = (response or {}).get("payload") or {}
+                if payload.get("success") and payload.get("watching"):
+                    replayed += 1
+                else:
+                    logger.info(
+                        "[FILE_TREE_WATCH] replay skipped node=%s agent=%s dir=%s -> %s",
+                        node_id,
+                        agent_id,
+                        dir_path,
+                        payload,
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - 重放失败不影响连接
+                logger.warning(
+                    "[FILE_TREE_WATCH] replay failed node=%s agent=%s dir=%s error=%s",
+                    node_id,
+                    agent_id,
+                    dir_path,
+                    exc,
+                )
+        logger.info(
+            "[FILE_TREE_WATCH] replayed watches on connect node_id=%s replayed=%s total=%s",
+            node_id,
+            replayed,
+            len(pending),
+        )
 
     def _cleanup_file_tree_watches(self) -> None:
         """master 断线时清理本节点全部文件树监听，避免句柄泄漏。"""

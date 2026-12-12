@@ -380,3 +380,91 @@ def test_cleanup_swallows_shutdown_error():
     # 退出路径不得抛异常
     manager._cleanup_file_tree_watches()
     assert manager._file_tree_watch_manager is None
+
+# ----------------------------------------------------------------------
+# 断线重连后重放监听
+#
+# child 断线时其进程内监听会被清理（避免 inotify 句柄泄漏）。若不重放，
+# 前端必须重新展开目录才能恢复实时刷新——用户会看到"节点抖一下，实时刷新
+# 就失效了"。这里验证 master 侧能按订阅表自动重放。
+# ----------------------------------------------------------------------
+def test_subscriptions_registered_per_node():
+    manager = _make_manager()
+    manager._file_tree_watch_subscriptions.setdefault("worker-1", set()).add(
+        ("agent-1", "/data/proj")
+    )
+    assert ("agent-1", "/data/proj") in manager._file_tree_watch_subscriptions[
+        "worker-1"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_replay_file_tree_watches_resends_watch():
+    manager = _make_manager()
+    manager._file_tree_watch_subscriptions["worker-1"] = {
+        ("agent-1", "/data/proj"),
+        ("agent-2", "/data/other"),
+    }
+    sent = []
+
+    async def _fake_send(node_id, message_type, payload, timeout=None):
+        sent.append((node_id, message_type, payload))
+        return {"payload": {"success": True, "watching": True}}
+
+    manager.send_request_to_node = _fake_send
+    await manager._replay_file_tree_watches("worker-1")
+
+    assert len(sent) == 2
+    assert all(item[0] == "worker-1" for item in sent)
+    assert all(item[1] == NODE_FILE_TREE_WATCH_REQUEST for item in sent)
+    assert {item[2]["dir_path"] for item in sent} == {"/data/proj", "/data/other"}
+    assert all(item[2]["action"] == "watch" for item in sent)
+
+
+@pytest.mark.asyncio
+async def test_replay_file_tree_watches_skips_when_no_subscription():
+    manager = _make_manager()
+    sent = []
+
+    async def _fake_send(node_id, message_type, payload, timeout=None):
+        sent.append((node_id, message_type, payload))
+        return {"payload": {"success": True, "watching": True}}
+
+    manager.send_request_to_node = _fake_send
+    await manager._replay_file_tree_watches("worker-1")
+    # 无订阅时不应发起任何请求
+    assert sent == []
+
+
+@pytest.mark.asyncio
+async def test_replay_file_tree_watches_survives_failure():
+    manager = _make_manager()
+    manager._file_tree_watch_subscriptions["worker-1"] = {
+        ("agent-1", "/data/proj"),
+        ("agent-2", "/data/other"),
+    }
+    calls = []
+
+    async def _fake_send(node_id, message_type, payload, timeout=None):
+        calls.append(payload)
+        if payload["dir_path"] == "/data/proj":
+            raise RuntimeError("node unstable")
+        return {"payload": {"success": True, "watching": True}}
+
+    manager.send_request_to_node = _fake_send
+    # 单个目录失败不应中断其余目录的重放，也不应抛异常
+    await manager._replay_file_tree_watches("worker-1")
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_replay_file_tree_watches_tolerates_watching_false():
+    manager = _make_manager()
+    manager._file_tree_watch_subscriptions["worker-1"] = {("agent-1", "/gone")}
+
+    async def _fake_send(node_id, message_type, payload, timeout=None):
+        # 目录已被删除等情况：success=True 但 watching=False
+        return {"payload": {"success": True, "watching": False}}
+
+    manager.send_request_to_node = _fake_send
+    await manager._replay_file_tree_watches("worker-1")

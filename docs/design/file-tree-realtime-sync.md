@@ -135,7 +135,7 @@ useMessage({
 # 后端
 python3 -m pytest tests/jarvis_web_gateway/ \
   --ignore=tests/jarvis_web_gateway/test_browser_ext_capabilities_e2e.py
-# → 409 passed
+# → 419 passed
 
 # 前端
 cd src/jarvis/jarvis_service/frontend && npm run test:vitest
@@ -145,11 +145,13 @@ cd src/jarvis/jarvis_service/frontend && npm run test:vitest
 覆盖要点：
 
 - `test_file_tree_watcher.py`（17）：引用计数、防抖、忽略规则、OSError 降级、shutdown
-- `test_file_tree_watch_api.py`（13）：接口鉴权、参数校验、注册/注销、广播消息结构，
-  **child 节点必须用 `NodeConnectionManager` 的监听管理器、master 节点必须用进程级单例**
-- `test_node_file_tree_watch.py`（21）：子节点侧 watch/unwatch、变化回传、master 广播、断线清理
+- `test_file_tree_watch_api.py`（17）：接口鉴权、参数校验、注册/注销、广播消息结构，
+  **child 节点必须用 `NodeConnectionManager` 的监听管理器、master 节点必须用进程级单例**，
+  **订阅表登记（含节点代理路径补记）与降级**
+- `test_node_file_tree_watch.py`（26）：子节点侧 watch/unwatch、变化回传、master 广播、断线清理，
+  **断线重连后按订阅表重放 watch（含无订阅跳过、单条失败不中断）**
 - `test_file_tree_watch_node_route.py`（9）：**节点代理路径分发** + **按 Agent 归属节点路由**
-  （file-tree 相关 4 个文件合计 63 passed）
+  （file-tree 相关 4 个文件合计 73 passed）
 - `useFileTree.test.js`：展开注册 / 折叠注销 / 重复展开不重复注册 / 不支持时静默降级 /
   推送只刷新对应目录 / 已折叠不刷新 / 连续推送合并 / **请求打到 Agent 归属节点
   （URL 形如 `/api/node/<node_id>/file-tree/watch`，body 带 `node_id`）**
@@ -303,20 +305,79 @@ master 节点保持走单例（master 的 conn_mgr 管理器回调语义是"回�
 > 按节点角色显式分支，不能靠"默认取单例"。而且**接口返回 true 不等于链路通**，
 > 跨节点特性必须端到端验证"变化是否真的到达对端"。
 
+### 6.7 断线重连自动重放 watch
+
+**要解决的问题**：child 断线时其进程内监听会被清理（避免 inotify 句柄泄漏），
+重连后若不恢复，前端必须重新展开目录才能继续实时刷新——对用户表现为"目录树
+莫名其妙不刷新了"。
+
+**实现**：master 侧维护订阅表 `NodeConnectionManager._file_tree_watch_subscriptions`，
+结构为 `{node_id: {(agent_id, dir_path)}}`。child 每次上线（含重连）时，
+`handle_node_websocket` 在读循环启动后 `asyncio.create_task(_replay_file_tree_watches(node_id))`，
+逐条重发 `NODE_FILE_TREE_WATCH_REQUEST`。
+
+设计要点：
+
+- **必须在读循环启动之后发**：响应只能由读循环从 WebSocket 读出并投递到
+  `_pending_requests`，同步 await 会必然空等 timeout（与 §6.4 的
+  `AGENT_LIST_REQUEST` 同一坑）。
+- **单条失败不中断**：某个目录已被删除、或节点刚连上还不稳定时，只记日志并继续
+  重放其余目录，末尾汇总一条
+  `[FILE_TREE_WATCH] replayed watches on connect node_id=... replayed=N total=M`。
+- **降级**：重放任何异常都不影响节点连接本身，前端仍可手动刷新。
+- **订阅表在 master 侧登记**：见下方踩坑。
+
+#### 踩坑 5：订阅登记点选错，重放永远无事可做
+
+最初把 `_record_file_tree_subscription()` 放在 `_handle_file_tree_watch_request()`
+的**远程分支**（`not is_local`）里，单测全绿，但端到端**必然失败**。
+
+根因：前端请求 `/api/node/{node_id}/file-tree/watch` 先被**节点 HTTP 代理**
+（`app.py::node_http_proxy`）接住，转发到目标 child，child 用同一 dispatcher 处理时
+`target_node_id == local_node_id`，走的是**本地分支**——master 的远程分支根本不会执行，
+订阅表恒为空，重放时 `pending` 为空直接 return。
+
+修复：在代理层转发成功后补记订阅
+（`_record_file_tree_subscription_from_proxy()`，解析请求体拿 `agent_id`/`dir_path`，
+解析响应体确认 `success`）。之所以必须记在 master，是因为**重放的执行者是 master**，
+child 自己记的表 master 读不到。
+
+#### 端到端验证（worker-83，已通过）
+
+两阶段脚本：先 watch 并确认基线推送，再**从外部真的杀掉 worker 进程**，等它掉线→
+重新上线后写入文件，看是否**未重新 watch** 就收到推送。
+
+| 步骤 | 结果 |
+| --- | --- |
+| watch `/tmp/ft_replay`，写 `before3.txt` | 收到推送（基线正常） |
+| 在 worker-83 上 `kill -9` 全部 `jarvis-service run` 进程 | 节点掉线（`4) worker 掉线: True`） |
+| 守护脚本自动拉起，节点重新上线 | `5) worker 重新上线: True`，PID 由 3430543 变为 3518566 |
+| **不重新 watch**，直接写 `after3.txt` | 收到 `file_tree_change`，`events` 含 `modified` |
+
+```
+7) 重连后推送: {"agent_id":"probe","dir_path":"/tmp/ft_replay",
+                "events":[{"type":"modified","name":"after3.txt"}]}
+RESULT OK: 断线重连后监听自动恢复（未重新 watch）
+```
+
+> 教训：**"重连后仍收到推送"必须证明进程真的重启过**（比对 PID / 启动时间）。
+> 第一版脚本用 `os.system("pkill -f ...")` 杀进程，但那条命令在 master 上执行、
+> 杀不到 worker，worker 从头到尾没重启，监听一直存活——结论是假阳性。
+> 而且当时 master 进程加载的还是**旧代码**（不含重放逻辑），失败才是真实现象。
+> 跨节点 e2e 一定要同时确认三件事：**对端真的断了、对端真的重启了、本端跑的是新代码**。
+
 ## 7. 已知限制
 
-1. **子节点断线重连后不会自动恢复监听**：master 侧监听状态是内存态，worker 重连后
-   需要前端重新展开目录（或后续补一次重注册机制）才会重新监听。
-2. **监听为单层非递归**：展开 `a` 后 `a/b/c` 内变化不会触发 `a` 的刷新，
+1. **监听为单层非递归**：展开 `a` 后 `a/b/c` 内变化不会触发 `a` 的刷新，
    因为 `a/b` 未展开、未注册监听。这与"用户当前可见内容"语义一致。
-3. **跨节点依赖子节点版本**：worker 节点必须运行包含 `file_tree_watcher.py` 的
+2. **跨节点依赖子节点版本**：worker 节点必须运行包含 `file_tree_watcher.py` 的
    代码版本，否则 `/file-tree/watch` 会返回 `unsupported node api path`（404），
    前端退化为手动刷新（不报错）。实测环境 `worker-83` 已升级到 7.7.2 并验证通过；
    `worker-94` 仍为 7.7.0，需 `git pull` + 重启后才会生效。
-4. **同一目录多次 watch 需配对 unwatch**：监听管理器按 `(agent_id, dir_path)` 做
+3. **同一目录多次 watch 需配对 unwatch**：监听管理器按 `(agent_id, dir_path)` 做
    引用计数。同一前端连接重复展开/折叠会成对增减，正常使用不会泄漏；但若前端
    异常退出而未注销，计数会残留，需等节点断线重连清理。实测中"unwatch 后仍收到
    推送"均可用此语义解释（多次 watch 只 unwatch 一次），清空计数后即停止推送。
-5. **`agent_route_registry` 冷启动为空**：master 重启后短时间内按 Agent 路由会回退本地。
+4. **`agent_route_registry` 冷启动为空**：master 重启后短时间内按 Agent 路由会回退本地。
    前端现已显式传 `node_id`（见 §6.4），因此该窗口对目录树实时刷新不再有影响；
    但其他仅传 `agent_id` 的调用点仍可能受影响。

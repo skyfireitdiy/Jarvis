@@ -9,6 +9,7 @@
 - 监听器未初始化时的降级返回
 """
 
+import json
 import os
 
 os.environ["JARVIS_SKIP_INTERACTIVE_CONFIG"] = "1"
@@ -328,3 +329,96 @@ def test_master_node_does_not_use_connection_manager_watcher(tmp_path):
     finally:
         singleton.unwatch("a1", str(tmp_path))
         shutdown_file_tree_watch_manager()
+
+
+def test_record_file_tree_subscription_add_and_remove():
+    """master 侧订阅表：watch 登记、unwatch 注销，清空后移除节点键。"""
+    conn_mgr = MagicMock()
+    conn_mgr._file_tree_watch_subscriptions = {}
+
+    gateway_app._record_file_tree_subscription(
+        conn_mgr, "worker-1", "agent-1", "/data/proj", "watch"
+    )
+    assert conn_mgr._file_tree_watch_subscriptions["worker-1"] == {
+        ("agent-1", "/data/proj")
+    }
+
+    gateway_app._record_file_tree_subscription(
+        conn_mgr, "worker-1", "agent-1", "/data/proj", "unwatch"
+    )
+    # 最后一个订阅注销后，节点键应被移除，避免长期累积
+    assert "worker-1" not in conn_mgr._file_tree_watch_subscriptions
+
+
+def test_record_file_tree_subscription_is_idempotent():
+    """重复 watch 同一目录只保留一条（集合语义），避免重放时重复下发。"""
+    conn_mgr = MagicMock()
+    conn_mgr._file_tree_watch_subscriptions = {}
+    for _ in range(3):
+        gateway_app._record_file_tree_subscription(
+            conn_mgr, "worker-1", "agent-1", "/data/proj", "watch"
+        )
+    assert conn_mgr._file_tree_watch_subscriptions["worker-1"] == {
+        ("agent-1", "/data/proj")
+    }
+
+
+def test_record_file_tree_subscription_degrades_on_missing_attr():
+    """连接管理器没有订阅表属性时静默跳过，不影响 watch 结果。"""
+    conn_mgr = MagicMock(spec=[])
+    # 不应抛异常
+    gateway_app._record_file_tree_subscription(
+        conn_mgr, "worker-1", "agent-1", "/data/proj", "watch"
+    )
+
+
+def test_record_subscription_from_proxy_records_on_success():
+    """节点代理路径：远端 watch 成功时在 master 侧登记订阅。
+
+    前端走 /api/node/{node_id}/file-tree/watch，请求由代理转发到 child 执行，
+    master 的 _handle_file_tree_watch_request 远程分支不会被走到，因此必须在
+    代理层补记，否则重放时订阅表为空。
+    """
+    conn_mgr = MagicMock()
+    conn_mgr._file_tree_watch_subscriptions = {}
+
+    gateway_app._record_file_tree_subscription_from_proxy(
+        conn_mgr,
+        "worker-1",
+        "file-tree/watch",
+        json.dumps({"agent_id": "agent-1", "dir_path": "/data/proj"}),
+        json.dumps({"success": True, "data": {"watching": True}}),
+    )
+    assert conn_mgr._file_tree_watch_subscriptions["worker-1"] == {
+        ("agent-1", "/data/proj")
+    }
+
+    gateway_app._record_file_tree_subscription_from_proxy(
+        conn_mgr,
+        "worker-1",
+        "file-tree/unwatch",
+        json.dumps({"agent_id": "agent-1", "dir_path": "/data/proj"}),
+        json.dumps({"success": True, "data": {"watching": False}}),
+    )
+    assert "worker-1" not in conn_mgr._file_tree_watch_subscriptions
+
+
+def test_record_subscription_from_proxy_ignores_failure_and_other_paths():
+    """失败响应、非 file-tree 路径、非法 JSON 都不登记且不抛异常。"""
+    conn_mgr = MagicMock()
+    conn_mgr._file_tree_watch_subscriptions = {}
+    body = json.dumps({"agent_id": "agent-1", "dir_path": "/data/proj"})
+
+    # 业务失败：不登记
+    gateway_app._record_file_tree_subscription_from_proxy(
+        conn_mgr, "worker-1", "file-tree/watch", body, json.dumps({"success": False})
+    )
+    # 其他路径：不登记
+    gateway_app._record_file_tree_subscription_from_proxy(
+        conn_mgr, "worker-1", "file-stat", body, json.dumps({"success": True})
+    )
+    # 非法 JSON：静默忽略
+    gateway_app._record_file_tree_subscription_from_proxy(
+        conn_mgr, "worker-1", "file-tree/watch", "not-json", "{oops"
+    )
+    assert conn_mgr._file_tree_watch_subscriptions == {}
