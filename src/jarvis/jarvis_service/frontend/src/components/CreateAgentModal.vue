@@ -736,8 +736,8 @@ onUnmounted(() => {
   appearance: none;
   -webkit-appearance: none;
   flex: 0 0 auto;
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   margin: 0;
   border: 1.5px solid var(--color-border-subtle);
   border-radius: 50%;
@@ -761,8 +761,8 @@ onUnmounted(() => {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
   background: var(--color-accent);
   border-radius: 50%;
 }
