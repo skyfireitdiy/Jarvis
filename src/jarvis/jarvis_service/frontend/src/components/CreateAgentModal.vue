@@ -51,7 +51,11 @@
                   </li>
                 </ul>
               </div>
-              <button class="btn select-dir-btn" @click="$emit('selectDir')">选择目录</button>
+              <button class="select-dir-btn" type="button" title="选择目录" aria-label="选择目录" @click="$emit('selectDir')">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                </svg>
+              </button>
             </div>
           </div>
           <div class="form-group">
@@ -428,8 +432,8 @@ onUnmounted(() => {
 }
 
 .modal-overlay .modal.create-agent-modal {
-  max-width: min(64vw, 1180px) !important;
-  width: min(64vw, 1180px);
+  max-width: min(80vw, 1440px) !important;
+  width: min(80vw, 1440px);
   max-height: calc(var(--app-height, 100vh) - 40px);
   overflow-y: auto;
 }
@@ -450,9 +454,34 @@ onUnmounted(() => {
 /* 第一行：节点 / 工作目录 / 模型组 / Agent 类型 横排（工作目录更宽） */
 .create-agent-modal .create-agent-top-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1.2fr) minmax(0, 1.1fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1.15fr) minmax(0, 1.2fr);
+  gap: 14px;
   align-items: start;
+}
+
+/* 行内表单项：标签在左、控件在右，同一行 */
+.create-agent-modal .create-agent-top-row > .form-group,
+.create-agent-modal .create-agent-bottom-row > .form-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.create-agent-modal .create-agent-top-row > .form-group > label,
+.create-agent-modal .create-agent-bottom-row > .form-group > label {
+  flex: 0 0 auto;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.create-agent-modal .create-agent-top-row > .form-group > .form-control,
+.create-agent-modal .create-agent-top-row > .form-group > .input-with-button,
+.create-agent-modal .create-agent-bottom-row > .form-group > .form-control {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
 }
 
 /* 底部行：其余选项一行排开（名称/代理节点更宽，开关紧凑） */
@@ -801,18 +830,24 @@ onUnmounted(() => {
 }
 
 .select-dir-btn {
-  padding: 7px 12px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+  align-self: stretch;
   background: var(--color-bg-tertiary);
-  color: var(--color-text-primary);
-  border: none;
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--tile-radius-xs);
-  font-size: 13px;
   cursor: pointer;
-  white-space: nowrap;
+  transition: all 0.2s ease;
 }
 
 .select-dir-btn:hover {
-  background: var(--color-bg-tertiary);
+  color: var(--color-accent);
+  border-color: var(--color-accent);
 }
 
 /* Toggle 开关样式 */
