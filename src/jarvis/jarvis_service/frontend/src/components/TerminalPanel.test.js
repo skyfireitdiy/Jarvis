@@ -129,3 +129,92 @@ describe("TerminalPanel 恢复会话渲染", () => {
     expect(emitted.length).toBe(1);
   });
 });
+
+describe("TerminalPanel 分屏模式（pinnedTerminalId）", () => {
+  test("pinnedTerminalId 命中时只渲染该终端的 host，且不显示标签栏", () => {
+    const wrapper = mountPanel({ 
+      sessions: [session("t1"), session("t2")],
+      activeId: "t1",
+      pinnedTerminalId: "t2", pinned: true });
+    // 分屏模式不显示标签栏
+    expect(wrapper.findAll(".terminal-tab").length).toBe(0);
+    // 只渲染一个 host，且绑定的是 pinned 的 t2（而非 activeId 的 t1）
+    expect(wrapper.findAll(".terminal-host").length).toBe(1);
+    const ids = wrapper.emitted("setHostRef").map((e) => e[0]);
+    expect(ids).toContain("t2");
+    expect(ids).not.toContain("t1");
+  });
+
+  test("pinnedTerminalId 未命中会话时显示断开提示，不渲染 host", () => {
+    const wrapper = mountPanel({ 
+      sessions: [session("t1")],
+      activeId: "t1",
+      pinnedTerminalId: "gone", pinned: true });
+    expect(wrapper.findAll(".terminal-host").length).toBe(0);
+    expect(wrapper.find(".terminal-empty").text()).toContain("终端已断开");
+    // 不会回退渲染 activeId 的终端（避免分屏 pane 显示错误终端）
+    const emitted = wrapper.emitted("setHostRef");
+    expect(emitted).toBeUndefined();
+  });
+
+  test("pinned 但 pinnedTerminalId 为空时显示创建中提示，绝不回退渲染 activeSession（卡死根因回归）", () => {
+    // 分屏 pane 刚分割、terminal_created 尚未回包时 terminalId 为 null。
+    // 若此时回退到标签页模式渲染全局 activeSession，多个未绑定 pane 会争抢同一 hostEl，
+    // 触发 "Maximum recursive updates exceeded" 卡死页面。
+    const wrapper = mountPanel({
+      sessions: [session("t1")],
+      activeId: "t1",
+      pinnedTerminalId: null,
+      pinned: true,
+    });
+    expect(wrapper.findAll(".terminal-tab").length).toBe(0);
+    expect(wrapper.findAll(".terminal-host").length).toBe(0);
+    expect(wrapper.emitted("setHostRef")).toBeUndefined();
+    expect(wrapper.find(".terminal-empty").text()).toContain("正在创建终端");
+  });
+  test("无 pinnedTerminalId 时保持标签页行为（单面板零回归）", () => {
+    const wrapper = mountPanel({
+      sessions: [session("t1"), session("t2")],
+      activeId: "t1",
+    });
+    // 标签栏正常渲染
+    expect(wrapper.findAll(".terminal-tab").length).toBe(2);
+    // 只渲染激活终端 t1 的 host
+    expect(wrapper.findAll(".terminal-host").length).toBe(1);
+    const ids = wrapper.emitted("setHostRef").map((e) => e[0]);
+    expect(ids).toContain("t1");
+    expect(ids).not.toContain("t2");
+  });
+
+  test("多个分屏 pane 各绑定不同终端时互不影响", () => {
+    const sessions = [session("t1"), session("t2")];
+    const w1 = mountPanel({  sessions, activeId: "t1", pinnedTerminalId: "t1", pinned: true });
+    const w2 = mountPanel({  sessions, activeId: "t1", pinnedTerminalId: "t2", pinned: true });
+    expect(w1.emitted("setHostRef").map((e) => e[0])).toContain("t1");
+    expect(w2.emitted("setHostRef").map((e) => e[0])).toContain("t2");
+    // 两个 pane 的 host 元素是不同 DOM 节点
+    const el1 = w1.emitted("setHostRef")[0][1];
+    const el2 = w2.emitted("setHostRef")[0][1];
+    expect(el1).not.toBe(el2);
+  });
+
+  test("分屏模式隐藏「关闭面板」按钮（关闭语义交给 pane 头部）", () => {
+    const pinned = mountPanel({  sessions: [session("t1")], activeId: "t1", pinnedTerminalId: "t1", pinned: true });
+    const titles = pinned.findAll(".terminal-create-btn").map((b) => b.attributes("title"));
+    expect(titles).not.toContain("关闭面板");
+    // 单面板模式仍保留「关闭面板」
+    const single = mountPanel({ sessions: [session("t1")], activeId: "t1" });
+    const singleTitles = single.findAll(".terminal-create-btn").map((b) => b.attributes("title"));
+    expect(singleTitles).toContain("关闭面板");
+  });
+
+  test("pinnedMissing 暴露：绑定终端存在为 false，不存在为 true", () => {
+    const ok = mountPanel({  sessions: [session("t1")], activeId: "t1", pinnedTerminalId: "t1", pinned: true });
+    expect(ok.vm.pinnedMissing).toBe(false);
+    const gone = mountPanel({  sessions: [session("t1")], activeId: "t1", pinnedTerminalId: "gone", pinned: true });
+    expect(gone.vm.pinnedMissing).toBe(true);
+    // 单面板模式（无 pinned）不算「缺失」，避免误触发自动补建
+    const single = mountPanel({ sessions: [session("t1")], activeId: "t1" });
+    expect(single.vm.pinnedMissing).toBe(false);
+  });
+});

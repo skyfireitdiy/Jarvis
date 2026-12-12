@@ -100,6 +100,8 @@ export function useMessage({
   attachTerminalSession,
   closeTerminal,
   closePaneForTerminal,
+  // 分屏终端：terminal_created 回包时消费「等待绑定到 pane」的创建请求
+  consumePendingTerminalPaneBinding,
   finalizeStaleExecutionTerminals,
   connectErrorMessageGetter,
   ensureAgentEditorPane,
@@ -553,6 +555,12 @@ function handleMessage(message, agentId = null) {
       // 仅当本设备发起了终端创建时才自动切换，避免他端共享的终端打断本设备工作流
       if (terminalCreationTracker.shouldSwitch()) {
         activeTerminalId.value = terminalId
+      }
+      // 分屏终端：若存在「等待绑定到某个 pane」的创建请求，把新终端绑定到该 pane
+      // （分割终端 pane 时登记），并把它设为激活终端。
+      if (typeof consumePendingTerminalPaneBinding === 'function') {
+        const bound = consumePendingTerminalPaneBinding(terminalId)
+        if (bound) activeTerminalId.value = terminalId
       }
       // 初始化终端
       nextTick(() => {

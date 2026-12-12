@@ -165,7 +165,7 @@
             :dropTarget="paneDropTarget"
             :tabDragActive="!!tabDragInfo"
             @activate="activateWorkspacePane"
-            @split="splitWorkspacePane"
+            @split="splitTerminalPane"
             @close="closeWorkspacePane"
             @maximize="toggleMaximizeWorkspacePane"
             @collapse="togglePaneCollapse"
@@ -351,7 +351,9 @@
                   </div>
                 </template>
                 <template v-else-if="pane.view === 'terminal'">
-                  <!-- terminal leaf：复用编辑器主区域 terminal 的完整接线（host 单例，至多一个 pane 承载） -->
+                  <!-- terminal leaf：分屏终端（多实例）。每个 terminal pane 通过 pane.terminalId
+                       绑定各自的终端会话，TerminalPanel 以 pinnedTerminalId 只渲染该终端。
+                       分割/关闭等操作由 pane 头部统一提供（与其它视图一致）。 -->
                   <div class="workspace-pane-embed-wrap" @mousedown="activateWorkspacePane(pane.id)">
                     <TerminalPanel
                       :visible="true"
@@ -363,13 +365,15 @@
                       :socket="socket"
                       :sessions="terminalSessions"
                       :activeId="activeTerminalId"
+                      :pinnedTerminalId="pane.terminalId || null"
+                      :pinned="true"
                       :resizeDirections="[]"
                       :formatNodeLabel="formatNodeOptionLabel"
                       :embedded="true"
                       @focus="focusWindow"
                       @startMove="startTerminalPanelMove"
                       @update:selectedNodeId="selectedTerminalNodeId = $event"
-                      @createTerminal="createTerminalForSelectedNode"
+                      @createTerminal="ensureTerminalForPane(pane, selectedTerminalNodeId)"
                       @syncTerminals="restoreTerminalSessions"
                       @close="setActivePaneView('file')"
                       @switch="switchTerminal"
@@ -8235,6 +8239,11 @@ const {
   createTerminalForSelectedNode,
   createTerminalForNode,
   createTerminalForAgent,
+  // 分屏终端：分割出新 terminal pane 时创建终端并绑定到该 pane
+  requestTerminalForPane,
+  consumePendingTerminalPaneBinding,
+  cancelTerminalPaneBinding,
+  createTerminalForPane,
   closeTerminal,
   saveTerminalPanelRect,
   terminalPanelInteraction,
@@ -8381,6 +8390,8 @@ const {
   closeTerminal,
   closePaneForTerminal,
   finalizeStaleExecutionTerminals,
+  // 分屏终端：terminal_created 回包时把新终端绑定到发起创建的 pane（分割即新建）
+  consumePendingTerminalPaneBinding,
   connectErrorMessageGetter: () => connectErrorMessage,
   ensureAgentEditorPane,
   editorModels,
@@ -9050,7 +9061,9 @@ function handleGlobalKeydown(event) {
   if (isModifierPressed && !event.altKey && !event.shiftKey && event.code === 'Backslash') {
     if (showWorkspacePanel.value && windowWidth.value > 768) {
       event.preventDefault()
-      splitWorkspacePane(activePaneId.value, 'row')
+      // 走 splitTerminalPane：激活 pane 是 terminal 时为新 pane 自动建终端，
+      // 其它视图行为与 splitWorkspacePane 完全一致（新 pane 为中性空区域）。
+      splitTerminalPane(activePaneId.value, 'row')
       return
     }
   }
@@ -9059,7 +9072,7 @@ function handleGlobalKeydown(event) {
       (event.code === 'Minus' || event.code === 'NumpadSubtract')) {
     if (showWorkspacePanel.value && windowWidth.value > 768) {
       event.preventDefault()
-      splitWorkspacePane(activePaneId.value, 'column')
+      splitTerminalPane(activePaneId.value, 'column')
       return
     }
   }
@@ -9251,6 +9264,114 @@ const openWorkspaceAgentList = () => {
   }
   setWorkspaceSidebarView('agents')
 }
+
+// ===== 分屏终端（多实例）=====
+// 每个 terminal pane 通过 leaf.terminalId 绑定一个独立终端会话，TerminalPanel 以
+// pinnedTerminalId 只渲染该终端。分割终端 pane 时自动为新 pane 新建一个终端，
+// 因此这里在分割后立即把新 leaf 设为 terminal 视图并登记「创建完成 → 写入 terminalId」的绑定。
+
+// 为指定 terminal pane 新建终端并登记绑定：terminal_created 回包后由 useMessage 消费，
+// 回调把新 terminal_id 写入该 pane 的 leaf.terminalId（pane 已关闭/已改视图则忽略）。
+// pendingTerminalPaneIds 记录「已登记、尚未兑现」的 pane，供 pane 树 watch 在 pane 消失时撤销绑定。
+const pendingTerminalPaneIds = new Set()
+function ensureTerminalForPane(pane, nodeId) {
+  if (!pane || pane.type !== 'leaf') return false
+  const paneId = pane.id
+  const registered = requestTerminalForPane(paneId, (terminalId) => {
+    pendingTerminalPaneIds.delete(paneId)
+    // 回调可能在 pane 被关闭 / 切走后才到达：此时按 id 重新定位，找不到就丢弃
+    const target = findWorkspacePaneById(workspacePaneTree.value, paneId)
+    if (!target || target.view !== 'terminal') return
+    target.terminalId = terminalId
+    activeTerminalId.value = terminalId
+    persistWorkspacePaneLayout()
+  })
+  if (!registered) return false
+  pendingTerminalPaneIds.add(paneId)
+  const ok = createTerminalForPane(paneId, nodeId)
+  // 创建请求没发出去（无 socket）：useTerminal 已撤销绑定，这里同步清掉登记
+  if (!ok) pendingTerminalPaneIds.delete(paneId)
+  return ok
+}
+
+// 分割指定的 terminal pane（pane 头部的分割按钮 / 快捷键路由到此处）：
+// 1) 沿用通用分割（新 leaf 为 empty，保证结构/持久化逻辑单一来源）；
+// 2) 把新 leaf 设为 terminal 视图；
+// 3) 为新 pane 新建终端并登记绑定。
+// 非 terminal pane 的分割行为完全不变（新 pane 仍为中性空区域）。
+function splitTerminalPane(paneId, direction) {
+  const target = findWorkspacePaneById(workspacePaneTree.value, paneId)
+  const isTerminal = target && target.type === 'leaf' && target.view === 'terminal'
+  splitWorkspacePane(paneId, direction)
+  if (!isTerminal) return
+  // splitWorkspacePane 失败（移动端 / pane 不存在）时不会产生新 leaf，此时 activePane 仍是原 pane
+  const newPane = activePane.value
+  if (!newPane || newPane.id === paneId) return
+  newPane.view = 'terminal'
+  newPane.terminalId = null
+  persistWorkspacePaneLayout()
+  const nodeId = terminalSessions.value.find(t => t.terminal_id === target.terminalId)?.node_id
+    || selectedTerminalNodeId.value
+  ensureTerminalForPane(newPane, nodeId)
+}
+
+// terminal pane 的终端会话已不存在（刷新后未恢复 / 进程已死 / 绑定失效）时自动补建一个，
+// 避免 pane 永久停在「终端已断开」。按 paneId 去重，同一 pane 只补建一次，
+// 失败（无 socket 等）后不再重试，防止请求风暴。
+const terminalPaneAutoCreateTried = new Set()
+watch(
+  terminalSessions,
+  (list) => {
+    const walk = (node) => {
+      if (!node) return
+      if (node.type !== 'leaf') {
+        ;(node.children || []).forEach(walk)
+        return
+      }
+      if (node.view !== 'terminal') return
+      // 已绑定且会话存在：清掉补建标记（该 pane 状态健康）
+      if (node.terminalId && (list || []).some(t => t.terminal_id === node.terminalId)) {
+        terminalPaneAutoCreateTried.delete(node.id)
+        return
+      }
+      // 未绑定终端（terminalId 为空）也补建：刷新后恢复的 terminal pane 只持久化了
+      // 「本 pane 自己的 terminalId」，若为空说明该 pane 的终端从未成功绑定（如刚分割就刷新），
+      // 此时必须重建，否则 pane 会永久停在「正在创建终端…」。
+      if (terminalPaneAutoCreateTried.has(node.id)) return
+      terminalPaneAutoCreateTried.add(node.id)
+      ensureTerminalForPane(node, selectedTerminalNodeId.value)
+    }
+    walk(workspacePaneTree.value)
+  },
+  { deep: false }
+)
+
+// pane 被关闭 / 改为其它视图时，撤销它尚未兑现的终端绑定请求并清掉补建标记，
+// 避免 terminal_created 回包把新终端绑到一个已不存在的 pane 上（或残留标记导致永久不补建）。
+watch(
+  workspacePaneTree,
+  () => {
+    const aliveIds = new Set()
+    const walk = (node) => {
+      if (!node) return
+      if (node.type === 'leaf') {
+        aliveIds.add(node.id)
+        return
+      }
+      ;(node.children || []).forEach(walk)
+    }
+    walk(workspacePaneTree.value)
+    for (const paneId of Array.from(terminalPaneAutoCreateTried)) {
+      if (!aliveIds.has(paneId)) terminalPaneAutoCreateTried.delete(paneId)
+    }
+    for (const paneId of Array.from(pendingTerminalPaneIds)) {
+      if (aliveIds.has(paneId)) continue
+      pendingTerminalPaneIds.delete(paneId)
+      cancelTerminalPaneBinding(paneId)
+    }
+  },
+  { deep: true }
+)
 
 // 在工作区打开插件 pane（pane_views 扩展点，view 形如 plugin-pane:<id>）。
 // 确保工作区面板已打开，再交给 ensurePaneForView 定位承载 pane

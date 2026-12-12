@@ -429,14 +429,75 @@ describe('useWorkspacePane', () => {
     expect(pane.agentId).toBe('agent-1')
   })
 
-  it('ensurePaneForView：chat/terminal host 单例复用', () => {
+  it('ensurePaneForView：chat host 单例复用', () => {
     const { api } = makeHarness()
+    const id1 = api.ensurePaneForView('chat')
+    expect(id1).toBeTruthy()
+    // 再次打开 chat：复用同一 pane，不新增
+    const id2 = api.ensurePaneForView('chat')
+    expect(id2).toBe(id1)
+    expect(api.workspacePaneCount.value).toBe(1)
+  })
+
+  it('ensurePaneForView：terminal 复用已有终端 pane（不分割，避免新建终端时无限分割）', () => {
+    const { api } = makeHarness()
+    // 首次打开 terminal：当前区域为空 → 原地承载
     const id1 = api.ensurePaneForView('terminal')
     expect(id1).toBeTruthy()
-    // 再次打开 terminal：复用同一 pane，不新增
+    expect(api.workspacePaneCount.value).toBe(1)
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, id1).view).toBe('terminal')
+    // 再次打开 terminal：复用已有 pane（标签页模式），不得分割出新 pane。
+    // 这是「新建终端」的必经路径（createTerminal* → showWorkspaceHostView('terminal')
+    // → ensurePaneForView('terminal')），若在此分割会导致每建一个终端多切一个 pane。
     const id2 = api.ensurePaneForView('terminal')
     expect(id2).toBe(id1)
     expect(api.workspacePaneCount.value).toBe(1)
+    // 第三次同样复用
+    const id3 = api.ensurePaneForView('terminal')
+    expect(id3).toBe(id1)
+    expect(api.workspacePaneCount.value).toBe(1)
+  })
+
+  it('setActivePaneViewForPane：terminal 不再清除其它 terminal pane', () => {
+    const { api } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.setActivePaneViewForPane(api.workspacePaneTree.value, 'terminal')
+    // 分割出第二个 pane 并也设为 terminal
+    api.splitWorkspacePane(rootId, 'row')
+    const secondId = api.activePaneId.value
+    api.setActivePaneViewForPane(api.findWorkspacePaneById(api.workspacePaneTree.value, secondId), 'terminal')
+    // 两个 terminal pane 并存，互不清除
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, rootId).view).toBe('terminal')
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, secondId).view).toBe('terminal')
+    expect(api.workspacePaneCount.value).toBe(2)
+  })
+
+  it('setActivePaneViewForPane：chat 仍保持 host 单例（会清除其它 chat pane）', () => {
+    const { api } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.setActivePaneViewForPane(api.workspacePaneTree.value, 'chat')
+    api.splitWorkspacePane(rootId, 'row')
+    const secondId = api.activePaneId.value
+    api.setActivePaneViewForPane(api.findWorkspacePaneById(api.workspacePaneTree.value, secondId), 'chat')
+    // 原 chat pane 被降级为 empty（host 单例约束保留）
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, rootId).view).toBe('empty')
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, secondId).view).toBe('chat')
+  })
+
+  it('canSplitWorkspacePane：已分割时仅激活 pane 为 terminal 才允许继续切分', () => {
+    const { api } = makeHarness()
+    // 未分割：file 视图可切分
+    expect(api.canSplitWorkspacePane.value).toBe(true)
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    // 已分割且激活 pane 为 empty（新分割出的空 leaf）→ 不允许再切分（旧行为）
+    expect(api.canSplitWorkspacePane.value).toBe(false)
+    // 把激活 pane 设为 terminal → 允许继续切分（分屏终端）
+    api.setActivePaneViewForPane(api.activePane.value, 'terminal')
+    expect(api.canSplitWorkspacePane.value).toBe(true)
+    // 切回 file → 又不允许
+    api.setActivePaneViewForPane(api.activePane.value, 'file')
+    expect(api.canSplitWorkspacePane.value).toBe(false)
   })
 
   it('ensurePaneForView：plugin-pane 视图 host 单例复用', () => {
@@ -728,6 +789,83 @@ describe('useWorkspacePane', () => {
     const pluginPane = api.findWorkspacePaneByView('plugin-pane:p1')
     expect(pluginPane).toBeTruthy()
     expect(pluginPane.view).toBe('plugin-pane:p1')
+  })
+
+  it('restoreWorkspacePaneLayout：多个 terminal pane 视为合法（分屏终端）', () => {
+    localStorage.setItem('jarvis_workspace_pane_layout', JSON.stringify({
+      version: 3,
+      activePaneId: 'pane-2',
+      tree: {
+        type: 'split', direction: 'row', ratio: 0.5,
+        children: [
+          { type: 'leaf', id: 'pane-1', view: 'terminal', content: { terminalId: 'term-1' } },
+          { type: 'leaf', id: 'pane-2', view: 'terminal', content: { terminalId: 'term-2' } },
+        ],
+      },
+    }))
+    const { api } = makeHarness()
+    api.restoreWorkspacePaneLayout()
+    // 两个 terminal leaf 合法，不回退默认单 leaf
+    expect(api.workspacePaneCount.value).toBe(2)
+    expect(api.workspacePaneTree.value.type).toBe('split')
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, 'pane-1').view).toBe('terminal')
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, 'pane-2').view).toBe('terminal')
+  })
+
+  it('restoreWorkspacePaneLayout：多个 chat pane 仍视为非法回退（chat host 单例保留）', () => {
+    localStorage.setItem('jarvis_workspace_pane_layout', JSON.stringify({
+      version: 3,
+      activePaneId: 'pane-1',
+      tree: {
+        type: 'split', direction: 'row', ratio: 0.5,
+        children: [
+          { type: 'leaf', id: 'pane-1', view: 'chat' },
+          { type: 'leaf', id: 'pane-2', view: 'chat' },
+        ],
+      },
+    }))
+    const { api } = makeHarness()
+    api.restoreWorkspacePaneLayout()
+    // 两个 chat leaf 违反单例 → 回退默认单 leaf
+    expect(api.workspacePaneCount.value).toBe(1)
+  })
+
+  it('terminalId 持久化与恢复往返一致（多 terminal pane）', () => {
+    const { api } = makeHarness()
+    // 构造两个 terminal pane，各自绑定不同 terminalId
+    const rootId = api.workspacePaneTree.value.id
+    api.setActivePaneViewForPane(api.workspacePaneTree.value, 'terminal')
+    api.workspacePaneTree.value.terminalId = 'term-1'
+    api.splitWorkspacePane(rootId, 'row')
+    const secondId = api.activePaneId.value
+    api.setActivePaneViewForPane(api.findWorkspacePaneById(api.workspacePaneTree.value, secondId), 'terminal')
+    api.findWorkspacePaneById(api.workspacePaneTree.value, secondId).terminalId = 'term-2'
+    api.persistWorkspacePaneLayout()
+    // 持久化内容应包含两个不同的 terminalId
+    const raw = localStorage.getItem('jarvis_workspace_pane_layout')
+    expect(raw).toBeTruthy()
+    const payload = JSON.parse(raw)
+    const leafContents = []
+    const walk = (n) => {
+      if (!n) return
+      if (n.type === 'leaf') { leafContents.push(n.content); return }
+      ;(n.children || []).forEach(walk)
+    }
+    walk(payload.tree)
+    const ids = leafContents.filter(c => c && c.terminalId).map(c => c.terminalId).sort()
+    expect(ids).toEqual(['term-1', 'term-2'])
+    // 恢复到新 harness：两个 terminal pane 与各自 terminalId 一致
+    const { api: api2 } = makeHarness()
+    api2.restoreWorkspacePaneLayout()
+    expect(api2.workspacePaneCount.value).toBe(2)
+    const restored = []
+    const walk2 = (n) => {
+      if (!n) return
+      if (n.type === 'leaf') { restored.push(n.content?.terminalId || null); return }
+      ;(n.children || []).forEach(walk2)
+    }
+    walk2(api2.workspacePaneTree.value)
+    expect(restored.filter(Boolean).sort()).toEqual(['term-1', 'term-2'])
   })
 
   it('restoreWorkspacePaneLayout：重复 plugin-pane 同 id 视为非法回退', () => {

@@ -396,7 +396,10 @@ const workspaceMainView = computed(() => {
 // 布局模型：树形节点
 //   split: { type:'split', direction:'row'|'column', ratio:number, children:[node, node] }
 //   leaf : { type:'leaf', id:string, view:'file'|'session'|'chat'|'terminal'|'diff', sessionPanelId:string|null, diff?:object }
-// 阶段3 起 chat / terminal 也可作为 leaf 的 view（host 单例：同一时刻只允许一个 pane 承载）。
+// 阶段3 起 chat / terminal 也可作为 leaf 的 view。
+// chat 为 host 单例（同一时刻只允许一个 pane 承载）；
+// terminal 支持多实例（分屏终端）：每个 terminal leaf 通过 leaf.terminalId 绑定各自的终端会话，
+// 允许多个 terminal pane 并存，各自独立渲染 xterm 实例。
 // diff 作为 leaf 的 view：每个 diff pane 一个独立 Monaco DiffEditor 实例（可多实例，无 host 单例约束），
 // diff 数据（commitHash/filePath 等）挂在 leaf.diff 上，不参与持久化（刷新后降级为 file）。
 const EDITOR_PANE_MIN_RATIO = 0.15
@@ -451,13 +454,19 @@ const visibleWorkspacePaneCount = computed(() => {
   walk(workspacePaneTree.value)
   return count
 })
-// 是否显示「分屏」按钮：未分割时，文件视图与会话/聊天/终端视图都允许切分
+// 是否显示「分屏」按钮：文件视图与会话/聊天/终端视图都允许切分
 // （切分时会把当前主视图固化到原 pane，新 pane 为文件，见 splitWorkspacePane；
-//  chat/terminal 是 host 单例，新 pane 一律为 file，不会出现两个 pane 争抢同一 host）。
+//  chat 是 host 单例，新 pane 一律为 file，不会出现两个 pane 争抢同一 host；
+//  terminal 已支持多实例，可在已分割的终端 pane 上继续切分出新的终端 pane）。
 const canSplitWorkspacePane = computed(() => {
   // 移动端不支持分割（分割条拖拽与多 pane 布局在窄屏不可用），隐藏分屏按钮
   if (windowWidth.value <= 768) return false
-  if (workspacePaneCount.value > 1) return false
+  // 已分割时：仅「当前激活 pane 是终端」允许继续切分（分屏终端可无限嵌套分割）；
+  // 其它视图沿用「仅未分割时可切分」的旧行为。
+  // 注意：不能用 workspaceMainView（已分割时恒为 'file'），必须看激活 pane 的 view。
+  if (workspacePaneCount.value > 1) {
+    return activePane.value?.view === 'terminal'
+  }
   return ['file', 'session', 'chat', 'terminal'].includes(workspaceMainView.value)
 })
 const activePane = computed(() => findWorkspacePaneById(workspacePaneTree.value, activePaneId.value))
@@ -1307,8 +1316,9 @@ function closeSessionTabInPane(pane, sessionPanelId) {
   return true
 }
 
-// 找出除 exceptPaneId 之外、正在承载指定 view（chat / terminal）的 leaf。
-// host 单例：同一时刻只允许一个 pane 承载 chat / terminal，切换前需先卸载旧的。
+// 找出除 exceptPaneId 之外、正在承载指定 view 的 leaf。
+// host 单例：chat 同一时刻只允许一个 pane 承载，切换前需先卸载旧的；
+// terminal 已支持多实例，调用方（ensurePaneForView / setActivePaneViewForPane）不再对 terminal 使用本函数做去重。
 function findWorkspacePaneByView(view, exceptPaneId = null) {
   let found = null
   const walk = (node) => {
@@ -1465,11 +1475,16 @@ function setMainViewOnLeaf(view, sessionPanelId = null) {
 
 // 为「打开面板视图」定位目标 pane（返回 paneId；未分割且原地打开时返回 null）：
 // 1) 当前活动区域为空 → 直接在当前区域创建（不分割）；
-// 2) 已存在承载该视图的 pane（chat/terminal 是 host 单例、session 按 panel 复用）→ 激活它；
+// 2) 已存在承载该视图的 pane（chat / terminal 复用、session 按 panel 复用）→ 激活它；
+//    terminal 复用已有 pane（标签页模式），分屏新 pane 只由显式分割操作创建；
 // 3) 否则分割当前区域，在新 pane 承载目标视图。
 function ensurePaneForView(view, sessionPanelId, direction) {
-  // 2. 已存在承载该视图的 pane → 复用（chat/terminal host 单例、session 按 panel 复用、
-  //    插件 pane 视图按 plugin-pane:<id> 单例复用）
+  // 2. 已存在承载该视图的 pane → 复用（chat host 单例、session 按 panel 复用、
+  //    插件 pane 视图按 plugin-pane:<id> 单例复用）。
+  //    terminal 也复用：这是「打开终端视图」的入口（新建终端 / 切到终端视图），
+  //    语义是「把当前已有终端显示出来」，必须复用已有 terminal pane 走标签页模式，
+  //    绝不能在此分割出新 pane —— 否则每次新建终端都会多切一个 pane，导致无限分割/卡死。
+  //    分屏终端的新 pane 只由显式的分割操作（splitTerminalPane / 分割按钮）创建。
   if (view === 'chat' || view === 'terminal') {
     const existing = findWorkspacePaneByView(view)
     if (existing) {
@@ -1562,8 +1577,9 @@ function setActivePaneViewForPane(pane, view, sessionPanelId = null) {
     pane.agentId = null
     persistWorkspacePaneLayout()
     return true
-  } else if (view === 'chat' || view === 'terminal') {
-    // host 单例：先卸载其他 pane 上同类型的承载，再交给激活 pane
+  } else if (view === 'chat') {
+    // host 单例：先卸载其他 pane 上同类型的承载，再交给激活 pane。
+    // terminal 不在此列：分屏终端允许多个 pane 同时承载终端，互不干扰。
     const duplicated = findWorkspacePaneByView(view, pane.id)
     if (duplicated) {
       duplicated.view = 'empty'
@@ -1840,13 +1856,14 @@ function sanitizeWorkspacePaneNode(raw) {
   return null
 }
 
-// 校验整棵树：必须是合法节点，且 leaf 数 >= 1；chat/terminal 至多各一个（host 单例约束），
+// 校验整棵树：必须是合法节点，且 leaf 数 >= 1；chat 至多一个（host 单例约束），
+// terminal 允许多个（分屏终端：每个 pane 独立承载一个终端实例），
 // 插件 pane 视图（plugin-pane:<id>）同 id 至多一个。
 function sanitizeWorkspacePaneTree(raw) {
   const node = sanitizeWorkspacePaneNode(raw)
   if (!node) return null
   const leafIds = new Set()
-  const viewCount = { chat: 0, terminal: 0 }
+  const viewCount = { chat: 0 }
   const pluginPaneCount = new Map()
   let valid = true
   const walk = (n) => {
@@ -1854,7 +1871,7 @@ function sanitizeWorkspacePaneTree(raw) {
     if (n.type === 'leaf') {
       if (leafIds.has(n.id)) { valid = false; return }
       leafIds.add(n.id)
-      if (n.view === 'chat' || n.view === 'terminal') {
+      if (n.view === 'chat') {
         viewCount[n.view] += 1
         if (viewCount[n.view] > 1) { valid = false; return }
       }
@@ -1948,8 +1965,11 @@ function serializeWorkspacePaneTree(tree) {
     } else if (node.view === 'diff') {
       content = node.diff ? { commitHash: node.diff.commitHash || null, filePath: node.diff.filePath || null, agentId: node.agentId || null } : null
     } else if (node.view === 'terminal') {
-      // 运行时优先用 leaf.terminalId（内容恢复后写入），兜底用全局激活终端 id
-      content = { terminalId: node.terminalId || activeTerminalId().value || null }
+      // 只持久化本 pane 自己绑定的终端 id（leaf.terminalId 在 terminal_created 回包后写入）。
+      // 禁止兜底全局 activeTerminalId：分屏终端下新 pane 在回包前 terminalId 为 null，
+      // 兜底会把「另一个 pane 的终端 id」写进本 pane，刷新后两个 pane 指向同一会话，
+      // 两个 TerminalPanel 争抢同一 hostEl → setHostRef 互相覆盖 → 无限递归更新卡死页面。
+      content = { terminalId: node.terminalId || null }
     } else if (node.view === 'preview') {
       // 预览 pane：只记录预览类型，刷新后由 App 侧决定是否重新打开预览
       content = { previewKind: node.previewKind === 'image' ? 'image' : 'markdown' }
@@ -2283,6 +2303,7 @@ watch([workspaceSecondarySidebarView, showWorkspaceSecondarySidebar], () => {
     isCollapsedSide,
     visibleWorkspacePaneCount,
     moveActivePaneInDirection,
+    canSplitWorkspacePane,
     splitWorkspacePane,
     moveWorkspacePane,
     detachTabToNewPane,

@@ -191,6 +191,61 @@ export function useTerminal({
   // 终端创建"本设备发起"追踪器：区分本设备创建（自动切换）与他端共享（不切换）
   const terminalCreationTracker = createTerminalCreationTracker()
 
+  // 分屏终端：等待绑定到指定 pane 的终端创建请求。
+  // 分割出新 terminal pane 后调用 createTerminalForPane(paneId, nodeId)，
+  // 该请求入队；terminal_created 回包时按 FIFO 取出，把新 terminal_id 交给回调
+  // （App 侧据此写入 pane.terminalId，实现「分割即新建终端」）。
+  // 超时未收到回包则丢弃，避免残留请求把后续他端共享的终端误绑定到旧 pane。
+  const pendingTerminalPaneBindings = []
+  const PANE_BINDING_TIMEOUT_MS = 15000
+  function requestTerminalForPane(paneId, onCreated) {
+    if (!paneId || typeof onCreated !== 'function') return false
+    pendingTerminalPaneBindings.push({ paneId, onCreated, at: Date.now() })
+    return true
+  }
+  // terminal_created 回包时调用：取出最早的未超时请求并执行回调，返回是否消费成功。
+  function consumePendingTerminalPaneBinding(terminalId) {
+    const now = Date.now()
+    while (pendingTerminalPaneBindings.length > 0) {
+      const req = pendingTerminalPaneBindings.shift()
+      if (!req) continue
+      if (now - req.at > PANE_BINDING_TIMEOUT_MS) continue // 超时丢弃，继续看下一个
+      try {
+        req.onCreated(terminalId, req.paneId)
+      } catch (e) {
+        console.error('[independent-terminal] pane binding callback failed:', e)
+      }
+      return true
+    }
+    return false
+  }
+  // 撤销某个 pane 尚未兑现的绑定请求（pane 已被关闭 / 已改为其它视图时调用），
+  // 避免后续 terminal_created 把新终端绑到已不存在的 pane 上。
+  function cancelTerminalPaneBinding(paneId) {
+    if (!paneId) return false
+    for (let i = pendingTerminalPaneBindings.length - 1; i >= 0; i--) {
+      if (pendingTerminalPaneBindings[i]?.paneId === paneId) pendingTerminalPaneBindings.splice(i, 1)
+    }
+    return true
+  }
+  // 在指定节点创建终端并绑定到指定 pane（分屏终端「分割即新建」）。
+  // 调用方需先 requestTerminalForPane 登记绑定，本函数只负责发创建消息。
+  function createTerminalForPane(paneId, nodeId) {
+    if (!socket.value) {
+      console.warn('[independent-terminal] No socket connection')
+      // 创建请求发不出去：撤销刚登记的绑定，避免残留请求误绑后续终端
+      cancelTerminalPaneBinding(paneId)
+      return false
+    }
+    const normalizedNodeId = String(nodeId || '').trim()
+    const payload = {}
+    if (normalizedNodeId) payload.node_id = normalizedNodeId
+    const message = { type: 'terminal_create', payload }
+    socket.value.send(JSON.stringify(message))
+    markTerminalCreationPending()
+    return true
+  }
+
   // execution_chunks历史更新的debounce（按executionId分组，500ms批量写入localStorage）
   const _execHistoryDebounceMap = new Map()
   function _debouncedSaveExecHistory(executionId, targetAgentId) {
@@ -861,13 +916,18 @@ export function useTerminal({
   function setTerminalHostRef(terminalId, el) {
     const session = terminalSessions.value.find(t => t.terminal_id === terminalId)
     if (el) {
-      // 如果 hostEl 相同且 terminal 已存在，说明是组件更新触发的 ref 回调，不需要重新初始化
-      if (session && session.hostEl === el && session.terminal) {
+      // 同一个 hostEl 重复回调（Vue 内联 ref 函数每次渲染都会重新调用）：直接返回。
+      // 注意：这里不能附加 `&& session.terminal` 条件 —— 容器尺寸为 0 时 xterm 尚未创建
+      // （见 initIndependentTerminal 的零尺寸分支），若要求 terminal 存在才短路，
+      // 就会变成：写响应式状态 → 触发 TerminalPanel 重渲染 → ref 回调再次进入
+      // → hostEl 相同但 terminal 仍为 null → 不短路 → 再写 …… 无限循环卡死页面。
+      // hostEl 只存在 independentTerminalHosts（Map，无模板依赖）中，不写入响应式 session，
+      // 避免 ref 回调引发 TerminalPanel 重渲染。
+      if (independentTerminalHosts.value.get(terminalId) === el) {
         return
       }
       independentTerminalHosts.value.set(terminalId, el)
       if (session) {
-        session.hostEl = el
         // 无论 terminal 是否已初始化，都确保 xterm 创建（修复重新登录后
         // hostEl 已渲染但 xterm 未初始化、只见标签不见内容的问题）
         initIndependentTerminal(terminalId, el)
@@ -875,9 +935,6 @@ export function useTerminal({
     } else {
       independentTerminalHosts.value.delete(terminalId)
       pendingTerminalInit.delete(terminalId)
-      if (session) {
-        session.hostEl = null
-      }
     }
   }
 
@@ -1600,8 +1657,9 @@ export function useTerminal({
       saveTerminalPanelRect()
       nextTick(() => {
         const activeSession = terminalSessions.value.find(s => s.terminal_id === activeTerminalId.value)
-        if (activeSession && activeSession.resizeObserver && activeSession.hostEl) {
-          activeSession.resizeObserver.observe(activeSession.hostEl)
+        const activeHostEl = activeSession ? independentTerminalHosts.value.get(activeSession.terminal_id) : null
+        if (activeSession && activeSession.resizeObserver && activeHostEl) {
+          activeSession.resizeObserver.observe(activeHostEl)
           if (activeSession.fitAddon && activeSession.terminal) {
             activeSession.fitAddon.fit()
             sendTerminalResize(activeSession.terminal_id, activeSession.terminal.rows, activeSession.terminal.cols)
@@ -1624,9 +1682,10 @@ export function useTerminal({
 
       // 启用新终端的 ResizeObserver
       const newSession = terminalSessions.value.find(s => s.terminal_id === newId)
-      if (newSession && newSession.resizeObserver && newSession.hostEl) {
+      const newHostEl = newSession ? independentTerminalHosts.value.get(newSession.terminal_id) : null
+      if (newSession && newSession.resizeObserver && newHostEl) {
         nextTick(() => {
-          newSession.resizeObserver.observe(newSession.hostEl)
+          newSession.resizeObserver.observe(newHostEl)
           if (newSession.fitAddon && newSession.terminal) {
             newSession.fitAddon.fit()
             sendTerminalResize(newSession.terminal_id, newSession.terminal.rows, newSession.terminal.cols)
@@ -1717,6 +1776,11 @@ export function useTerminal({
     createTerminalForSelectedNode,
     createTerminalForNode,
     createTerminalForAgent,
+    // 分屏终端：分割出新 terminal pane 时创建终端并绑定到该 pane
+    requestTerminalForPane,
+    consumePendingTerminalPaneBinding,
+    cancelTerminalPaneBinding,
+    createTerminalForPane,
     closeTerminal,
     TERMINAL_PANEL_MIN_WIDTH,
     TERMINAL_PANEL_MIN_HEIGHT,

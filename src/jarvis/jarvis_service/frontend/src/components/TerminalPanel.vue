@@ -7,8 +7,10 @@
     @mousedown="$emit('focus', 'terminal')"
   >
     <div class="terminal-panel-header" @mousedown="!embedded && $emit('startMove', $event)">
-      <!-- 终端标签栏与标题栏合一：标签在左，节点选择与新建恒靠右 -->
-      <div class="terminal-tabs" v-if="sessions.length > 0">
+      <!-- 终端标签栏与标题栏合一：标签在左，节点选择与新建恒靠右。
+           分屏模式（pinnedTerminalId 有值）下不显示标签栏：该 pane 只承载一个终端，
+           标签切换由 pane 头部的分割/关闭操作代替。 -->
+      <div class="terminal-tabs" v-if="sessions.length > 0 && !pinned">
         <div
           v-for="session in sessions"
           :key="session.terminal_id"
@@ -38,7 +40,9 @@
         </select>
         <button class="terminal-create-btn" tabindex="-1" @mousedown.prevent @click="$emit('syncTerminals')" :disabled="!socket" title="同步：恢复所有有权限的终端">🔄</button>
         <button class="terminal-create-btn" tabindex="-1" @mousedown.prevent @click="$emit('createTerminal')" :disabled="!socket" title="新建终端">➕</button>
-        <button class="terminal-create-btn" tabindex="-1" @mousedown.prevent @click="$emit('close')" title="关闭面板">✕</button>
+        <!-- 分屏模式：关闭语义由 pane 头部提供（关闭该 pane），这里不再显示「关闭面板」，
+             避免把整个工作区的终端视图切走。 -->
+        <button v-if="!pinned" class="terminal-create-btn" tabindex="-1" @mousedown.prevent @click="$emit('close')" title="关闭面板">✕</button>
       </div>
     </div>
 
@@ -47,7 +51,22 @@
       <div v-if="sessions.length === 0" class="terminal-empty">
         暂无终端，点击 + 创建
       </div>
-      <!-- 只渲染激活终端的 host：非激活终端若也挂载 host，其 wrapper 尺寸为 0，
+      <!-- 分屏模式：pinned 为 true 时本 pane 只承载自己绑定的那一个终端。
+           pinnedTerminalId 为空（刚分割、尚未回包绑定）或会话不存在（进程已死 / 刷新后未恢复）
+           时一律显示提示，绝不回退到「标签页模式」的 activeSession 分支 ——
+           否则分屏下多个未绑定 pane 会同时渲染同一个全局激活终端的 host，
+           互相覆盖 hostEl 触发无限递归更新，直接卡死页面。 -->
+      <div v-else-if="pinned && !pinnedSession" class="terminal-empty">
+        {{ pinnedTerminalId ? '终端已断开，请重新创建' : '正在创建终端…' }}
+      </div>
+      <div
+        v-else-if="pinnedSession"
+        :key="pinnedSession.terminal_id"
+        class="terminal-host-wrapper"
+      >
+        <div :ref="el => $emit('setHostRef', pinnedSession.terminal_id, el)" class="terminal-host"></div>
+      </div>
+      <!-- 标签页模式（单面板）：只渲染激活终端的 host：非激活终端若也挂载 host，其 wrapper 尺寸为 0，
            会落入 initIndependentTerminal 的「零尺寸推迟创建」轮询，刷新恢复多个终端时
            反复创建/销毁 xterm 并触发尺寸抖动，是页面卡死的主要来源。
            切回某终端时 host 重新挂载，由 setHostRef 按需初始化（会话状态保存在 terminalSessions）。 -->
@@ -82,6 +101,12 @@ const props = defineProps({
   socket: [Object, null],
   sessions: Array,
   activeId: String,
+  // 分屏模式：绑定到某个具体终端（terminal pane 的 leaf.terminalId）。
+  // 有值时本组件只渲染该终端的 host，不显示标签栏；为空/null 时保持原有标签页行为（单面板零回归）。
+  pinnedTerminalId: { type: String, default: null },
+  // 是否为「分屏终端 pane」：true 时本组件只以 pinned 语义渲染（绝不回退标签页模式），
+  // 即使 pinnedTerminalId 暂时为空也显示「正在创建终端…」，避免多个未绑定 pane 争抢同一 hostEl。
+  pinned: { type: Boolean, default: false },
   resizeDirections: Array,
   formatNodeLabel: Function
 })
@@ -106,6 +131,16 @@ const activeSession = computed(() => {
   if (list.length === 0) return null
   return list.find(s => s.terminal_id === props.activeId) || list[0]
 })
+// 分屏模式绑定的终端会话：pinnedTerminalId 命中才返回，未命中返回 null
+// （模板据此显示「终端已断开」提示，而不是错误地渲染其它终端）。
+const pinnedSession = computed(() => {
+  if (!props.pinnedTerminalId) return null
+  return (props.sessions || []).find(s => s.terminal_id === props.pinnedTerminalId) || null
+})
+// 分屏模式下「已绑定终端但会话不存在」（进程已死 / 刷新后未恢复 / 绑定 id 已失效）。
+// 宿主（App）据此决定是否自动补建终端，避免 pane 永久停在「终端已断开」。
+const pinnedMissing = computed(() => !!props.pinnedTerminalId && !pinnedSession.value)
+defineExpose({ pinnedMissing })
 </script>
 
 <style scoped>

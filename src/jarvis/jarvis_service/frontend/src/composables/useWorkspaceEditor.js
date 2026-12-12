@@ -1483,9 +1483,15 @@ function setWorkspaceMainView(view) {
   // 因此这里不改 workspaceMainView、也不收起分割（会话显示在各自的 pane 中）。
   // 「收起」语义（切回 file）必须在此提前处理，否则会被下面的 workspaceMainView === view 早退吞掉。
   if (view === 'file') {
-    // 收起：把承载 chat / terminal 的 pane 清成中性空白（host 单例，至多一个）
-    const hostPane = findWorkspacePaneByView('chat') || findWorkspacePaneByView('terminal')
-    if (hostPane) setActivePaneViewForPane(hostPane, 'empty')
+    // 收起：把承载 chat / terminal 的 pane 清成中性空白。
+    // chat 是 host 单例（至多一个）；terminal 支持多实例（分屏终端），需清掉全部 terminal pane。
+    const chatPane = findWorkspacePaneByView('chat')
+    if (chatPane) setActivePaneViewForPane(chatPane, 'empty')
+    let terminalPane = findWorkspacePaneByView('terminal')
+    while (terminalPane) {
+      setActivePaneViewForPane(terminalPane, 'empty')
+      terminalPane = findWorkspacePaneByView('terminal')
+    }
     // 未分割（唯一 leaf）时若主区域不是文件视图，原地切回文件并重排 Monaco
     if (workspacePaneCount.value === 1 && workspaceMainView.value !== 'file') {
       setMainViewOnLeaf('file')

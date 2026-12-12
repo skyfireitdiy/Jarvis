@@ -885,4 +885,103 @@ describe('useTerminal', () => {
       expect(api.showTerminalShareModal.value).toBe(false)
     })
   })
+  describe('分屏终端：pane 绑定队列（requestTerminalForPane / consume / cancel）', () => {
+    it('暴露分屏终端相关接口', () => {
+      const { api } = makeHarness()
+      expect(typeof api.requestTerminalForPane).toBe('function')
+      expect(typeof api.consumePendingTerminalPaneBinding).toBe('function')
+      expect(typeof api.cancelTerminalPaneBinding).toBe('function')
+      expect(typeof api.createTerminalForPane).toBe('function')
+    })
+    it('createTerminalForPane 发送 terminal_create（指定节点），不切换工作区视图', () => {
+      const { api, socket, showWorkspaceHostView } = makeHarness()
+      socket.value = new globalThis.WebSocket()
+      expect(api.createTerminalForPane('pane-2', 'node-5')).toBe(true)
+      expect(socket.value.send).toHaveBeenCalledWith(JSON.stringify({
+        type: 'terminal_create',
+        payload: { node_id: 'node-5' },
+      }))
+      // 分屏终端由 pane 承载，不需要再切主区域视图
+      expect(showWorkspaceHostView).not.toHaveBeenCalled()
+    })
+    it('createTerminalForPane 无 socket 时返回 false', () => {
+      const { api } = makeHarness()
+      expect(api.createTerminalForPane('pane-2', 'node-5')).toBe(false)
+    })
+    it('terminal_created 回包按 FIFO 绑定到登记的 pane', () => {
+      const { api } = makeHarness()
+      const got = []
+      api.requestTerminalForPane('pane-a', (terminalId, paneId) => got.push([paneId, terminalId]))
+      api.requestTerminalForPane('pane-b', (terminalId, paneId) => got.push([paneId, terminalId]))
+      expect(api.consumePendingTerminalPaneBinding('t1')).toBe(true)
+      expect(api.consumePendingTerminalPaneBinding('t2')).toBe(true)
+      expect(got).toEqual([['pane-a', 't1'], ['pane-b', 't2']])
+    })
+    it('队列为空时 consume 返回 false', () => {
+      const { api } = makeHarness()
+      expect(api.consumePendingTerminalPaneBinding('t1')).toBe(false)
+    })
+    it('cancelTerminalPaneBinding 撤销指定 pane 的待兑现绑定', () => {
+      const { api } = makeHarness()
+      const got = []
+      api.requestTerminalForPane('pane-a', (terminalId, paneId) => got.push([paneId, terminalId]))
+      api.requestTerminalForPane('pane-b', (terminalId, paneId) => got.push([paneId, terminalId]))
+      expect(api.cancelTerminalPaneBinding('pane-a')).toBe(true)
+      // pane-a 的请求已撤销：下一个回包应绑定到 pane-b
+      expect(api.consumePendingTerminalPaneBinding('t1')).toBe(true)
+      expect(got).toEqual([['pane-b', 't1']])
+      expect(api.consumePendingTerminalPaneBinding('t2')).toBe(false)
+    })
+    it('createTerminalForPane 无 socket 时撤销已登记的绑定', () => {
+      const { api } = makeHarness()
+      let called = false
+      api.requestTerminalForPane('pane-a', () => { called = true })
+      api.createTerminalForPane('pane-a', 'node-5')
+      // 绑定已被撤销：后续回包不应命中该 pane
+      expect(api.consumePendingTerminalPaneBinding('t1')).toBe(false)
+      expect(called).toBe(false)
+    })
+    it('超时未兑现的绑定被丢弃（不误绑后续终端）', () => {
+      vi.useFakeTimers()
+      const { api } = makeHarness()
+      let called = false
+      api.requestTerminalForPane('pane-a', () => { called = true })
+      // 超过 PANE_BINDING_TIMEOUT_MS（15s）后才收到回包
+      vi.advanceTimersByTime(16000)
+      expect(api.consumePendingTerminalPaneBinding('t1')).toBe(false)
+      expect(called).toBe(false)
+    })
+    it('多个 terminal pane 各自持有独立 xterm 实例（多 host 并存）', () => {
+      const { api } = makeHarness()
+      api.terminalSessions.value.push(
+        { terminal_id: 't1', node_id: 'n1', interpreter: 'bash', working_dir: '.', access: 'owner', terminal: null, hostEl: null, fitAddon: null, resizeObserver: null, history: [], pending_output: [] },
+        { terminal_id: 't2', node_id: 'n1', interpreter: 'bash', working_dir: '.', access: 'owner', terminal: null, hostEl: null, fitAddon: null, resizeObserver: null, history: [], pending_output: [] },
+      )
+      const el1 = document.createElement('div')
+      const el2 = document.createElement('div')
+      document.body.append(el1, el2)
+      // 模拟两个 pane 的 host 均已挂载且可见
+      for (const el of [el1, el2]) {
+        Object.defineProperty(el, 'isConnected', { value: true })
+        Object.defineProperty(el, 'clientWidth', { value: 400 })
+        Object.defineProperty(el, 'clientHeight', { value: 300 })
+        Object.defineProperty(el, 'offsetParent', { value: document.body })
+      }
+      api.setTerminalHostRef('t1', el1)
+      api.setTerminalHostRef('t2', el2)
+      const s1 = api.terminalSessions.value.find(t => t.terminal_id === 't1')
+      const s2 = api.terminalSessions.value.find(t => t.terminal_id === 't2')
+      expect(s1.terminal).toBeTruthy()
+      expect(s2.terminal).toBeTruthy()
+      // 两个 pane 的 xterm 必须是不同实例，且各自 host 独立
+      expect(s1.terminal).not.toBe(s2.terminal)
+      // hostEl 存于 independentTerminalHosts（Map，不写入响应式 session，
+      // 避免 ref 回调写响应式状态引发重渲染死循环）
+      expect(api.independentTerminalHosts.value.get('t1')).toBe(el1)
+      expect(api.independentTerminalHosts.value.get('t2')).toBe(el2)
+      el1.remove()
+      el2.remove()
+    })
+  })
 })
+
