@@ -2,8 +2,9 @@
   <div class="modal-overlay" v-if="visible">
     <div class="modal create-agent-modal" ref="modalEl">
       <h2>创建 Agent</h2>
-      <div class="form-grid create-agent-layout">
-        <div class="form-column create-agent-column create-agent-column-left">
+      <div class="create-agent-form">
+        <!-- 第一行：节点 / 工作目录 / 模型组 / Agent 类型 -->
+        <div class="create-agent-top-row">
           <div class="form-group" v-if="nodeOptions.length > 0">
             <label>目标节点</label>
             <select :value="nodeId" @change="$emit('update:nodeId', $event.target.value)" class="form-control">
@@ -11,56 +12,47 @@
                 {{ formatNodeLabel(node) }}
               </option>
             </select>
-            <div class="form-help">默认选择 master 节点；复制 Agent 时默认继承源节点。</div>
           </div>
           <div class="form-group" v-if="noNodeAccess">
             <div class="error-message">当前用户无任何节点访问权限，无法创建 Agent。请联系管理员分配节点权限。</div>
           </div>
           <div class="form-group">
-            <label>Agent 类型</label>
-            <div class="radio-group">
-              <label class="radio-label">
-                <input type="radio" :checked="agentType === 'agent'" @change="$emit('update:agentType', 'agent')" />
-                <span class="radio-text">通用 Agent</span>
-                <span class="radio-desc">适用于日常任务和通用操作</span>
-              </label>
-              <label class="radio-label">
-                <input type="radio" :checked="agentType === 'code_agent'" @change="$emit('update:agentType', 'code_agent')" />
-                <span class="radio-text">代码 Agent</span>
-                <span class="radio-desc">专注于代码分析和开发任务</span>
-              </label>
-            </div>
-          </div>
-          <div class="form-group">
-            <label>访问控制（可选）</label>
-            <div class="acl-section">
-              <div class="acl-field">
-                <label class="acl-label">可查看用户 (read)</label>
-                <div class="acl-user-list">
-                  <label v-for="user in userOptions" :key="user.user_id" class="checkbox-label">
-                    <input type="checkbox" :value="user.user_id" :checked="accessAclRead.includes(user.user_id)" @change="toggleAclRead(user.user_id, $event)" />
-                    {{ user.display_name || user.user_id }}
-                  </label>
-                  <div v-if="userOptions.length === 0" class="form-help">暂无可选用户</div>
-                </div>
+            <label>工作目录</label>
+            <div class="input-with-button">
+              <div class="combo-field" ref="workDirComboEl">
+                <input
+                  :value="workDir"
+                  @input="$emit('update:workDir', $event.target.value)"
+                  @focus="workDirDropdownOpen = true"
+                  @keydown.esc="workDirDropdownOpen = false"
+                  type="text"
+                  class="form-control"
+                  placeholder="/path/to/workspace"
+                  autocomplete="off"
+                  role="combobox"
+                  :aria-expanded="workDirDropdownOpen ? 'true' : 'false'" />
+                <button
+                  v-if="filteredRecentWorkDirs.length > 0"
+                  type="button"
+                  class="combo-toggle"
+                  tabindex="-1"
+                  aria-label="展开历史工作目录"
+                  @click="workDirDropdownOpen = !workDirDropdownOpen">
+                  <span class="combo-caret"></span>
+                </button>
+                <ul v-if="workDirDropdownOpen && filteredRecentWorkDirs.length > 0" class="combo-dropdown">
+                  <li
+                    v-for="(dir, index) in filteredRecentWorkDirs"
+                    :key="index"
+                    class="combo-option"
+                    :title="dir.path"
+                    @mousedown.prevent="selectWorkDir(dir.path)">
+                    {{ dir.path }}
+                  </li>
+                </ul>
               </div>
-              <div class="acl-field">
-                <label class="acl-label">可交互用户 (interact)</label>
-                <div class="acl-user-list">
-                  <label v-for="user in userOptions" :key="user.user_id" class="checkbox-label">
-                    <input type="checkbox" :value="user.user_id" :checked="accessAclInteract.includes(user.user_id)" @change="toggleAclInteract(user.user_id, $event)" />
-                    {{ user.display_name || user.user_id }}
-                  </label>
-                  <div v-if="userOptions.length === 0" class="form-help">暂无可选用户</div>
-                </div>
-              </div>
+              <button class="btn select-dir-btn" @click="$emit('selectDir')">选择目录</button>
             </div>
-          </div>
-        </div>
-        <div class="form-column create-agent-column create-agent-column-right">
-          <div class="form-group">
-            <label>Agent 名称（可选）</label>
-            <input ref="nameInput" :value="agentName" @input="$emit('update:agentName', $event.target.value)" type="text" class="form-control" placeholder="例如：开发环境Agent" />
           </div>
           <div class="form-group">
             <label>模型组</label>
@@ -71,6 +63,40 @@
             </select>
           </div>
           <div class="form-group">
+            <div class="radio-group">
+              <label class="radio-label" title="适用于日常任务和通用操作">
+                <input type="radio" :checked="agentType === 'agent'" @change="$emit('update:agentType', 'agent')" />
+                <span class="radio-text">通用 Agent</span>
+              </label>
+              <label class="radio-label" title="专注于代码分析和开发任务">
+                <input type="radio" :checked="agentType === 'code_agent'" @change="$emit('update:agentType', 'code_agent')" />
+                <span class="radio-text">代码 Agent</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 中间：需求输入区（视觉重点） -->
+        <div class="form-group create-agent-task-group">
+          <label>任务描述 <span v-if="noInteractionMode" class="required">*</span></label>
+          <textarea
+            ref="taskInput"
+            :value="taskDescription"
+            @input="$emit('update:taskDescription', $event.target.value)"
+            class="form-control create-agent-task-input"
+            rows="6"
+            placeholder="描述你希望 Agent 完成的需求；填写后 Agent 启动即执行该任务（无交互模式下必填）"
+            :class="{ 'error-border': noInteractionMode && !taskDescription.trim() }"></textarea>
+          <div class="form-help" v-if="noInteractionMode && !taskDescription.trim()" style="color: var(--color-error);">无交互模式下必须提供任务描述</div>
+        </div>
+
+        <!-- 底部：其余选项一行排开 -->
+        <div class="create-agent-bottom-row">
+          <div class="form-group create-agent-name-group">
+            <label>Agent 名称（可选）</label>
+            <input ref="nameInput" :value="agentName" @input="$emit('update:agentName', $event.target.value)" type="text" class="form-control" placeholder="例如：开发环境Agent" />
+          </div>
+          <div class="form-group">
             <label>代理节点（可选）</label>
             <select :value="proxyNode" @change="$emit('update:proxyNode', $event.target.value)" class="form-control">
               <option value="">无代理（直接调用）</option>
@@ -78,43 +104,19 @@
                 {{ formatNodeLabel(node) }}
               </option>
             </select>
-            <div class="form-help">指定后将通过代理节点转发 LLM 请求，留空则直接调用。</div>
           </div>
-
-          <div class="form-group">
-            <label>工作目录</label>
-            <div class="input-with-button">
-              <input :value="workDir" @input="$emit('update:workDir', $event.target.value)" type="text" class="form-control" placeholder="/path/to/workspace" />
-              <button class="btn select-dir-btn" @click="$emit('selectDir')">选择目录</button>
-            </div>
-            <!-- 历史工作目录（按节点过滤） -->
-            <div v-if="filteredRecentWorkDirs && filteredRecentWorkDirs.length > 0" class="recent-dirs-section">
-              <div class="recent-dirs-title">最近使用的工作目录</div>
-              <div class="recent-dirs-list">
-                <span
-                  v-for="(dir, index) in filteredRecentWorkDirs"
-                  :key="index"
-                  class="recent-dir-tag"
-                  @click="$emit('update:workDir', dir.path)"
-                  :title="dir.path">
-                  {{ dir.path.split('/').filter(Boolean).pop() || dir.path }}
-                </span>
-              </div>
-            </div>
-          </div>
-          <div v-if="agentType === 'code_agent'" class="form-group">
+          <div class="form-group create-agent-toggle-group" v-if="agentType === 'code_agent'">
             <div class="toggle-wrapper">
               <label class="toggle-switch">
                 <input :checked="codeAgentWorktree" @change="$emit('update:codeAgentWorktree', $event.target.checked)" type="checkbox" class="toggle-input" />
                 <span class="toggle-slider"></span>
               </label>
               <div class="toggle-info">
-                <span class="toggle-label-text">启用 worktree</span>
-                <span class="form-help">为代码 Agent 使用独立 git worktree 进行隔离开发。</span>
+                <span class="toggle-label-text">Worktree</span>
               </div>
             </div>
           </div>
-          <div class="form-group">
+          <div class="form-group create-agent-toggle-group">
             <div class="toggle-wrapper">
               <label class="toggle-switch">
                 <input :checked="quickMode" @change="$emit('update:quickMode', $event.target.checked)" type="checkbox" class="toggle-input" />
@@ -122,23 +124,21 @@
               </label>
               <div class="toggle-info">
                 <span class="toggle-label-text">极速模式</span>
-                <span class="form-help">跳过任务分类、规则加载、上下文推荐等，直接执行任务。</span>
               </div>
             </div>
           </div>
-          <div class="form-group">
+          <div class="form-group create-agent-toggle-group">
             <div class="toggle-wrapper">
               <label class="toggle-switch">
                 <input :checked="restoreSession" @change="$emit('update:restoreSession', $event.target.checked)" type="checkbox" class="toggle-input" />
                 <span class="toggle-slider"></span>
               </label>
               <div class="toggle-info">
-                <span class="toggle-label-text">启动时恢复会话</span>
-                <span class="form-help">启动时自动恢复上次会话。</span>
+                <span class="toggle-label-text">恢复会话</span>
               </div>
             </div>
           </div>
-          <div class="form-group">
+          <div class="form-group create-agent-toggle-group">
             <div class="toggle-wrapper">
               <label class="toggle-switch">
                 <input :checked="noInteractionMode" @change="$emit('update:noInteractionMode', $event.target.checked)" type="checkbox" class="toggle-input" />
@@ -146,16 +146,37 @@
               </label>
               <div class="toggle-info">
                 <span class="toggle-label-text">无交互模式</span>
-                <span class="form-help">启用后必须提供任务描述，Agent 将自动执行任务而不等待用户确认。</span>
               </div>
             </div>
           </div>
-          <div class="form-group">
-            <label>任务描述 <span v-if="noInteractionMode" class="required">*</span></label>
-            <textarea :value="taskDescription" @input="$emit('update:taskDescription', $event.target.value)" class="form-control" rows="4" placeholder="可选；填写后 Agent 启动即执行该任务（无交互模式下必填）" :class="{ 'error-border': noInteractionMode && !taskDescription.trim() }"></textarea>
-            <div class="form-help" v-if="noInteractionMode && !taskDescription.trim()" style="color: var(--color-error);">无交互模式下必须提供任务描述</div>
-          </div>
         </div>
+
+        <!-- 访问控制（可选，折叠在底部） -->
+        <details class="create-agent-acl">
+          <summary>访问控制（可选）</summary>
+          <div class="acl-section">
+            <div class="acl-field">
+              <label class="acl-label">可查看用户 (read)</label>
+              <div class="acl-user-list">
+                <label v-for="user in userOptions" :key="user.user_id" class="checkbox-label">
+                  <input type="checkbox" :value="user.user_id" :checked="accessAclRead.includes(user.user_id)" @change="toggleAclRead(user.user_id, $event)" />
+                  {{ user.display_name || user.user_id }}
+                </label>
+                <div v-if="userOptions.length === 0" class="form-help">暂无可选用户</div>
+              </div>
+            </div>
+            <div class="acl-field">
+              <label class="acl-label">可交互用户 (interact)</label>
+              <div class="acl-user-list">
+                <label v-for="user in userOptions" :key="user.user_id" class="checkbox-label">
+                  <input type="checkbox" :value="user.user_id" :checked="accessAclInteract.includes(user.user_id)" @change="toggleAclInteract(user.user_id, $event)" />
+                  {{ user.display_name || user.user_id }}
+                </label>
+                <div v-if="userOptions.length === 0" class="form-help">暂无可选用户</div>
+              </div>
+            </div>
+          </div>
+        </details>
       </div>
       <div v-if="createError" class="error-message">{{ createError }}</div>
       <div class="modal-actions">
@@ -218,6 +239,9 @@ const emit = defineEmits([
 // Agent 名称输入框引用：打开弹窗时自动聚焦
 const nameInput = ref(null)
 
+// 任务描述输入框引用：打开弹窗时优先聚焦（需求输入为视觉重点）
+const taskInput = ref(null)
+
 // 弹窗容器引用：仅响应来自弹窗内部的回车，避免误触（如目录选择对话框打开时按回车直接创建）
 const modalEl = ref(null)
 
@@ -226,6 +250,22 @@ const filteredRecentWorkDirs = computed(() => {
   if (!props.currentNodeId) return []
   return (props.recentWorkDirs || []).filter(d => d && d.nodeId === props.currentNodeId)
 })
+
+// 工作目录可编辑下拉：展开状态与容器引用
+const workDirDropdownOpen = ref(false)
+const workDirComboEl = ref(null)
+
+function selectWorkDir(path) {
+  emit('update:workDir', path)
+  workDirDropdownOpen.value = false
+}
+
+// 点击下拉外部时收起
+function handleDocClick(event) {
+  if (workDirComboEl.value && !workDirComboEl.value.contains(event.target)) {
+    workDirDropdownOpen.value = false
+  }
+}
 
 function toggleAclRead(userId, event) {
   const current = [...props.accessAclRead]
@@ -272,15 +312,21 @@ watch(
   (val) => {
     if (val) {
       document.addEventListener('keydown', handleKeydown)
-      // 打开弹窗时自动聚焦 Agent 名称输入框，方便纯键盘直接输入
-      nextTick(() => nameInput.value?.focus())
+      document.addEventListener('mousedown', handleDocClick)
+      // 打开弹窗时自动聚焦任务描述输入框，突出需求输入
+      nextTick(() => (taskInput.value || nameInput.value)?.focus())
     } else {
       document.removeEventListener('keydown', handleKeydown)
+      document.removeEventListener('mousedown', handleDocClick)
+      workDirDropdownOpen.value = false
     }
   }
 )
 
-onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
+onUnmounted(() => {
+  document.removeEventListener('keydown', handleKeydown)
+  document.removeEventListener('mousedown', handleDocClick)
+})
 </script>
 
 <style scoped>
@@ -382,8 +428,8 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
 }
 
 .modal-overlay .modal.create-agent-modal {
-  max-width: min(50vw, 960px) !important;
-  width: min(50vw, 960px);
+  max-width: min(64vw, 1180px) !important;
+  width: min(64vw, 1180px);
   max-height: calc(var(--app-height, 100vh) - 40px);
   overflow-y: auto;
 }
@@ -394,35 +440,86 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
   color: var(--color-text-primary);
 }
 
-/* 响应式网格布局 */
-.create-agent-modal .form-grid {
-  display: grid;
-  gap: 20px;
-}
-
-.create-agent-modal .form-grid.create-agent-layout {
-  grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.2fr);
-  align-items: start;
-}
-
-.create-agent-modal .form-column {
+/* 表单容器：纵向排列三块 */
+.create-agent-modal .create-agent-form {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.create-agent-modal .create-agent-options-column {
-  gap: 12px;
+/* 第一行：节点 / 工作目录 / 模型组 / Agent 类型 横排（工作目录更宽） */
+.create-agent-modal .create-agent-top-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1.2fr) minmax(0, 1.1fr);
+  gap: 16px;
+  align-items: start;
 }
 
-/* 平板及以下：保持双列但允许更紧凑 */
+/* 底部行：其余选项一行排开（名称/代理节点更宽，开关紧凑） */
+.create-agent-modal .create-agent-bottom-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.4fr) repeat(4, minmax(0, 1.25fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.create-agent-modal .create-agent-name-group {
+  grid-column: span 1;
+}
+
+/* 中间需求输入区：视觉重点 */
+.create-agent-modal .create-agent-task-group {
+  margin-bottom: 0;
+}
+
+.create-agent-modal .create-agent-task-input {
+  min-height: 150px;
+  padding: 16px 18px;
+  font-size: 15px;
+  line-height: 1.6;
+  resize: vertical;
+  border-radius: var(--tile-radius);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 10%, transparent),
+    0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.create-agent-modal .create-agent-task-input:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-accent-subtle),
+    0 0 18px color-mix(in srgb, var(--color-accent) 22%, transparent);
+}
+
+/* 访问控制折叠区 */
+.create-agent-modal .create-agent-acl {
+  border-top: 1px solid var(--color-border-subtle);
+  padding-top: 12px;
+}
+
+.create-agent-modal .create-agent-acl summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  user-select: none;
+}
+
+.create-agent-modal .create-agent-acl .acl-section {
+  margin-top: 12px;
+}
+
+/* 平板及以下：顶部/底部行改为两列 */
 @media (max-width: 1023px) {
   .modal-overlay .modal.create-agent-modal {
     width: 90%;
     max-width: 900px !important;
   }
 
-  .create-agent-modal .form-grid.create-agent-layout {
+  .create-agent-modal .create-agent-top-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .create-agent-modal .create-agent-bottom-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -434,19 +531,20 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
     max-width: 100% !important;
   }
 
-  .create-agent-modal .form-grid.create-agent-layout {
+  .create-agent-modal .create-agent-top-row,
+  .create-agent-modal .create-agent-bottom-row {
     grid-template-columns: 1fr;
   }
 }
 
 .create-agent-modal .form-control {
   width: 100%;
-  padding: 10px 12px;
+  padding: 7px 10px;
   background: var(--color-bg-tertiary);
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--tile-radius-xs);
   color: var(--color-text-primary);
-  font-size: 14px;
+  font-size: 13px;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -526,15 +624,18 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
 /* 单选框组样式 */
 .create-agent-modal .radio-group {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  flex-direction: row;
+  gap: 8px;
 }
 
 .create-agent-modal .radio-label {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
   gap: 6px;
-  padding: 14px 16px;
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
   background: var(--color-bg-secondary);
   border: none;
   border-radius: var(--tile-radius);
@@ -555,8 +656,8 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
 .create-agent-modal .radio-label input[type="radio"] {
   appearance: none;
   -webkit-appearance: none;
-  width: 18px;
-  height: 18px;
+  width: 15px;
+  height: 15px;
   border: 2px solid var(--color-border-subtle);
   border-radius: 50%;
   background: var(--color-bg-primary);
@@ -579,14 +680,14 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   background: var(--color-accent);
   border-radius: 50%;
 }
 
 .create-agent-modal .radio-text {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--color-text-primary);
 }
@@ -608,13 +709,13 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
 
 /* 表单组样式 */
 .form-group {
-  margin-bottom: 16px;
+  margin-bottom: 0;
 }
 
 .form-group label {
   display: block;
-  margin-bottom: 8px;
-  font-size: 13px;
+  margin-bottom: 6px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--color-text-secondary);
   letter-spacing: 0.01em;
@@ -631,13 +732,81 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
   width: auto;
 }
 
+/* 工作目录：可编辑下拉（combobox） */
+.combo-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.combo-field .form-control {
+  width: 100%;
+  padding-right: 30px;
+}
+
+.combo-toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 100%;
+  width: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--color-text-secondary);
+}
+
+.combo-caret {
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid currentColor;
+}
+
+.combo-dropdown {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--tile-radius-xs);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.combo-option {
+  padding: 7px 10px;
+  font-size: 13px;
+  color: var(--color-text-primary);
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.combo-option:hover {
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+}
+
 .select-dir-btn {
-  padding: 10px 16px;
+  padding: 7px 12px;
   background: var(--color-bg-tertiary);
   color: var(--color-text-primary);
   border: none;
   border-radius: var(--tile-radius-xs);
-  font-size: 14px;
+  font-size: 13px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -649,10 +818,12 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
 /* Toggle 开关样式 */
 .toggle-wrapper {
   display: flex !important;
+  flex-direction: row !important;
   align-items: center !important;
-  justify-content: flex-start;
-  gap: 16px;
-  padding: 16px 20px;
+  justify-content: center !important;
+  gap: 6px;
+  padding: 7px 6px;
+  min-height: 34px;
   background: var(--color-bg-secondary);
   border: none;
   outline: none;
@@ -674,8 +845,8 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
 .toggle-switch {
   position: relative;
   display: block;
-  width: 52px;
-  height: 30px;
+  width: 36px;
+  height: 21px;
   flex-shrink: 0;
   cursor: pointer;
   margin: 0;
@@ -709,8 +880,8 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
 .toggle-slider:before {
   position: absolute;
   content: "";
-  height: 24px;
-  width: 24px;
+  height: 15px;
+  width: 15px;
   left: 3px;
   bottom: 3px;
   background-color: var(--color-text-primary);
@@ -729,14 +900,10 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
 }
 
 .toggle-input:checked + .toggle-slider:before {
-  transform: translateX(22px);
+  transform: translateX(15px);
   background-color: var(--color-text-primary);
   box-shadow: var(--tile-shadow);
   border-color: var(--color-accent);
-}
-
-.toggle-switch:hover .toggle-slider {
-
 }
 
 .toggle-switch:hover .toggle-slider:before {
@@ -748,7 +915,7 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
 }
 
 .toggle-switch:active .toggle-slider:before {
-  transform: translateX(22px) scale(0.95);
+  transform: translateX(15px) scale(0.95);
 }
 
 .toggle-input:disabled + .toggle-slider {
@@ -757,21 +924,28 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
 }
 
 .toggle-info {
-  flex: 1 !important;
+  flex: 0 0 auto !important;
   display: flex !important;
-  flex-direction: column !important;
+  flex-direction: row !important;
+  align-items: center !important;
   justify-content: center !important;
-  gap: 4px;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .toggle-label-text {
   display: block;
-  font-size: 14px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--color-text-primary);
   letter-spacing: -0.01em;
-  line-height: 1.4;
+  line-height: 1.25;
   margin: 0;
   padding: 0;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 </style>
