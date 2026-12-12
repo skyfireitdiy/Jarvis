@@ -103,6 +103,9 @@ class TestMaskAndWhitelist:
         assert is_whitelisted('AUTH_TOKEN = "test-token-for-unit-tests"')
         assert is_whitelisted('AUTH_TOKEN = "test-token-for-base64-tests"')
         assert is_whitelisted('AUTH_TOKEN = "test-token-for-gateway-test"')
+        # 不以 tests 结尾的测试占位 token 也应放行（如 -for-file-tree-watch）
+        assert is_whitelisted('AUTH_TOKEN = "test-token-for-file-tree-watch"')
+        assert is_whitelisted('AUTH_TOKEN = "test-token-for-file-tree-node-route"')
         # 真实形态（无 *-for-*-tests 命名约定）不得被放行
         assert not is_whitelisted(f'AUTH_TOKEN = "{FAKE_SECRET}"')
 

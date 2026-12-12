@@ -86,6 +86,8 @@ function toggleAgentExpanded(agentId) {
   
   if (expandedAgents.value.has(agentId)) {
     expandedAgents.value.delete(agentId)
+    // 收起整个 Agent：其下所有展开目录一并注销监听，避免持有无用 inotify 句柄
+    unwatchAllFileTreeDirs(agentId)
   } else {
     expandedAgents.value.add(agentId)
     // 展开时确保该 Agent 的文件树已初始化
@@ -1135,13 +1137,132 @@ function pruneFileTreePathState(agentId, removedPath) {
   }
 }
 
+// ===== 目录实时监听（事件驱动，非轮询）=====
+//
+// 后端只用 inotify 监听「用户当前展开的目录」（单层非递归），空闲时零监听、
+// 零请求。前端在展开时注册、折叠时注销；目录发生变化后，后端经 WebSocket
+// 推送 file_tree_change，前端只刷新对应目录节点。
+//
+// 跨节点：Agent 可能跑在 worker 节点上。注册请求携带 agent_id，后端按 Agent
+// 所在节点路由——本节点目录由 master 进程监听，远端目录由该子节点自己监听
+// 后回传 master 统一广播。前端无需关心 Agent 跑在哪个节点。
+// 已注册的监听：agentId -> Set(dirPath)。用于避免重复注册，以及折叠/卸载时注销。
+const fileTreeWatched = new Map()
+// 各目录注册状态：agentId -> Map(dirPath -> 'pending' | 'watching' | 'unsupported')
+// 'unsupported' 表示后端监听不可用（目录不存在、inotify 耗尽、节点离线），
+// 此时静默退化为原有手动刷新，不打扰用户。
+const fileTreeWatchStatus = new Map()
+// 同一目录的推送刷新防抖：agentId|dirPath -> timer
+const fileTreePushRefreshTimers = new Map()
+// 推送刷新防抖窗口（毫秒）。后端已有 300ms 防抖，这里再合并一次，
+// 避免连续推送触发多次目录请求。
+const FILE_TREE_PUSH_DEBOUNCE_MS = 200
+function getFileTreeWatchStatusMap(agentId) {
+  let map = fileTreeWatchStatus.get(agentId)
+  if (!map) {
+    map = new Map()
+    fileTreeWatchStatus.set(agentId, map)
+  }
+  return map
+}
+// 调用后端注册/注销目录监听。失败只记录状态，不抛异常（不影响手动刷新）。
+async function requestFileTreeWatch(agentId, dirPath, action) {
+  const agent = resolveFileTreeAgent(agentId)
+  if (!agent || !agent.node_id || !dirPath) return false
+  const { host, port } = getGatewayAddress()
+  try {
+    const response = await fetchWithAuth(buildNodeHttpUrl(host, port, 'file-tree', action), {
+      method: 'POST',
+      body: JSON.stringify({ agent_id: agentId, dir_path: dirPath }),
+    })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok || !result.success) return false
+    return result.data?.watching === true
+  } catch (error) {
+    console.warn('[FILETREE] 目录监听请求失败:', action, dirPath, error)
+    return false
+  }
+}
+// 注册目录监听（幂等）
+async function watchFileTreeDir(agentId, dirPath) {
+  if (!agentId || !dirPath) return false
+  let watched = fileTreeWatched.get(agentId)
+  if (!watched) {
+    watched = new Set()
+    fileTreeWatched.set(agentId, watched)
+  }
+  const statusMap = getFileTreeWatchStatusMap(agentId)
+  // 已注册或已知不支持：不重复请求
+  if (watched.has(dirPath) || statusMap.get(dirPath) === 'unsupported') {
+    return statusMap.get(dirPath) === 'watching'
+  }
+  statusMap.set(dirPath, 'pending')
+  const watching = await requestFileTreeWatch(agentId, dirPath, 'watch')
+  if (watching) {
+    watched.add(dirPath)
+    statusMap.set(dirPath, 'watching')
+  } else {
+    statusMap.set(dirPath, 'unsupported')
+  }
+  return watching
+}
+// 注销目录监听（幂等）。折叠目录时调用，释放后端 inotify 句柄。
+async function unwatchFileTreeDir(agentId, dirPath) {
+  if (!agentId || !dirPath) return
+  const watched = fileTreeWatched.get(agentId)
+  const statusMap = getFileTreeWatchStatusMap(agentId)
+  if (!watched || !watched.has(dirPath)) {
+    // 未成功注册过的目录无需通知后端，只清掉状态
+    statusMap.delete(dirPath)
+    return
+  }
+  watched.delete(dirPath)
+  statusMap.delete(dirPath)
+  await requestFileTreeWatch(agentId, dirPath, 'unwatch')
+}
+// 注销某 Agent 的全部目录监听（Agent 收起 / 文件树重置 / 组件卸载时调用）
+function unwatchAllFileTreeDirs(agentId) {
+  const watched = fileTreeWatched.get(agentId)
+  if (!watched || watched.size === 0) {
+    fileTreeWatched.delete(agentId)
+    fileTreeWatchStatus.delete(agentId)
+    return
+  }
+  const dirs = [...watched]
+  fileTreeWatched.delete(agentId)
+  fileTreeWatchStatus.delete(agentId)
+  for (const dirPath of dirs) {
+    requestFileTreeWatch(agentId, dirPath, 'unwatch')
+  }
+}
+// 收到后端 file_tree_change 推送后刷新对应目录节点。
+// 只刷新「变化目录」这一个节点（不刷新整棵树），且该目录必须仍在展开状态，
+// 否则说明用户已折叠，刷新无意义。
+async function refreshFileTreeDirByPush(agentId, dirPath) {
+  if (!agentId || !dirPath) return
+  const expandedSet = fileTreeExpanded.value.get(agentId)
+  if (!expandedSet || !expandedSet.has(dirPath)) return
+  const key = `${agentId}|${dirPath}`
+  const existing = fileTreePushRefreshTimers.get(key)
+  if (existing) clearTimeout(existing)
+  fileTreePushRefreshTimers.set(key, setTimeout(async () => {
+    fileTreePushRefreshTimers.delete(key)
+    // 防抖期间用户可能已折叠该目录
+    const currentExpanded = fileTreeExpanded.value.get(agentId)
+    if (!currentExpanded || !currentExpanded.has(dirPath)) return
+    const node = findFileTreeDirNodeByPath(agentId, dirPath)
+    if (!node) return
+    await refreshFileTreeDir(agentId, node)
+  }, FILE_TREE_PUSH_DEBOUNCE_MS))
+}
+
 // 刷新指定目录节点（node 为 null 时刷新工作目录根）
 async function refreshFileTreeDir(agentId, node) {
   const agent = resolveFileTreeAgent(agentId)
   if (!agent) return
   if (!node) {
-    fileTreeState.value.delete(agentId)
-    initFileTreeState(agentId)
+    // 整棵树重建：旧展开目录的监听一并注销，避免后端继续监听已不可见的目录
+    resetFileTreeState(agentId)
     await initFileTree(agentId, agent.working_dir)
     triggerRef(fileTreeState)
     return
@@ -1503,6 +1624,16 @@ function initFileTreeState(agentId) {
   }
 }
 
+// 重置文件树（Agent 重连/工作目录变化时）：展开态被清空，
+// 对应的目录监听也必须注销，否则后端会继续监听用户已看不到的目录。
+function resetFileTreeState(agentId) {
+  unwatchAllFileTreeDirs(agentId)
+  fileTreeState.value.delete(agentId)
+  fileTreeExpanded.value.delete(agentId)
+  fileTreeLoading.value.delete(agentId)
+  initFileTreeState(agentId)
+}
+
 // 加载文件树节点的子目录
 async function loadFileTreeNode(agentId, node) {
   const loadingSet = fileTreeLoading.value.get(agentId)
@@ -1631,6 +1762,8 @@ async function toggleNodeExpand(agentId, node) {
     // 收缩
     node.expanded = false
     expandedSet.delete(node.path)
+    // 折叠即注销：释放后端 inotify 句柄，空闲时零监听
+    unwatchFileTreeDir(agentId, node.path)
   } else {
     // 展开
     node.expanded = true
@@ -1640,6 +1773,9 @@ async function toggleNodeExpand(agentId, node) {
     if (!node.loaded) {
       await loadFileTreeNode(agentId, node)
     }
+    // 展开即注册：后端只监听用户当前展开的目录（单层非递归）。
+    // 不 await，避免监听注册拖慢展开交互；失败自动退化为手动刷新。
+    watchFileTreeDir(agentId, node.path)
   }
 }
 
@@ -1698,5 +1834,10 @@ async function toggleNodeExpand(agentId, node) {
     refreshFileTreeDir,
     refreshFileTreeAfterChange,
     findFileTreeDirNodeByPath,
+    // 目录实时监听（事件驱动）：展开注册 / 折叠注销 / 收到推送刷新对应目录
+    watchFileTreeDir,
+    unwatchFileTreeDir,
+    unwatchAllFileTreeDirs,
+    refreshFileTreeDirByPush,
   }
 }

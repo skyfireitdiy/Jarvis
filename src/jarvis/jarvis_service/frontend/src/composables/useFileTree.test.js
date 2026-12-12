@@ -1005,4 +1005,164 @@ describe('useFileTree', () => {
       expect(setWorkspaceSidebarView).not.toHaveBeenCalled()
     })
   })
+
+  describe('目录实时监听（事件驱动，非轮询）', () => {
+    // 构造：根 /home/user/proj 下有 src/，src 下有 b.js
+    const treeItems = (url) => {
+      const dir = decodeURIComponent(String(url).split('path=')[1] || '')
+      if (dir === '/home/user/proj') {
+        return [{ name: 'src', path: '/home/user/proj/src', type: 'directory' }]
+      }
+      if (dir === '/home/user/proj/src') {
+        return [{ name: 'b.js', path: '/home/user/proj/src/b.js', type: 'file' }]
+      }
+      return []
+    }
+    // 包装 fetchWithAuth：拦截 file-tree/watch 与 file-tree/unwatch，记录调用。
+    // 注意：URL 末段是动作名（watch / unwatch），不能按 'file-tree/watch' 匹配。
+    function makeWatchHarness({ watching = true, agent = makeAgent() } = {}) {
+      const watchCalls = []
+      const harness = makeHarness({ agent, directoryItems: treeItems })
+      harness.fetchWithAuth.mockImplementation(async (url, options) => {
+        const path = String(url).split('/').pop()
+        if (path === 'watch' || path === 'unwatch') {
+          const body = JSON.parse(options.body)
+          watchCalls.push({ action: path, ...body })
+          return {
+            ok: true,
+            json: async () => ({ success: true, data: { watching: path === 'watch' ? watching : false } }),
+          }
+        }
+        if (path.startsWith('directories?')) {
+          return { ok: true, json: async () => ({ success: true, data: { items: treeItems(url) } }) }
+        }
+        return { ok: true, json: async () => ({ success: true, data: {} }) }
+      })
+      return { ...harness, watchCalls }
+    }
+
+    it('展开目录时注册监听（携带 agent_id 与 dir_path，支持跨节点路由）', async () => {
+      const { api, watchCalls } = makeWatchHarness()
+      await api.initFileTree('agent-1', '/home/user/proj')
+      const root = api.fileTreeState.value.get('agent-1')[0]
+      await api.handleFileTreeNodeClick('agent-1', root)
+      await flush()
+      expect(watchCalls).toEqual([
+        { action: 'watch', agent_id: 'agent-1', dir_path: '/home/user/proj' },
+      ])
+    })
+
+    it('折叠目录时注销监听（释放后端 inotify 句柄）', async () => {
+      const { api, watchCalls } = makeWatchHarness()
+      await api.initFileTree('agent-1', '/home/user/proj')
+      const root = api.fileTreeState.value.get('agent-1')[0]
+      await api.handleFileTreeNodeClick('agent-1', root) // 展开
+      await flush()
+      await api.handleFileTreeNodeClick('agent-1', root) // 折叠
+      await flush()
+      expect(watchCalls.map((c) => c.action)).toEqual(['watch', 'unwatch'])
+      expect(watchCalls[1]).toMatchObject({ agent_id: 'agent-1', dir_path: '/home/user/proj' })
+    })
+
+    it('重复展开同一目录不重复注册', async () => {
+      const { api, watchCalls } = makeWatchHarness()
+      await api.initFileTree('agent-1', '/home/user/proj')
+      const root = api.fileTreeState.value.get('agent-1')[0]
+      await api.handleFileTreeNodeClick('agent-1', root)
+      await flush()
+      await api.handleFileTreeNodeClick('agent-1', root) // 折叠
+      await flush()
+      await api.handleFileTreeNodeClick('agent-1', root) // 再展开
+      await flush()
+      expect(watchCalls.filter((c) => c.action === 'watch')).toHaveLength(2)
+      // 但同一时刻不会重复注册（展开→折叠→展开是两次独立注册）
+      await api.watchFileTreeDir('agent-1', '/home/user/proj')
+      expect(watchCalls.filter((c) => c.action === 'watch')).toHaveLength(2)
+    })
+
+    it('后端不支持监听时静默降级（不抛异常、不重复请求）', async () => {
+      const { api, watchCalls } = makeWatchHarness({ watching: false })
+      await api.initFileTree('agent-1', '/home/user/proj')
+      const root = api.fileTreeState.value.get('agent-1')[0]
+      await api.handleFileTreeNodeClick('agent-1', root)
+      await flush()
+      expect(watchCalls.filter((c) => c.action === 'watch')).toHaveLength(1)
+      // 再次注册：已知 unsupported，不再请求
+      expect(await api.watchFileTreeDir('agent-1', '/home/user/proj')).toBe(false)
+      expect(watchCalls.filter((c) => c.action === 'watch')).toHaveLength(1)
+      // 手动刷新逻辑仍然可用
+      expect(root.children.map((c) => c.name)).toEqual(['src'])
+    })
+
+    it('收起 Agent 时注销其全部目录监听', async () => {
+      const { api, watchCalls } = makeWatchHarness()
+      await api.initFileTree('agent-1', '/home/user/proj')
+      const root = api.fileTreeState.value.get('agent-1')[0]
+      await api.handleFileTreeNodeClick('agent-1', root)
+      await flush()
+      api.toggleAgentExpanded('agent-1') // 展开 Agent
+      api.toggleAgentExpanded('agent-1') // 收起 Agent
+      await flush()
+      expect(watchCalls.filter((c) => c.action === 'unwatch')).toEqual([
+        { action: 'unwatch', agent_id: 'agent-1', dir_path: '/home/user/proj' },
+      ])
+    })
+
+    it('收到推送后只刷新对应目录节点', async () => {
+      const { api, fetchWithAuth } = makeWatchHarness()
+      await api.initFileTree('agent-1', '/home/user/proj')
+      const root = api.fileTreeState.value.get('agent-1')[0]
+      await api.handleFileTreeNodeClick('agent-1', root)
+      await flush()
+      const before = fetchWithAuth.mock.calls.length
+      api.refreshFileTreeDirByPush('agent-1', '/home/user/proj')
+      await new Promise((resolve) => setTimeout(resolve, 300)) // 等前端防抖窗口
+      await flush()
+      // 只发了一次 directories 请求（刷新该目录），没有刷新整棵树
+      const dirCalls = fetchWithAuth.mock.calls.slice(before)
+        .filter(([url]) => String(url).includes('directories?'))
+      expect(dirCalls).toHaveLength(1)
+      expect(decodeURIComponent(String(dirCalls[0][0]))).toContain('/home/user/proj')
+      expect(root.loaded).toBe(true)
+    })
+
+    it('推送到达时目录已折叠则不刷新', async () => {
+      const { api, fetchWithAuth } = makeWatchHarness()
+      await api.initFileTree('agent-1', '/home/user/proj')
+      const root = api.fileTreeState.value.get('agent-1')[0]
+      await api.handleFileTreeNodeClick('agent-1', root)
+      await flush()
+      await api.handleFileTreeNodeClick('agent-1', root) // 折叠
+      await flush()
+      const before = fetchWithAuth.mock.calls.length
+      api.refreshFileTreeDirByPush('agent-1', '/home/user/proj')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await flush()
+      expect(fetchWithAuth.mock.calls.length).toBe(before)
+    })
+
+    it('同一目录的连续推送被合并为一次刷新', async () => {
+      const { api, fetchWithAuth } = makeWatchHarness()
+      await api.initFileTree('agent-1', '/home/user/proj')
+      const root = api.fileTreeState.value.get('agent-1')[0]
+      await api.handleFileTreeNodeClick('agent-1', root)
+      await flush()
+      const before = fetchWithAuth.mock.calls.length
+      api.refreshFileTreeDirByPush('agent-1', '/home/user/proj')
+      api.refreshFileTreeDirByPush('agent-1', '/home/user/proj')
+      api.refreshFileTreeDirByPush('agent-1', '/home/user/proj')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await flush()
+      const dirCalls = fetchWithAuth.mock.calls.slice(before)
+        .filter(([url]) => String(url).includes('directories?'))
+      expect(dirCalls).toHaveLength(1)
+    })
+
+    it('Agent 无 node_id 时不发监听请求（避免无意义 404）', async () => {
+      const agent = { agent_id: 'agent-1', node_id: '', working_dir: '/home/user/proj' }
+      const { api, watchCalls } = makeWatchHarness({ agent })
+      expect(await api.watchFileTreeDir('agent-1', '/home/user/proj')).toBe(false)
+      expect(watchCalls).toHaveLength(0)
+    })
+  })
 })

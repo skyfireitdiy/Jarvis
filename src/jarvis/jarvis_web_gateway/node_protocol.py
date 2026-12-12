@@ -40,6 +40,17 @@ AGENT_WS_CLOSE_RESPONSE = "agent_ws_close_response"
 AGENT_WS_OUTPUT = "agent_ws_output"
 DIRECTORY_LIST_REQUEST = "directory_list_request"
 DIRECTORY_LIST_RESPONSE = "directory_list_response"
+# --- 文件树实时同步（前端目录树 inotify 监听） ---
+# master -> child：注册/注销某目录的监听。
+# payload: {"action": "watch"|"unwatch", "agent_id": str, "dir_path": str}
+NODE_FILE_TREE_WATCH_REQUEST = "node_file_tree_watch_request"
+# child -> master：注册结果。
+# payload: {"success": bool, "watching": bool, "error": str|None}
+NODE_FILE_TREE_WATCH_RESPONSE = "node_file_tree_watch_response"
+# child -> master 主动推送：目录内容变化。
+# payload: {"agent_id": str, "dir_path": str,
+#           "events": [{"type": "created"|"modified"|"deleted"|"moved", "name": str}]}
+NODE_FILE_TREE_CHANGE = "node_file_tree_change"
 NODE_TERMINAL_REQUEST = "node_terminal_request"
 NODE_TERMINAL_RESPONSE = "node_terminal_response"
 NODE_TERMINAL_OUTPUT = "node_terminal_output"

@@ -7557,6 +7557,8 @@ const {
   // 核心加载
   initFileTree,
   getVisibleFileTreeNodes,
+  // 目录实时监听：收到后端 file_tree_change 推送后刷新对应目录节点
+  refreshFileTreeDirByPush,
 } = useFileTree({
   agentList,
   getVirtualWorkspaceAgent,
@@ -8382,6 +8384,11 @@ const {
   connectErrorMessageGetter: () => connectErrorMessage,
   ensureAgentEditorPane,
   editorModels,
+  // 目录实时变化推送：只刷新发生变化的那个目录节点（事件驱动，非轮询）
+  onFileTreeChange: (payload) => {
+    if (!payload?.agent_id || !payload?.dir_path) return
+    refreshFileTreeDirByPush(payload.agent_id, payload.dir_path)
+  },
 })
 let heartbeatTimer = null // 心跳定时器（App.vue 管理生命周期：onMounted 启动 / onUnmounted 清理）
 // 网关连接（Gateway WebSocket 连接 + 多 Agent 连接 + 心跳检测），拆自独立 composable

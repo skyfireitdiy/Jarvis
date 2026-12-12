@@ -55,6 +55,9 @@ from .node_protocol import (
     AGENT_WS_SEND_RESPONSE,
     DIRECTORY_LIST_REQUEST,
     DIRECTORY_LIST_RESPONSE,
+    NODE_FILE_TREE_CHANGE,
+    NODE_FILE_TREE_WATCH_REQUEST,
+    NODE_FILE_TREE_WATCH_RESPONSE,
     NODE_TERMINAL_REQUEST,
     NODE_TERMINAL_RESPONSE,
     NODE_TERMINAL_OUTPUT,
@@ -128,6 +131,12 @@ class NodeConnectionManager:
         # 当前正在处理的 master 连接 id（child 侧）：推送泵据此标记归属连接，
         # 连接断开时只清理自己那条连接的泵，避免重连竞态误杀新泵。
         self._current_connection_id: Optional[str] = None
+        # child 侧文件树监听管理器（惰性创建）：watchdog 只能监听本机文件系统，
+        # 子节点上的目录由本进程监听后经 NODE_FILE_TREE_CHANGE 回传 master。
+        self._file_tree_watch_manager: Optional[Any] = None
+        # 本进程事件循环引用：文件树监听回调来自 watchdog/定时器线程，
+        # 需 run_coroutine_threadsafe 切回事件循环再发送。
+        self._event_loop: Optional[asyncio.AbstractEventLoop] = None
 
     def set_child_connection_provider(self, provider: Callable[[], Any]) -> None:
         """注入「获取 child 到 master 的连接」的 callable（仅 child 侧调用）。"""
@@ -370,6 +379,10 @@ class NodeConnectionManager:
                 if message_type == AGENT_WS_OUTPUT:
                     # child 主动推送的 agent WS 输出（推送模式）
                     self._dispatch_agent_ws_output(next_message)
+                    continue
+                if message_type == NODE_FILE_TREE_CHANGE:
+                    # child 主动推送的目录变化：转成 file_tree_change 广播给前端
+                    self._dispatch_file_tree_change(next_message)
                     continue
                 if message_type == DIRECTORY_LIST_REQUEST:
                     logger.info(
@@ -673,6 +686,37 @@ class NodeConnectionManager:
                     "[NODE AGENT WS OUTPUT] queue full, dropping oldest session_id=%s",
                     session_id,
                 )
+
+    def _dispatch_file_tree_change(self, message: Dict[str, Any]) -> None:
+        """把 child 推送的 NODE_FILE_TREE_CHANGE 转成 file_tree_change 广播给前端。
+
+        子节点本地监听到目录变化后回传，master 收到后统一广播，使前端
+        无需区分 Agent 跑在哪个节点。
+        """
+        payload = message.get("payload") or {}
+        agent_id = str(payload.get("agent_id") or "").strip()
+        dir_path = str(payload.get("dir_path") or "").strip()
+        if not agent_id or not dir_path:
+            return
+        events = payload.get("events") or []
+        if not isinstance(events, list):
+            return
+        if self._router is None:
+            return
+        try:
+            self._router.publish(
+                {
+                    "type": "file_tree_change",
+                    "payload": {
+                        "agent_id": agent_id,
+                        "dir_path": dir_path,
+                        "events": events,
+                    },
+                },
+                session_id=None,
+            )
+        except Exception as e:  # noqa: BLE001 - 广播失败不影响节点连接
+            logger.warning("[FILE_TREE_WATCH] dispatch change failed: %r", e)
 
     def _handle_agent_create_request(
         self, message: Dict[str, Any], source_node_id: str
@@ -1563,6 +1607,128 @@ class NodeConnectionManager:
                 )
             )
         )
+
+    # ------------------------------------------------------------------
+    # 文件树实时同步：child 侧本地监听 + 回传 master
+    # ------------------------------------------------------------------
+    def _get_file_tree_watch_manager(self) -> Any:
+        """惰性创建 child 侧的文件树监听管理器。
+
+        watchdog 只能监听本机文件系统，因此子节点上的目录必须由子节点进程
+        自己监听，再把变化经 NODE_FILE_TREE_CHANGE 回传 master。
+        回调在 watchdog/定时器线程中触发，需切回事件循环再发送。
+        """
+        manager = getattr(self, "_file_tree_watch_manager", None)
+        if manager is not None:
+            return manager
+        from jarvis.jarvis_web_gateway.file_tree_watcher import (
+            FileTreeWatchManager,
+        )
+
+        def _on_change(agent_id: str, dir_path: str, events: List[Dict[str, Any]]) -> None:
+            self._schedule_file_tree_change_push(agent_id, dir_path, events)
+
+        manager = FileTreeWatchManager(on_change=_on_change)
+        self._file_tree_watch_manager = manager
+        return manager
+
+    def _schedule_file_tree_change_push(
+        self, agent_id: str, dir_path: str, events: List[Dict[str, Any]]
+    ) -> None:
+        """把目录变化调度到事件循环线程发送给 master。
+
+        回调来自 watchdog/防抖定时器线程，不能直接 await，因此用
+        run_coroutine_threadsafe 切回本进程事件循环。
+        """
+        loop = getattr(self, "_event_loop", None)
+        coro = self._send_file_tree_change(agent_id, dir_path, events)
+        if loop is None or loop.is_closed():
+            # 无事件循环引用时退化为直接关闭协程，避免 "never awaited" 警告
+            coro.close()
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(coro, loop)
+        except Exception as e:  # noqa: BLE001 - 推送失败不影响监听
+            coro.close()
+            logger.warning("[FILE_TREE_WATCH] schedule push failed: %r", e)
+
+    async def _send_file_tree_change(
+        self, agent_id: str, dir_path: str, events: List[Dict[str, Any]]
+    ) -> None:
+        """把目录变化推给 master（仅 child 侧）。"""
+        provider = self._child_connection_provider
+        if provider is None:
+            return
+        ws = provider()
+        if ws is None:
+            return
+        try:
+            await ws.send(
+                json.dumps(
+                    build_node_message(
+                        NODE_FILE_TREE_CHANGE,
+                        {
+                            "agent_id": agent_id,
+                            "dir_path": dir_path,
+                            "events": events,
+                        },
+                    )
+                )
+            )
+        except Exception as e:  # noqa: BLE001 - 连接抖动不影响监听
+            logger.warning("[FILE_TREE_WATCH] push change failed: %r", e)
+
+    async def _handle_file_tree_watch_request(
+        self, message: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """处理 master 下发的目录监听注册/注销（child 侧）。
+
+        Args:
+            message: node 协议消息，payload 含
+                {"action": "watch"|"unwatch", "agent_id": str, "dir_path": str}
+
+        Returns:
+            NODE_FILE_TREE_WATCH_RESPONSE 消息体。
+        """
+        request_id = message.get("request_id")
+        payload = message.get("payload") or {}
+        action = str(payload.get("action") or "watch").strip().lower()
+        agent_id = str(payload.get("agent_id") or "").strip()
+        dir_path = str(payload.get("dir_path") or "").strip()
+
+        def _resp(success: bool, watching: bool, error: Optional[str] = None) -> Dict[str, Any]:
+            return build_node_message(
+                NODE_FILE_TREE_WATCH_RESPONSE,
+                {"success": success, "watching": watching, "error": error},
+                request_id=request_id,
+            )
+
+        if action not in ("watch", "unwatch"):
+            return _resp(False, False, "INVALID_ACTION")
+        if not agent_id or not dir_path:
+            return _resp(False, False, "INVALID_PARAMS")
+        try:
+            manager = self._get_file_tree_watch_manager()
+            if action == "watch":
+                ok = manager.watch(agent_id, dir_path)
+                return _resp(True, bool(ok))
+            manager.unwatch(agent_id, dir_path)
+            return _resp(True, False)
+        except Exception as e:  # noqa: BLE001 - 降级，不影响手动刷新
+            logger.warning("[FILE_TREE_WATCH] child handle failed: %r", e)
+            return _resp(False, False, "INTERNAL_ERROR")
+
+    def _cleanup_file_tree_watches(self) -> None:
+        """master 断线时清理本节点全部文件树监听，避免句柄泄漏。"""
+        manager = getattr(self, "_file_tree_watch_manager", None)
+        if manager is None:
+            return
+        try:
+            manager.shutdown()
+        except Exception as e:  # noqa: BLE001 - 退出路径不抛异常
+            logger.debug("[FILE_TREE_WATCH] child cleanup ignored: %r", e)
+        self._file_tree_watch_manager = None
+
     async def _handle_agent_ws_open_request(
         self, message: Dict[str, Any]
     ) -> Dict[str, Any]:
@@ -2508,6 +2674,9 @@ class ChildNodeClient:
                 self._node_connection_manager._stop_all_agent_ws_pumps(
                     self._connection_id
                 )
+                # 断线时清理本节点的文件树监听：master 已无法收到变化推送，
+                # 继续持有 inotify 句柄只会泄漏；前端重连后会重新注册。
+                self._node_connection_manager._cleanup_file_tree_watches()
 
             reconnect_delay = random.uniform(
                 CHILD_RECONNECT_MIN_SECONDS,
@@ -2596,6 +2765,9 @@ class ChildNodeClient:
 
     async def _connect_once(self, ws_url: str) -> None:
         config = self._node_runtime.config
+        # 记录本进程事件循环：文件树监听回调来自 watchdog/定时器线程，
+        # 需 run_coroutine_threadsafe 切回本循环再向 master 推送变化。
+        self._node_connection_manager._event_loop = asyncio.get_running_loop()
         # 智能判断是否需要使用代理：检查目标地址是否属于内网或no_proxy列表
         proxy_url = self._get_proxy_for_url(ws_url)
         self._ws = await websockets.connect(ws_url, close_timeout=10, proxy=proxy_url)
@@ -2773,6 +2945,13 @@ class ChildNodeClient:
                         self._node_connection_manager._handle_directory_list_request(
                             next_message
                         )
+                    )
+                    await self._ws.send(json.dumps(response))
+                    continue
+                if message_type == NODE_FILE_TREE_WATCH_REQUEST:
+                    # master 下发：在本节点注册/注销目录监听
+                    response = await self._node_connection_manager._handle_file_tree_watch_request(
+                        next_message
                     )
                     await self._ws.send(json.dumps(response))
                     continue

@@ -102,6 +102,7 @@ from jarvis.jarvis_web_gateway.node_protocol import (
     AGENT_WS_RECV_REQUEST,
     AGENT_WS_CLOSE_REQUEST,
     DIRECTORY_LIST_REQUEST,
+    NODE_FILE_TREE_WATCH_REQUEST,
     NODE_TERMINAL_REQUEST,
     SERVICE_RESTART_REQUEST,
     CONFIG_GET_REQUEST,
@@ -122,6 +123,11 @@ import jarvis.jarvis_utils.globals as jglobals
 from jarvis.jarvis_utils.utils import _find_all_config_files, _merge_configs
 from jarvis.jarvis_utils.config import (
     save_exception,
+)
+from jarvis.jarvis_web_gateway.file_tree_watcher import (
+    get_file_tree_watch_manager,
+    init_file_tree_watch_manager,
+    shutdown_file_tree_watch_manager,
 )
 
 logger = logging.getLogger(__name__)
@@ -296,6 +302,9 @@ def get_current_execution_status() -> str:
 
 # 全局 SessionOutputRouter，用于推送状态更新
 _router: Optional[SessionOutputRouter] = None
+# 网关主事件循环引用：供 watchdog/防抖等非事件循环线程安全切回事件循环
+# 广播 WebSocket 消息（call_soon_threadsafe）。lifespan 启动时赋值。
+_gateway_event_loop: Optional[asyncio.AbstractEventLoop] = None
 
 # 全局 TerminalSessionManager，用于独立终端会话管理
 _terminal_session_manager: Optional[TerminalSessionManager] = None
@@ -2447,6 +2456,230 @@ class WebSocketConnectionManager:
         )
 
 
+# ----------------------------------------------------------------------
+# 文件树实时同步：目录监听注册 / 注销（模块级，便于单测与复用）
+# ----------------------------------------------------------------------
+# 设计（方案 C）：前端只在「目录被展开」时注册监听、折叠时注销，单层非递归，
+# 空闲时零监听零请求。文件变化经 _router 广播 file_tree_change，前端只刷新
+# 对应目录节点。
+# 跨节点：Agent 可能跑在子节点，watchdog 只能监听本机文件系统，因此非本节点
+# 请求转发给目标节点，由子节点本地监听后经 NODE_FILE_TREE_CHANGE 回传 master，
+# 再由 master 广播给前端。
+
+
+def _publish_file_tree_change(
+    agent_id: str, dir_path: str, events: List[Dict[str, str]]
+) -> None:
+    """把目录变化广播给所有前端。
+
+    可能被 watchdog 线程或防抖定时器线程调用，因此必须切回事件循环，
+    不能在非事件循环线程里直接操作 asyncio 对象。
+
+    Args:
+        agent_id: Agent 标识。
+        dir_path: 发生变化的目录（监听根）。
+        events: 事件列表，每项 {"type": "created"|..., "name": 文件名}。
+    """
+    message = {
+        "type": "file_tree_change",
+        "payload": {
+            "agent_id": agent_id,
+            "dir_path": dir_path,
+            "events": events,
+        },
+    }
+    router = _router
+    if router is None:
+        return
+    loop = _gateway_event_loop
+    if loop is not None and not loop.is_closed():
+        try:
+            loop.call_soon_threadsafe(router.publish, message, None)
+            return
+        except Exception as e:  # noqa: BLE001 - 降级到直接调用
+            save_exception(
+                e,
+                module="jarvis_web_gateway.app",
+                function="_publish_file_tree_change",
+            )
+    try:
+        router.publish(message, session_id=None)
+    except Exception as e:  # noqa: BLE001 - 广播失败不影响监听
+        save_exception(
+            e,
+            module="jarvis_web_gateway.app",
+            function="_publish_file_tree_change",
+        )
+
+
+def _resolve_agent_node_id(runtime: Any, agent_id: str) -> str:
+    """按 Agent 归属解析其所在节点 ID（用于目录监听路由）。
+
+    前端只传 agent_id + dir_path，后端需自行判定该 Agent 跑在哪个节点：
+    master 上的目录由本进程监听，worker 上的目录必须转发给对应子节点监听。
+
+    Args:
+        runtime: 节点运行时（提供 agent_route_registry），可为 None。
+        agent_id: Agent ID。
+
+    Returns:
+        节点 ID；无法判定时返回空字符串（调用方回退到本地节点）。
+    """
+    if runtime is None or not agent_id:
+        return ""
+    registry = getattr(runtime, "agent_route_registry", None)
+    if registry is None:
+        return ""
+    try:
+        route = registry.get(agent_id)
+    except Exception:  # noqa: BLE001 - 路由查询失败不应影响监听主流程
+        return ""
+    return str(getattr(route, "node_id", "") or "").strip()
+
+
+async def _handle_file_tree_watch_request(
+    payload: Dict[str, Any],
+    node_runtime: Any = None,
+    node_connection_manager: Any = None,
+) -> Dict[str, Any]:
+    """处理目录监听注册 / 注销。
+
+    Args:
+        payload: {"action": "watch"|"unwatch", "agent_id": str,
+                  "dir_path": str, "node_id": str(可选)}
+        node_runtime: 节点运行时（提供 local_node_id / node_registry），
+            为 None 时使用模块级全局，便于单测注入。
+        node_connection_manager: 节点连接管理器，为 None 时使用模块级全局。
+
+    Returns:
+        {"success": True, "data": {"watching": bool}} 或
+        {"success": False, "error": {...}}
+    """
+    action = str(payload.get("action") or "watch").strip().lower()
+    agent_id = str(payload.get("agent_id") or "").strip()
+    dir_path = str(payload.get("dir_path") or "").strip()
+    if action not in ("watch", "unwatch"):
+        return {
+            "success": False,
+            "error": {
+                "code": "INVALID_ACTION",
+                "message": f"Unsupported action: {action}",
+            },
+        }
+    if not agent_id or not dir_path:
+        return {
+            "success": False,
+            "error": {
+                "code": "INVALID_PARAMS",
+                "message": "agent_id and dir_path are required",
+            },
+        }
+
+    runtime = node_runtime if node_runtime is not None else _node_runtime
+    conn_mgr = (
+        node_connection_manager
+        if node_connection_manager is not None
+        else _node_connection_manager
+    )
+    if runtime is None:
+        return {
+            "success": False,
+            "error": {
+                "code": "NODE_RUNTIME_UNAVAILABLE",
+                "message": "Node runtime is not initialized",
+            },
+        }
+
+    local_node_id = str(getattr(runtime, "local_node_id", "") or "master")
+    target_node_id = str(payload.get("node_id") or "").strip() or local_node_id
+    # 目标节点未显式指定时按 Agent 归属节点路由（前端只传 agent_id + dir_path）。
+    # 前端目录树里的 Agent 可能跑在任意 worker 节点上，必须落到 Agent 所在节点监听，
+    # 否则会去监听 master 上并不存在的同名路径。
+    if not str(payload.get("node_id") or "").strip():
+        agent_node_id = _resolve_agent_node_id(runtime, agent_id)
+        if agent_node_id:
+            target_node_id = agent_node_id
+
+    try:
+        # 判定是否本节点：目标为本地节点，或目标为 master 且本机就是 master
+        is_local = target_node_id == local_node_id or (
+            target_node_id == "master" and local_node_id == "master"
+        )
+        if not is_local:
+            registry = getattr(runtime, "node_registry", None)
+            node_info = registry.get(target_node_id) if registry is not None else None
+            if node_info is None:
+                return {
+                    "success": False,
+                    "error": {
+                        "code": "NODE_NOT_FOUND",
+                        "message": f"Node not found: {target_node_id}",
+                    },
+                }
+            if getattr(node_info, "status", "") != "online":
+                return {
+                    "success": False,
+                    "error": {
+                        "code": "NODE_OFFLINE",
+                        "message": f"Node is offline: {target_node_id}",
+                    },
+                }
+            if conn_mgr is None:
+                return {
+                    "success": False,
+                    "error": {
+                        "code": "NODE_CONNECTION_UNAVAILABLE",
+                        "message": "Node connection manager is not initialized",
+                    },
+                }
+            response = await conn_mgr.send_request_to_node(
+                target_node_id,
+                NODE_FILE_TREE_WATCH_REQUEST,
+                {
+                    "action": action,
+                    "agent_id": agent_id,
+                    "dir_path": dir_path,
+                },
+                timeout=10.0,
+            )
+            resp_payload = (response or {}).get("payload") or {}
+            if resp_payload.get("success"):
+                return {
+                    "success": True,
+                    "data": {"watching": bool(resp_payload.get("watching"))},
+                }
+            return {
+                "success": False,
+                "error": {
+                    "code": resp_payload.get("error") or "WATCH_FAILED",
+                    "message": f"Remote watch {action} failed",
+                },
+            }
+
+        # 本节点：直接操作监听管理器
+        manager = get_file_tree_watch_manager()
+        if manager is None:
+            return {
+                "success": False,
+                "error": {
+                    "code": "WATCHER_UNAVAILABLE",
+                    "message": "File tree watcher is not initialized",
+                },
+            }
+        if action == "watch":
+            ok = manager.watch(agent_id, dir_path)
+            # 降级：监听失败不影响前端手动刷新，返回 watching=False
+            return {"success": True, "data": {"watching": bool(ok)}}
+        manager.unwatch(agent_id, dir_path)
+        return {"success": True, "data": {"watching": False}}
+    except Exception as e:  # noqa: BLE001 - 接口层统一兜底
+        logger.exception("[FILE_TREE_WATCH] handle request failed: %r", e)
+        return {
+            "success": False,
+            "error": {"code": "INTERNAL_ERROR", "message": repr(e)},
+        }
+
+
 def create_app(
     custom_app: Optional[FastAPI] = None,
     node_config: Optional[NodeRuntimeConfig] = None,
@@ -2884,6 +3117,12 @@ def create_app(
         # Startup
         agent_manager.set_event_loop(asyncio.get_running_loop())
         daemon_capability_manager.set_event_loop(asyncio.get_running_loop())
+        # 记录网关主事件循环：文件树监听回调在 watchdog/定时器线程中触发，
+        # 需要 call_soon_threadsafe 切回本循环再广播 WebSocket 消息。
+        global _gateway_event_loop
+        _gateway_event_loop = asyncio.get_running_loop()
+        # 初始化文件树目录监听管理器（方案 C：只监听前端展开的目录）
+        init_file_tree_watch_manager(on_change=_publish_file_tree_change)
         await agent_manager.start_monitoring_for_running_agents()
         # 启动流水线进度事件桥接线程（daemon，随进程退出）
         _pipeline_pump_stop.clear()
@@ -2928,6 +3167,8 @@ def create_app(
         yield
         # Shutdown
         _pipeline_pump_stop.set()
+        # 关闭文件树目录监听（停止 watchdog observer，避免线程泄漏）
+        shutdown_file_tree_watch_manager()
         from jarvis.jarvis_tools.pipeline_events import set_local_pump_active
 
         set_local_pump_active(False)
@@ -12370,6 +12611,8 @@ def create_app(
             "/file-delete": "file:write",
             "/file-rename": "file:write",
             "/directories": "file:read",
+            "/file-tree/watch": "file:read",
+            "/file-tree/unwatch": "file:read",
             "/parse-orchestration": "file:read",
             "/run-orchestration": "file:read",
             "/plugins/orchestrations": "file:read",
@@ -12396,6 +12639,20 @@ def create_app(
 
         if normalized_method == "GET" and normalized_path == "/directories":
             result = await _handle_directories_request(payload)
+        elif normalized_method == "POST" and normalized_path in (
+            "/file-tree/watch",
+            "/file-tree/unwatch",
+        ):
+            result = await _handle_file_tree_watch_request(
+                {
+                    **payload,
+                    "action": "watch"
+                    if normalized_path.endswith("/watch")
+                    else "unwatch",
+                },
+                node_runtime=node_runtime,
+                node_connection_manager=node_connection_manager,
+            )
         elif normalized_method == "POST" and normalized_path == "/parse-orchestration":
             result = await _handle_parse_orchestration_request(payload)
         elif normalized_method == "POST" and normalized_path == "/run-orchestration":
@@ -12479,6 +12736,24 @@ def create_app(
             result = await _handle_file_delete_request(payload)
         elif normalized_method == "POST" and normalized_path == "/file-rename":
             result = await _handle_file_rename_request(payload)
+        elif normalized_method == "POST" and normalized_path in (
+            "/file-tree/watch",
+            "/file-tree/unwatch",
+        ):
+            # 目录实时监听（前端展开/折叠目录时调用）。
+            # 前端统一走 /api/node/{node_id}/file-tree/watch 节点代理路径，
+            # 本分支负责本节点（master）处理；远端节点由 /api/node 代理层
+            # 转发到对应子节点，子节点再用同一 dispatcher 处理。
+            result = await _handle_file_tree_watch_request(
+                {
+                    **payload,
+                    "action": "watch"
+                    if normalized_path.endswith("/watch")
+                    else "unwatch",
+                },
+                node_runtime=node_runtime,
+                node_connection_manager=node_connection_manager,
+            )
         elif normalized_method == "POST" and normalized_path == "/git/log":
             result = await _handle_git_log_request(payload)
         elif normalized_method == "POST" and normalized_path == "/git/commit-detail":
@@ -13255,6 +13530,48 @@ def create_app(
                 "success": False,
                 "error": {"code": "INTERNAL_ERROR", "message": repr(e)},
             }
+
+    @app.post("/api/file-tree/watch", dependencies=[Depends(verify_token)])
+    async def file_tree_watch(
+        request: Request, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """注册目录监听（前端展开目录时调用）。
+
+        请求体：{"agent_id": str, "dir_path": str, "node_id": str(可选)}
+        监听成功返回 data.watching=True；降级（如 inotify 句柄耗尽）时
+        返回 success=True 且 watching=False，前端退化为手动刷新。
+        """
+        from fastapi import HTTPException
+
+        if _check_file_permission(request.state.user_info, "file:read"):
+            raise HTTPException(status_code=403, detail="Permission denied: file:read")
+        payload = dict(body or {})
+        payload["action"] = "watch"
+        return await _handle_file_tree_watch_request(
+            payload,
+            node_runtime=node_runtime,
+            node_connection_manager=node_connection_manager,
+        )
+
+    @app.post("/api/file-tree/unwatch", dependencies=[Depends(verify_token)])
+    async def file_tree_unwatch(
+        request: Request, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """注销目录监听（前端折叠目录或卸载时调用）。
+
+        请求体：{"agent_id": str, "dir_path": str, "node_id": str(可选)}
+        """
+        from fastapi import HTTPException
+
+        if _check_file_permission(request.state.user_info, "file:read"):
+            raise HTTPException(status_code=403, detail="Permission denied: file:read")
+        payload = dict(body or {})
+        payload["action"] = "unwatch"
+        return await _handle_file_tree_watch_request(
+            payload,
+            node_runtime=node_runtime,
+            node_connection_manager=node_connection_manager,
+        )
 
     @app.post("/api/parse-orchestration", dependencies=[Depends(verify_token)])
     async def parse_orchestration(

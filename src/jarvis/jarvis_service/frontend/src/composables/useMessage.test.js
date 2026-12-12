@@ -733,6 +733,38 @@ describe('useMessage', () => {
       api.handleMessage({ type: 'file_upload_response', payload: { message_id: 'msg-1', success: true, file_path: '/tmp/x.png' }, seq: 1 }, 'agent-1')
       expect(resolve).toHaveBeenCalledWith('/tmp/x.png')
     })
+
+    it('file_tree_change：payload 透传给 onFileTreeChange（目录实时同步）', () => {
+      const onFileTreeChange = vi.fn()
+      const { api } = makeHarness({ onFileTreeChange })
+      const payload = {
+        agent_id: 'agent-1',
+        dir_path: '/home/user/proj',
+        events: [{ type: 'created', name: 'a.txt' }],
+      }
+      api.handleMessage({ type: 'file_tree_change', payload, seq: 1 }, null)
+      expect(onFileTreeChange).toHaveBeenCalledTimes(1)
+      expect(onFileTreeChange).toHaveBeenCalledWith(payload)
+    })
+
+    it('file_tree_change：未注入 onFileTreeChange 时不抛异常', () => {
+      const { api } = makeHarness()
+      expect(() => {
+        api.handleMessage({ type: 'file_tree_change', payload: { agent_id: 'agent-1', dir_path: '/x' }, seq: 1 }, null)
+      }).not.toThrow()
+    })
+
+    it('file_tree_change：onFileTreeChange 抛异常时不打断消息分发', () => {
+      const onFileTreeChange = vi.fn(() => { throw new Error('boom') })
+      const { api, allOutputs } = makeHarness({ onFileTreeChange })
+      allOutputs.value.set('agent-1', [])
+      expect(() => {
+        api.handleMessage({ type: 'file_tree_change', payload: { agent_id: 'agent-1', dir_path: '/x' }, seq: 1 }, null)
+      }).not.toThrow()
+      // 后续消息仍能正常处理
+      api.handleMessage({ type: 'output', payload: { text: 'hi', output_type: 'stdout' }, seq: 2 }, 'agent-1')
+      expect(allOutputs.value.get('agent-1')).toHaveLength(1)
+    })
   })
 
   describe('sendInputResult / sendConfirmResult / sendMessageToAgentById', () => {

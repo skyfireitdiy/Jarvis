@@ -128,7 +128,7 @@ WHITELIST_PATTERNS: List[re.Pattern] = [
         r"-for-unit-tests"
     ),  # 单元测试占位 token（如 test-token-for-unit-tests）
     re.compile(
-        r"-for-[a-z0-9]*-?tests?\b"
+        r"test-token-for-[a-z0-9-]+"
     ),  # 单元测试占位 token 的通用形态（如 test-token-for-base64-tests）
 ]
 

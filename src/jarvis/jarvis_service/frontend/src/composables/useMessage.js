@@ -104,6 +104,7 @@ export function useMessage({
   connectErrorMessageGetter,
   ensureAgentEditorPane,
   editorModels,
+  onFileTreeChange,
 }) {
 // 记录各 Agent 最近一次响应用户输入的时间戳（agentId -> Date.now()）。
 // 用于抑制"同一轮交互"里紧随 input_request 之后的 confirm 提示音：
@@ -665,6 +666,18 @@ function handleMessage(message, agentId = null) {
     }
   } else if (type === 'file_upload_response') {
     handleFileUploadResponse(payload)
+  } else if (type === 'file_tree_change') {
+    // 目录实时变化推送（事件驱动，非轮询）：后端只监听用户当前展开的目录，
+    // 变化后推送到这里，只刷新对应目录节点。Agent 跑在 worker 节点时，
+    // 由该子节点监听后回传 master 统一广播，前端无需关心节点归属。
+    // 回调异常只记录日志，不能打断 WebSocket 消息分发主流程。
+    if (typeof onFileTreeChange === 'function') {
+      try {
+        onFileTreeChange(payload)
+      } catch (error) {
+        console.warn('[FILETREE] 处理目录变化推送失败:', error)
+      }
+    }
   } else if (type === 'editor_open_file') {
     // Agent 请求在编辑器中打开文件并定位到指定行/列（结构化编辑器指令，非 eval_js 逃逸口）
     handleEditorOpenFile(payload)
