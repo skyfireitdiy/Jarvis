@@ -26,7 +26,7 @@
                   @focus="onWorkDirFocus"
                   @keydown.down.prevent="moveActive(1)"
                   @keydown.up.prevent="moveActive(-1)"
-                  @keydown.enter.prevent="onWorkDirEnter"
+                  @keydown.enter.prevent.stop="onWorkDirEnter"
                   @keydown.esc="workDirDropdownOpen = false"
                   type="text"
                   class="form-control"
@@ -302,7 +302,11 @@ function moveActive(step) {
   activeIndex.value = (activeIndex.value + step + len) % len
 }
 
-function onWorkDirEnter() {
+// 工作目录下拉内按 Enter：只回填选中的历史目录并收起下拉，绝不触发创建。
+// 注意：下拉展开时即使没有高亮项，Enter 也只用于收起下拉，不能冒泡到 document 的
+// handleKeydown（否则会被误判为「创建 Agent」）。
+function onWorkDirEnter(event) {
+  event?.stopPropagation?.()
   if (!workDirDropdownOpen.value) return
   const opt = workDirOptions.value[activeIndex.value]
   if (opt) selectWorkDir(opt.path)
