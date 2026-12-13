@@ -599,7 +599,9 @@ export function useAgents({
     }
 
     if (event.key === 'Enter') {
-      // 回车键：如果选中了列表项，则进入该目录；否则确认当前选择
+      // 回车键：如果选中了列表项，则进入该目录；否则确认当前选择。
+      // 注意：创建 Agent 场景下「确认当前选择」只回填工作目录并关闭目录对话框，
+      // 绝不能触发创建 Agent（创建由弹窗内独立的 Enter 处理，且此时目录对话框已关闭）。
       if (selectedDirIndex.value >= 0 && selectedDirIndex.value <= maxIndex) {
         // 有选中列表项，进入该目录
         const selectedPath = filteredDirList.value[selectedDirIndex.value].path
@@ -616,6 +618,9 @@ export function useAgents({
         }
         event.preventDefault()
       }
+      // 无论是否命中分支，都阻止该 Enter 冒泡到 document：
+      // 否则创建 Agent 弹窗的全局 Enter 监听会在目录对话框关闭后误触发「创建 Agent」
+      event.stopPropagation()
       return
     }
   }

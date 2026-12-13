@@ -645,6 +645,23 @@ describe('useAgents', () => {
     expect(dirSearchText.value).toBe('')
     expect(selectedDirIndex.value).toBe(-1)
   })
+  it('handleDirSearchKeydown：创建 Agent 场景按 Enter 只回填目录，且阻止冒泡（不触发创建）', () => {
+    const { api, filteredDirList, selectedDir, selectedDirIndex, showDirDialog, newAgentDir } = makeHarness()
+    // 目录对话框已打开，当前选中某项（无高亮列表项）
+    showDirDialog.value = true
+    api.dirDialogContext.value = 'create-agent'
+    filteredDirList.value = [{ path: '/a' }, { path: '/b' }]
+    selectedDir.value = '/b'
+    selectedDirIndex.value = -1
+    const event = { key: 'Enter', preventDefault: vi.fn(), stopPropagation: vi.fn() }
+    api.handleDirSearchKeydown(event)
+    // 仅回填工作目录并关闭目录对话框，不触发创建
+    expect(newAgentDir.value).toBe('/b')
+    expect(showDirDialog.value).toBe(false)
+    expect(event.preventDefault).toHaveBeenCalled()
+    // 关键：Enter 不得冒泡到 document，否则会误触发创建 Agent
+    expect(event.stopPropagation).toHaveBeenCalled()
+  })
   it('checkCodeAgentDirConflict：同目录 code_agent 冲突检测', () => {
     const { api, agentList, isStoppedAgent } = makeHarness()
     agentList.value = [
