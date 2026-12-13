@@ -7796,6 +7796,57 @@ try {
 } catch (e) {
   /* ignore */
 }
+// 通用导出钩子（供插件 pane 工具条使用）：导出任意 DOM 元素为图片。
+// 与 __jarvisExportMarkdownPaneImage 的区别：元素由插件提供（插件可自行拼装正文+评论等
+// 任意内容），宿主只负责合成带信息条的 PNG 并优先复制到剪贴板。
+// 参数：el（DOM 元素）、meta（{ title, subtitle, time, filename }）；返回 { ok, mode?, error? }。
+try {
+  window.__jarvisExportElementAsImage = async (el, meta = {}) => {
+    if (!el) return { ok: false, error: '没有可导出的内容' }
+    const result = await exportElementAsImage(el, {
+      title: meta.title || '导出内容',
+      subtitle: meta.subtitle || '',
+      time: meta.time || new Date().toLocaleString(),
+      filename: meta.filename || `jarvis-export-${Date.now()}`,
+    })
+    if (!result.ok) {
+      showToast(result.error || '导出失败', 'error')
+      return result
+    }
+    const tip = result.mode === 'clipboard'
+      ? '图片已复制到剪贴板'
+      : result.mode === 'clipboard+download'
+        ? '图片已复制并下载'
+        : '已下载图片'
+    showToast(tip, 'success')
+    return result
+  }
+} catch (e) {
+  /* ignore */
+}
+// 通用导出钩子（供插件 pane 工具条使用）：把任意 HTML 片段导出为 PDF（浏览器打印 → 另存为 PDF）。
+// 参数：{ html, title }；返回 { ok, error? }。
+try {
+  window.__jarvisExportHtmlAsPdf = async (options = {}) => {
+    const html = options && options.html
+    if (typeof html !== 'string' || !html.trim()) {
+      showToast('没有可导出的内容', 'error')
+      return { ok: false, error: '没有可导出的内容' }
+    }
+    const result = await exportMarkdownAsPdf({
+      html,
+      title: options.title || '导出内容',
+    })
+    if (!result.ok) {
+      showToast(result.error || '导出 PDF 失败', 'error')
+      return result
+    }
+    showToast('已打开打印对话框，选择「另存为 PDF」即可导出', 'success')
+    return result
+  }
+} catch (e) {
+  /* ignore */
+}
 // 刷新 Markdown 预览：磁盘文件可能已变更，用已保存的 path+nodeId 重新从磁盘读取，
 // 再走与 openMarkdownPreview 一致的渲染管线（本地图片内联 + marked + 图表）。
 async function refreshMarkdownPreview() {
