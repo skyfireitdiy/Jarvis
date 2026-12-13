@@ -25,6 +25,8 @@ describe('MdPreviewActions', () => {
 
   it('停靠态显示「浮动」按钮，点击 emit undock', async () => {
     const wrapper = mount(MdPreviewActions, { props: { mdPreview, docked: true, showDock: true } })
+    // 停靠态下关闭按钮才真正关闭预览
+    expect(btnByTitle(wrapper, '关闭预览')).toBeTruthy()
     const floatBtn = btnByTitle(wrapper, '浮动显示预览')
     expect(floatBtn).toBeTruthy()
     await floatBtn.trigger('click')
@@ -45,7 +47,8 @@ describe('MdPreviewActions', () => {
     expect(btnByTitle(wrapper, '复制文字')).toBeFalsy()
     expect(btnByTitle(wrapper, '复制为图片')).toBeFalsy()
     expect(btnByTitle(wrapper, '导出 PDF（浏览器打印）')).toBeFalsy()
-    expect(btnByTitle(wrapper, '关闭')).toBeTruthy()
+    // 浮动态下关闭按钮语义为「停靠到面板」
+    expect(btnByTitle(wrapper, '停靠到面板（不关闭预览）')).toBeTruthy()
   })
 
   it('加载中不显示导出 PDF', () => {
@@ -133,7 +136,8 @@ describe('ImagePreviewActions', () => {
     })
     expect(btnByTitle(wrapper, '放大')).toBeFalsy()
     expect(btnByTitle(wrapper, '适应窗口')).toBeFalsy()
-    expect(btnByTitle(wrapper, '关闭')).toBeTruthy()
+    // 浮动态下关闭按钮语义为「停靠到面板」
+    expect(btnByTitle(wrapper, '停靠到面板（不关闭预览）')).toBeTruthy()
   })
 
   it('有 path 且非加载中时显示刷新按钮，点击 emit refresh', async () => {

@@ -84,7 +84,12 @@
       <path d="M16 8l2 2-2 2"></path>
     </svg>
   </button>
-  <button class="icon-btn" @click="$emit('close')" title="关闭">
+  <!-- 浮动态下「关闭」实为停靠到面板（不真正关闭预览），停靠态下才是真正关闭 -->
+  <button
+    class="icon-btn"
+    @click="$emit('close')"
+    :title="docked ? '关闭预览' : '停靠到面板（不关闭预览）'"
+  >
     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M18 6L6 18"></path>
       <path d="M6 6l12 12"></path>

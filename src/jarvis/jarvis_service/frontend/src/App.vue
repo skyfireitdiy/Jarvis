@@ -6980,8 +6980,13 @@ function floatImagePreview() {
   imagePreviewPaneId.value = null
   persistWorkspacePaneLayout()
 }
-// 关闭预览：清预览状态与停靠记录（浮动/停靠两态通用）
+// 关闭预览：浮动态下「关闭」等同「停靠到面板」（用户诉求：不真正关闭文件预览），
+// 停靠态下才真正清空预览状态。dockPreviewToPane 失败（无可用 pane）时回退为真正关闭，
+// 避免按钮点了没反应。
 function closeMarkdownPreview() {
+  if (mdPreview.value && !mdPreviewPaneId.value) {
+    if (dockPreviewToPane('markdown')) return
+  }
   mdPreview.value = null
   mdPreviewPaneId.value = null
 }
@@ -7084,7 +7089,11 @@ function onPreviewPaneRestored(paneId) {
 // 几何计算与滚轮/拖拽交互已抽到 components/preview/ImagePreviewStage.vue，
 // 这里只保留状态与「由外部触发的视图操作」（工具栏按钮、旋转、加载完成）。
 const imagePreview = ref(null)
+// 关闭图片预览：浮动态下等同「停靠到面板」，停靠态下才真正关闭（同上）。
 function closeImagePreview() {
+  if (imagePreview.value && !imagePreviewPaneId.value) {
+    if (dockPreviewToPane('image')) return
+  }
   imagePreview.value = null
   imagePreviewPaneId.value = null
 }
