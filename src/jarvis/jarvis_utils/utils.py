@@ -1848,10 +1848,8 @@ def _load_plugin_configs(
                     or plugin_path.name
                 ).strip()
                 plugin_disabled = is_plugin_disabled(plugin_id)
-                if plugin_disabled:
-                    PrettyOutput.auto_print(
-                        f"⚠️  插件已禁用，跳过扩展点注册: {plugin_id} ({plugin_path})"
-                    )
+                # 禁用状态是用户显式配置的预期结果，不必每次启动都打印提示；
+                # 仅在下方真正跳过扩展点注册时静默处理（保留私有配置）。
                 # 生效范围过滤：插件可声明 effective_scope（nodes/roles）限定自身
                 # 在哪些节点、哪些角色下生效；未声明时全部生效（向后兼容）。
                 # 不匹配时完全跳过该插件（不合并扩展点、不登记 PluginRegistry、
@@ -1969,7 +1967,6 @@ def _load_plugin_configs(
                 # 收集插件私有配置（按插件名隔离）
                 if private_config:
                     plugin_configs[plugin_path.name] = private_config
-                PrettyOutput.auto_print(f"✅ 已加载插件配置: {plugin_path}")
             else:
                 PrettyOutput.auto_print(
                     f"⚠️  插件配置文件格式错误: {plugin_config_file}"
