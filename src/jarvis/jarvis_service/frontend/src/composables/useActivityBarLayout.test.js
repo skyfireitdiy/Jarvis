@@ -72,6 +72,17 @@ describe('useActivityBarLayout', () => {
     expect(emit).toHaveBeenCalledWith('openPane', 'plugin-pane:pv1')
   })
 
+  it('pane_views 声明 activity_bar: false 时只注册 pane、不生成活动栏图标', () => {
+    const { api } = makeHarness({
+      paneViews: [
+        { ...makeExt({ id: 'pv1', title: '插件面板' }), activityBar: false },
+        { ...makeExt({ id: 'pv2', title: '另一个面板' }), activityBar: true },
+      ],
+    })
+    const ids = api.allIcons.value.map((i) => i.id)
+    expect(ids).not.toContain('plugin-pane-pv1')
+    expect(ids).toContain('plugin-pane-pv2')
+  })
   it('非管理员不显示 adminOnly 图标', () => {
     const { api } = makeHarness({ isAdmin: false })
     const ids = api.allIcons.value.map((i) => i.id)

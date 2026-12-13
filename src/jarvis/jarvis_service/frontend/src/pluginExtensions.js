@@ -91,6 +91,9 @@ export async function fetchPluginExtensions({
             display: ext.display || null,
             callback: ext.callback || null,
             match: ext.match || null,
+            // pane_views 可选 activity_bar: false —— 只注册工作区 pane，不在左侧活动栏
+            // 生成图标（由插件侧边栏/其它入口按需打开该 pane）。
+            activityBar: ext.activity_bar !== false,
             url: buildExtensionUrl({
               nodeId,
               plugin: plugin.id || plugin.name,

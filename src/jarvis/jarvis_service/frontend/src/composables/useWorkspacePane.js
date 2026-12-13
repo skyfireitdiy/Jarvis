@@ -395,6 +395,7 @@ const {
   pluginSidebarTitle,
   pluginToolPanelTitle,
   pluginPaneTitle,
+  pluginPaneTitleGetter,
   WORKSPACE_SIDEBAR_TITLES,
   workspaceSidebarTitle,
   loadPluginExtensionsForUi,
@@ -2020,7 +2021,11 @@ function getWorkspacePaneTitle(pane) {
   if (pane.view === 'chat') return '聊天室'
   if (pane.view === 'terminal') return '终端'
   if (isPluginPaneView(pane.view)) {
-    // 插件 pane 视图：标题取插件声明的 title（未找到时回退通用文案）
+    // 插件 pane 视图：优先用 App 侧按插件上报的动态标题（getter 注入，内部二次求值），
+    // 其次取插件声明的静态 title，最后回退通用文案。
+    const dynamic =
+      typeof pluginPaneTitleGetter === 'function' ? pluginPaneTitleGetter(pane) : ''
+    if (dynamic) return dynamic
     return pluginPaneTitle(pane.view) || '插件面板'
   }
   if (pane.view === 'diff') {
@@ -2879,6 +2884,7 @@ watch([workspaceSecondarySidebarView, showWorkspaceSecondarySidebar], () => {
     pluginSidebarTitle,
     pluginToolPanelTitle,
     pluginPaneTitle,
+    pluginPaneTitleGetter,
     WORKSPACE_SIDEBAR_TITLES,
     workspaceSidebarTitle,
     loadPluginExtensionsForUi,

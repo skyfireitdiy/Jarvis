@@ -167,8 +167,11 @@ export function useActivityBarLayout({ pluginSidebarViews, pluginToolPanels, plu
         defaultHidden: true,
       })
     }
-    // pane_views 扩展点：点击在工作区打开插件 pane（plugin-pane:<id>，同 id 单例复用）
+    // pane_views 扩展点：点击在工作区打开插件 pane（plugin-pane:<id>，同 id 单例复用）。
+    // 插件声明 activity_bar: false 时只注册 pane、不生成活动栏图标（由插件自己的
+    // 侧边栏等入口按需打开），避免同一插件在活动栏出现两个图标。
     for (const ext of pluginPaneViews?.value || []) {
+      if (ext && ext.activityBar === false) continue
       icons.push({
         id: 'plugin-pane-' + ext.id,
         title: ext.title || ext.id,

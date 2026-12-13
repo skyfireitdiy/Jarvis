@@ -2465,15 +2465,92 @@ try {
   /* ignore */
 }
 
+// 把 Markdown 文本渲染为 HTML（复用宿主 marked 管线：highlight.js 高亮、mermaid/dot/plantuml
+// 代码块转占位 HTML、外链补 target=_blank）。供插件前端扩展自行渲染正文时复用，
+// 避免插件各自引入 marked 导致样式/图表行为与宿主不一致。
+// 参数：markdown 文本；返回：HTML 字符串。
+try {
+  window.__jarvisRenderMarkdown = (markdown) => {
+    const source = typeof markdown === 'string' ? markdown : String(markdown ?? '')
+    if (!source.trim()) return ''
+    return openLinksInNewTab(marked.parse(source, { breaks: true }))
+  }
+} catch (e) {
+  /* ignore */
+}
+// 渲染容器内尚未渲染的 mermaid / dot 图表（占位 HTML 插入 DOM 后调用）。
+// 插件 pane 自行 v-html 注入 __jarvisRenderMarkdown 的结果后，须在 DOM 挂载后调用本钩子，
+// 否则 mermaid/dot 代码块会停留在占位提示（不报错，但不出图）。
+// 参数：容器元素（或选择器字符串）；返回：Promise（图表渲染完成）。
+try {
+  window.__jarvisRenderDiagrams = async (container) => {
+    const el = typeof container === 'string' ? document.querySelector(container) : container
+    if (!el || typeof el.querySelector !== 'function') return { success: false, error: '容器元素无效' }
+    try {
+      if (el.querySelector('.mermaid-container[data-mermaid-source]')) await renderMermaidDiagrams(el)
+      if (el.querySelector('.dot-container[data-dot-source]')) await renderDotDiagrams(el)
+      return { success: true }
+    } catch (e) {
+      return { success: false, error: (e && e.message) || String(e) }
+    }
+  }
+} catch (e) {
+  /* ignore */
+}
 // 在工作区打开插件 pane（pane_views 扩展点）。
 // view: 'plugin-pane:<id>'（须为已声明的 pane_views 扩展）。
-// 已存在则复用并激活，否则在当前区域承载或分割出新 pane。
+// options.replaceActive: true 时，若当前没有可复用的 pane，则「替换当前激活 pane 的内容」
+//   而不是分割出新 pane（避免把用户正在看的文件/会话挤成一半）。
 // 返回 { success } 或 { success: false, error }。
 try {
-  window.__jarvisOpenPane = (view) => {
+  window.__jarvisOpenPane = (view, options = {}) => {
     const target = String(view || '').trim()
     if (!isPluginPaneView(target)) return { success: false, error: `非法插件 pane 视图: ${target}` }
-    openPluginPane(target)
+    const replaceActive = !!(options && options.replaceActive)
+    if (!replaceActive) {
+      openPluginPane(target)
+      return { success: true }
+    }
+    // 替换模式：先确保工作区面板可见，再按「复用 → 空 pane 原地 → 替换激活 pane」定位
+    if (!showWorkspacePanel.value) {
+      showWorkspacePanel.value = true
+      if (windowWidth.value <= 768) pushOverlayState()
+    }
+    const existing = findWorkspacePaneByView(target)
+    if (existing) {
+      activateWorkspacePane(existing.id)
+      return { success: true }
+    }
+    const empty = findEmptyWorkspacePane()
+    if (empty) {
+      setActivePaneViewForPane(empty, target)
+      activateWorkspacePane(empty.id)
+      return { success: true }
+    }
+    const active = activePane.value
+    if (!active) return { success: false, error: '没有可用的工作区区域' }
+    setActivePaneViewForPane(active, target)
+    activateWorkspacePane(active.id)
+    return { success: true }
+  }
+} catch (e) {
+  /* ignore */
+}
+// 关闭承载指定插件 pane 视图的工作区区域（供插件 pane 内的「关闭」按钮使用）。
+// 宿主不允许关闭最后一个 leaf，此时降级为「把该 leaf 切回空区域」，
+// 效果同样是「这个插件面板消失了」，且不会让工作区变成无内容状态。
+// 参数：view（'plugin-pane:<id>'）；返回 { success, error? }。
+try {
+  window.__jarvisClosePane = (view) => {
+    const target = String(view || '').trim()
+    if (!isPluginPaneView(target)) return { success: false, error: `非法插件 pane 视图: ${target}` }
+    const pane = findWorkspacePaneByView(target)
+    if (!pane) return { success: true }
+    if (workspacePaneCount.value <= 1) {
+      setActivePaneViewForPane(pane, 'empty')
+      return { success: true }
+    }
+    closeWorkspacePane(pane.id)
     return { success: true }
   }
 } catch (e) {
@@ -3409,6 +3486,9 @@ const {
   // 注意这是「getter」而非回调：useWorkspacePane 内部以 previewPaneTitle(pane) 调用，
   // 故这里必须返回函数本体（不能包成 () => getPreviewPaneTitle）。
   previewPaneTitle: () => getPreviewPaneTitle,
+  // 插件 pane 动态标题：插件可通过 window.__jarvisSetPluginPaneTitle(view, title) 上报，
+  // 宿主按 view 记录并用于 pane 头部标题（未上报时回退插件声明的静态 title）。
+  pluginPaneTitleGetter: () => getPluginPaneDynamicTitle,
   // 预览 pane 被关闭 / 切走：清掉停靠记录与预览状态
   onPreviewPaneClosed: (paneId) => onPreviewPaneClosed(paneId),
   // 预览 pane 内容恢复完成：把停靠记录重新指向该 pane（刷新后预览 pane 才能继续承载预览）
@@ -7032,6 +7112,13 @@ function autoDockPreview(kind) {
   if (kind === 'image' ? imagePreviewPaneId.value : mdPreviewPaneId.value) return
   dockPreviewToPane(kind)
 }
+// 插件 pane 动态标题表：view -> 标题（插件经 window.__jarvisSetPluginPaneTitle 上报）。
+// 插件 pane 组件不接收 props，标题由插件自己写入这里，宿主 pane 头部据此显示。
+const pluginPaneDynamicTitles = reactive({})
+function getPluginPaneDynamicTitle(pane) {
+  if (!pane || !pane.view) return ''
+  return pluginPaneDynamicTitles[pane.view] || ''
+}
 // 预览 pane 标题（供 pane 头部显示）：带类型前缀，便于和其它 pane 区分
 function getPreviewPaneTitle() {
   const withKind = (kind) => {
@@ -7492,6 +7579,223 @@ async function openMarkdownPreview({ data }) {
   })
 }
 
+// 把任意 Markdown 文本渲染到工作区 pane（不弹浮窗）。
+// 与 openMarkdownPreview 共用同一套渲染管线（marked + highlight.js + 图表 + 外链新标签页），
+// 但内容来自插件（如 hackernews 抓到的原文），不读磁盘文件。
+// 承载 pane 有两种：
+//   - 插件自带 pane（options.pluginPaneView，如 'plugin-pane:article'）：插件 pane 内可放
+//     工具条/评论等任意内容，标题由插件声明；
+//   - 宿主 preview pane（未指定 pluginPaneView 时）：仅渲染 Markdown 正文。
+// 定位规则：已有同 view 的 pane 则复用；否则当前激活 pane 为空则原地承载；否则替换当前激活 pane
+// （不分割，避免把用户正在看的文件/会话挤成一半）。工作区面板未打开时会自动打开。
+// 参数：{ title, content, nodeId, loading?, error?, pluginPaneView? }；返回 { success, error? }。
+try {
+  window.__jarvisOpenMarkdownPane = (options = {}) => {
+    const content = options && options.content
+    const loading = !!(options && options.loading)
+    const error = (options && options.error) || null
+    if (!loading && !error && (typeof content !== 'string' || !content.trim())) {
+      return { success: false, error: 'Markdown 内容为空' }
+    }
+    const title = String(options.title || 'Markdown 预览')
+    const pluginPaneView = String((options && options.pluginPaneView) || '').trim()
+    // 与图片预览互斥；清掉浮动弹窗态
+    imagePreview.value = null
+    imagePreviewPaneId.value = null
+    // 插件 pane 承载时，正文由插件组件自行渲染（宿主不写 mdPreview，避免与 preview pane 状态互相覆盖）
+    if (!pluginPaneView) {
+      mdPreview.value = {
+        title,
+        path: '',
+        content: typeof content === 'string' ? content : '',
+        html: content ? openLinksInNewTab(marked.parse(content, { breaks: true })) : '',
+        loading,
+        error,
+        agentId: null,
+        nodeId: options.nodeId || null,
+        baseDir: '',
+      }
+    }
+    const targetView = pluginPaneView || 'preview'
+    if (pluginPaneView && !isPluginPaneView(pluginPaneView)) {
+      return { success: false, error: `非法插件 pane 视图: ${pluginPaneView}` }
+    }
+    // 定位承载 pane：复用已有同 view pane → 空 pane 原地 → 替换当前激活 pane
+    if (!showWorkspacePanel.value) {
+      showWorkspacePanel.value = true
+      if (windowWidth.value <= 768) pushOverlayState()
+    }
+    let pane = findWorkspacePaneByView(targetView)
+    if (!pane) {
+      const empty = findEmptyWorkspacePane()
+      if (empty) {
+        pane = empty
+      } else {
+        pane = activePane.value
+      }
+      if (!pane) return { success: false, error: '没有可用的工作区区域' }
+      setActivePaneViewForPane(pane, targetView)
+    }
+    activateWorkspacePane(pane.id)
+    if (!pluginPaneView) mdPreviewPaneId.value = pane.id
+    if (!pluginPaneView && mdPreview.value.html) {
+      nextTick(() => {
+        const el = document.querySelector('.md-preview-content')
+        if (!el) return
+        if (el.querySelector('.mermaid-container[data-mermaid-source]')) renderMermaidDiagrams(el)
+        if (el.querySelector('.dot-container[data-dot-source]')) renderDotDiagrams(el)
+      })
+    }
+    return { success: true }
+  }
+} catch (e) {
+  /* ignore */
+}
+// 插件 pane 动态标题：插件 pane 组件不接收 props，插件可在自身组件里调用本钩子上报标题，
+// 宿主写入 pluginPaneDynamicTitles（reactive），pane 头部标题随之更新。
+// 参数：view（如 'plugin-pane:article'）、title（空串表示清除，回退插件静态 title）。
+try {
+  window.__jarvisSetPluginPaneTitle = (view, title) => {
+    const v = String(view || '').trim()
+    if (!isPluginPaneView(v)) return { success: false, error: `非法插件 pane 视图: ${v}` }
+    const t = String(title || '').trim()
+    if (t) pluginPaneDynamicTitles[v] = t
+    else delete pluginPaneDynamicTitles[v]
+    return { success: true }
+  }
+} catch (e) {
+  /* ignore */
+}
+// 暴露「用任意 Markdown 文本打开预览」的钩子给插件前端扩展。
+// 与 openMarkdownPreview 共用同一套渲染管线（marked + highlight.js + 图表 + 外链新标签页），
+// 但内容来自插件（如 hackernews 插件抓到的原文），不读磁盘文件。
+// 形态：优先渲染到工作区 pane（__jarvisOpenMarkdownPane）；宿主未提供 pane 能力时
+// 降级为浮动弹窗（不自动停靠到工作区 pane）。
+// 参数：{ title, content, nodeId }；返回 { success, error? }。
+try {
+  window.__jarvisOpenMarkdownPreview = (options = {}) => {
+    const content = options && options.content
+    if (typeof content !== 'string' || !content.trim()) {
+      return { success: false, error: 'Markdown 内容为空' }
+    }
+    const title = String(options.title || 'Markdown 预览')
+    if (typeof window.__jarvisOpenMarkdownPane === 'function') {
+      return window.__jarvisOpenMarkdownPane({
+        title,
+        content,
+        nodeId: options.nodeId || null,
+      })
+    }
+    // 降级：浮动弹窗
+    mdPreviewPaneId.value = null
+    imagePreview.value = null
+    imagePreviewPaneId.value = null
+    mdPreview.value = {
+      title,
+      path: '',
+      content,
+      html: openLinksInNewTab(marked.parse(content, { breaks: true })),
+      loading: false,
+      error: null,
+      agentId: null,
+      nodeId: options.nodeId || null,
+      baseDir: '',
+    }
+    nextTick(() => {
+      const el = document.querySelector('.md-preview-content')
+      if (!el) return
+      if (el.querySelector('.mermaid-container[data-mermaid-source]')) renderMermaidDiagrams(el)
+      if (el.querySelector('.dot-container[data-dot-source]')) renderDotDiagrams(el)
+    })
+    return { success: true }
+  }
+} catch (e) {
+  /* ignore */
+}
+// 复制工作区 pane 内 Markdown 预览的原始文本（供插件 pane 工具条调用）。
+try {
+  window.__jarvisCopyMarkdownPaneText = async () => {
+    const text = mdPreview.value?.content
+    if (!text) {
+      showToast('没有可复制的文字', 'error')
+      return { success: false, error: '没有可复制的文字' }
+    }
+    try {
+      await navigator.clipboard.writeText(text)
+      showToast('已复制到剪贴板', 'success')
+      return { success: true }
+    } catch (err) {
+      try {
+        const textArea = document.createElement('textarea')
+        textArea.value = text
+        textArea.style.position = 'fixed'
+        textArea.style.opacity = '0'
+        document.body.appendChild(textArea)
+        textArea.select()
+        document.execCommand('copy')
+        document.body.removeChild(textArea)
+        showToast('已复制到剪贴板', 'success')
+        return { success: true }
+      } catch (fallbackErr) {
+        showToast('复制失败，请手动复制', 'error')
+        return { success: false, error: '复制失败' }
+      }
+    }
+  }
+} catch (e) {
+  /* ignore */
+}
+// 把工作区 pane 内 Markdown 预览导出为图片（优先复制到剪贴板，降级下载）。
+// 供插件 pane 工具条调用；返回 { ok, mode?, error? }。
+try {
+  window.__jarvisExportMarkdownPaneImage = async () => {
+    const state = mdPreview.value
+    if (!state || !state.html) return { ok: false, error: '没有可导出的内容' }
+    const el = document.querySelector('.md-preview-content')
+    if (!el) return { ok: false, error: '预览内容不可见' }
+    const result = await exportElementAsImage(el, {
+      title: state.title || 'Markdown 预览',
+      subtitle: state.path || '',
+      time: new Date().toLocaleString(),
+      filename: `jarvis-md-preview-${Date.now()}`,
+    })
+    if (!result.ok) {
+      showToast(result.error || '导出失败', 'error')
+      return result
+    }
+    const tip = result.mode === 'clipboard'
+      ? '图片已复制到剪贴板'
+      : result.mode === 'clipboard+download'
+        ? '图片已复制并下载'
+        : '已下载图片'
+    showToast(tip, 'success')
+    return result
+  }
+} catch (e) {
+  /* ignore */
+}
+// 把工作区 pane 内 Markdown 预览导出为 PDF（浏览器打印 → 另存为 PDF）。
+try {
+  window.__jarvisExportMarkdownPanePdf = async () => {
+    const state = mdPreview.value
+    if (!state || !state.html) {
+      showToast('没有可导出的内容', 'error')
+      return { ok: false, error: '没有可导出的内容' }
+    }
+    const result = await exportMarkdownAsPdf({
+      html: state.html,
+      title: state.title || 'Markdown 预览',
+    })
+    if (!result.ok) {
+      showToast(result.error || '导出 PDF 失败', 'error')
+      return result
+    }
+    showToast('已打开打印对话框，选择「另存为 PDF」即可导出', 'success')
+    return result
+  }
+} catch (e) {
+  /* ignore */
+}
 // 刷新 Markdown 预览：磁盘文件可能已变更，用已保存的 path+nodeId 重新从磁盘读取，
 // 再走与 openMarkdownPreview 一致的渲染管线（本地图片内联 + marked + 图表）。
 async function refreshMarkdownPreview() {
