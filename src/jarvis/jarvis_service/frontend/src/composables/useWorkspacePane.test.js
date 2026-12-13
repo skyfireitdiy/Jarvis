@@ -118,6 +118,18 @@ function makeHarness(overrides = {}) {
   const activeTerminalId = ref(null)
   const terminalSessions = ref([])
   const restoreTerminalSessions = vi.fn(() => vi.fn(async () => {}))
+  // 关闭 pane / 切走视图时释放终端（App.vue 以 getter 注入）
+  const closeTerminal = vi.fn()
+  // 终端 attach 失败订阅（useTerminal 提供）：useWorkspacePane 顶部据此订阅 downgradeTerminalPanes
+  const terminalUnavailableListeners = new Set()
+  const onTerminalUnavailable = vi.fn((listener) => {
+    if (typeof listener !== 'function') return () => {}
+    terminalUnavailableListeners.add(listener)
+    return () => terminalUnavailableListeners.delete(listener)
+  })
+  const notifyTerminalUnavailable = (terminalId) => {
+    for (const listener of Array.from(terminalUnavailableListeners)) listener(terminalId)
+  }
   const focusFirstIn = vi.fn()
 
   const api = useWorkspacePane({
@@ -159,6 +171,9 @@ function makeHarness(overrides = {}) {
     activeTerminalId: () => activeTerminalId,
     terminalSessions: () => terminalSessions,
     restoreTerminalSessions: () => restoreTerminalSessions,
+    // 与 App.vue 一致：getter 注入（useWorkspacePane 内部二次求值）
+    onTerminalUnavailable: () => onTerminalUnavailable,
+    closeTerminal: () => closeTerminal,
     focusFirstIn: () => focusFirstIn,
     ...overrides,
   })
@@ -198,6 +213,9 @@ function makeHarness(overrides = {}) {
     activeTerminalId,
     terminalSessions,
     restoreTerminalSessions,
+    closeTerminal,
+    onTerminalUnavailable,
+    notifyTerminalUnavailable,
     focusFirstIn,
   }
 }
@@ -665,6 +683,21 @@ describe('useWorkspacePane', () => {
     expect(pane.view).toBe('preview')
     expect(pane.content).toEqual({ previewKind: 'image' })
   })
+  it('restoreWorkspacePaneLayout 后仍可分割（恢复的树必须是响应式对象）', () => {
+    localStorage.setItem('jarvis_workspace_pane_layout', JSON.stringify({
+      version: 3,
+      activePaneId: 'pane-1',
+      tree: { type: 'leaf', id: 'pane-1', view: 'file' },
+    }))
+    const { api } = makeHarness()
+    api.restoreWorkspacePaneLayout()
+    expect(api.workspacePaneCount.value).toBe(1)
+    // 恢复后分割必须生效（否则桌面端点「上下分」静默无反应）
+    api.splitWorkspacePane('pane-1', 'column')
+    expect(api.workspacePaneCount.value).toBe(2)
+    expect(api.workspacePaneTree.value.type).toBe('split')
+    expect(api.workspacePaneTree.value.direction).toBe('column')
+  })
   it('getWorkspacePaneTitle：plugin-pane 视图标题', () => {
     const { api } = makeHarness()
     const pane = api.workspacePaneTree.value
@@ -754,6 +787,93 @@ describe('useWorkspacePane', () => {
     expect(api2.workspacePaneTree.value.type).toBe('split')
   })
 
+  // ===== 终端标签归属持久化（多 pane 多 tab）=====
+  it('persistWorkspacePaneLayout：按标签记录 paneOf，恢复时各自回到原 pane', () => {
+    const { api, terminalSessions } = makeHarness()
+    terminalSessions.value = [
+      { terminal_id: 't1', interpreter: 'bash' },
+      { terminal_id: 't2', interpreter: 'bash' },
+      { terminal_id: 't3', interpreter: 'bash' },
+    ]
+    // 两个 terminal pane
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    const panes = []
+    const walk = (n) => {
+      if (!n) return
+      if (n.type === 'leaf') { panes.push(n); return }
+      ;(n.children || []).forEach(walk)
+    }
+    walk(api.workspacePaneTree.value)
+    expect(panes.length).toBe(2)
+    panes[0].view = 'terminal'
+    panes[1].view = 'terminal'
+    // pane1 两个标签，pane2 一个标签
+    api.addTerminalTabToPane(panes[0].id, 't1')
+    api.addTerminalTabToPane(panes[0].id, 't2')
+    api.addTerminalTabToPane(panes[1].id, 't3')
+    api.setPaneActiveTerminalId(panes[0].id, 't2')
+    api.setPaneActiveTerminalId(panes[1].id, 't3')
+    api.persistWorkspacePaneLayout()
+    const payload = JSON.parse(localStorage.getItem('jarvis_workspace_pane_layout'))
+    // 标签清单是全局唯一的，paneOf 记录每个标签落在哪个 pane
+    expect(payload.terminalTabs.tabs.sort()).toEqual(['t1', 't2', 't3'])
+    expect(payload.terminalTabs.paneOf.t1).toBe(panes[0].id)
+    expect(payload.terminalTabs.paneOf.t3).toBe(panes[1].id)
+    // 恢复到新 harness（模拟刷新）：会话此时已就绪
+    const { api: api2, terminalSessions: sessions2 } = makeHarness()
+    sessions2.value = [
+      { terminal_id: 't1', interpreter: 'bash' },
+      { terminal_id: 't2', interpreter: 'bash' },
+      { terminal_id: 't3', interpreter: 'bash' },
+    ]
+    api2.restoreWorkspacePaneLayout()
+    expect(api2.paneTerminalTabIds(panes[0].id).sort()).toEqual(['t1', 't2'])
+    expect(api2.paneTerminalTabIds(panes[1].id)).toEqual(['t3'])
+    // 激活项按 pane 各自恢复
+    expect(api2.paneActiveTerminalIdOf(panes[0].id)).toBe('t2')
+    expect(api2.paneActiveTerminalIdOf(panes[1].id)).toBe('t3')
+  })
+  it('restoreWorkspacePaneLayout：会话尚未恢复时也先登记标签归属（不丢标签）', () => {
+    const { api, terminalSessions } = makeHarness()
+    terminalSessions.value = [{ terminal_id: 't1', interpreter: 'bash' }]
+    const rootId = api.workspacePaneTree.value.id
+    api.splitWorkspacePane(rootId, 'row')
+    const panes = []
+    const walk = (n) => {
+      if (!n) return
+      if (n.type === 'leaf') { panes.push(n); return }
+      ;(n.children || []).forEach(walk)
+    }
+    walk(api.workspacePaneTree.value)
+    panes[0].view = 'terminal'
+    panes[1].view = 'terminal'
+    api.addTerminalTabToPane(panes[0].id, 't1')
+    api.addTerminalTabToPane(panes[1].id, 't2')
+    api.persistWorkspacePaneLayout()
+    // 刷新：terminalSessions 还是空的（restoreTerminalSessions 尚未完成）
+    const { api: api2, terminalSessions: sessions2 } = makeHarness()
+    sessions2.value = []
+    api2.restoreWorkspacePaneLayout()
+    expect(api2.paneTerminalTabIds(panes[0].id)).toEqual(['t1'])
+    expect(api2.paneTerminalTabIds(panes[1].id)).toEqual(['t2'])
+    // 会话恢复后标签栏即可显示（paneTerminalTabsOf 按会话过滤）
+    sessions2.value = [
+      { terminal_id: 't1', interpreter: 'bash' },
+      { terminal_id: 't2', interpreter: 'bash' },
+    ]
+    expect(api2.paneTerminalTabsOf(panes[0].id).map(t => t.terminal_id)).toEqual(['t1'])
+    expect(api2.paneTerminalTabsOf(panes[1].id).map(t => t.terminal_id)).toEqual(['t2'])
+  })
+  it('terminalPaneOfId：关闭标签后仍记住原 pane（供「同步」放回原处）', () => {
+    const { api, terminalSessions } = makeHarness()
+    terminalSessions.value = [{ terminal_id: 't1', interpreter: 'bash' }]
+    api.addTerminalTabToPane('pane-1', 't1')
+    expect(api.terminalPaneOfId('t1')).toBe('pane-1')
+    api.removeTerminalTabFromPane('pane-1', 't1')
+    expect(api.paneTerminalTabIds('pane-1')).toEqual([])
+    expect(api.terminalPaneOfId('t1')).toBe('pane-1')
+  })
   it('restoreWorkspacePaneLayout：脏数据回退默认单 leaf', () => {
     localStorage.setItem('jarvis_workspace_pane_layout', JSON.stringify({ version: 2, activePaneId: 'x', tree: { type: 'split', direction: 'row', ratio: 0.5, children: [{ type: 'leaf', id: 'pane-1', view: 'file' }, { type: 'leaf', id: 'pane-1', view: 'file' }] } }))
     const { api } = makeHarness()
@@ -1003,6 +1123,68 @@ describe('useWorkspacePane', () => {
     expect(tree.terminalId).toBe('term-1')
   })
 
+  it('restoreWorkspacePaneContents：多标签 terminal pane 按标签清单判存活（不只认 content.terminalId）', async () => {
+    const { api, agentList, terminalSessions, activeTerminalId } = makeHarness()
+    // 模拟刷新恢复后的状态：标签归属已由 restorePersistedTerminalTabs 重建，
+    // 但 content 只记了「激活的那一个」（t2），非激活标签 t1 只能从标签清单得知。
+    const tree = {
+      type: 'leaf',
+      id: 'pane-1',
+      view: 'terminal',
+      sessionPanelId: null,
+      agentId: null,
+      terminalId: 't2',
+      content: { terminalId: 't2' },
+    }
+    api.workspacePaneTree.value = tree
+    agentList.value = [{ agent_id: 'agent-1', name: 'Agent 1' }]
+    api.adoptTerminalTabsForPane('pane-1', ['t1', 't2'], 't2')
+    // 只有非激活标签 t1 存活（t2 已死）：仍应保持 terminal 视图，不能整块降级
+    terminalSessions.value = [{ terminal_id: 't1' }]
+    await api.restoreWorkspacePaneContents()
+    expect(tree.view).toBe('terminal')
+    expect(tree.content).toBeNull()
+    expect(activeTerminalId.value).toBe('t1')
+    expect(api.paneTerminalTabIds('pane-1')).toEqual(['t1', 't2'])
+  })
+  it('restoreWorkspacePaneContents：terminal 标签全部不存活时降级为空并清掉标签归属', async () => {
+    const { api, agentList, terminalSessions } = makeHarness()
+    const tree = {
+      type: 'leaf',
+      id: 'pane-1',
+      view: 'terminal',
+      sessionPanelId: null,
+      agentId: null,
+      content: { terminalId: 'term-gone' },
+    }
+    api.workspacePaneTree.value = tree
+    agentList.value = [{ agent_id: 'agent-1', name: 'Agent 1' }]
+    api.adoptTerminalTabsForPane('pane-1', ['term-gone'], null)
+    terminalSessions.value = []
+    await api.restoreWorkspacePaneContents()
+    expect(tree.view).toBe('empty')
+    expect(tree.terminalId).toBeNull()
+    expect(api.paneTerminalTabIds('pane-1')).toEqual([])
+    // 已确认不存活的终端不再占着 pane 标签列表（避免刷新后反复降级 / 残留死标签）
+    expect(api.paneActiveTerminalIdOf('pane-1')).toBeNull()
+  })
+  it('restoreWorkspacePaneContents：terminal 标签全部不存活且 paneOf 已丢失时仍降级为空', async () => {
+    const { api, agentList, terminalSessions } = makeHarness()
+    const tree = {
+      type: 'leaf',
+      id: 'pane-1',
+      view: 'terminal',
+      sessionPanelId: null,
+      agentId: null,
+      content: { terminalId: 'term-gone' },
+    }
+    api.workspacePaneTree.value = tree
+    agentList.value = [{ agent_id: 'agent-1', name: 'Agent 1' }]
+    terminalSessions.value = []
+    await api.restoreWorkspacePaneContents()
+    expect(tree.view).toBe('empty')
+    expect(tree.terminalId).toBeNull()
+  })
   it('restoreWorkspacePaneContents：terminal 会话不存在时降级为空', async () => {
     const { api, agentList, terminalSessions } = makeHarness()
     const tree = {
@@ -1044,6 +1226,83 @@ describe('useWorkspacePane', () => {
     api.downgradeTerminalPanes('term-2')
     expect(tree.children[1].view).toBe('empty')
     expect(tree.children[1].content).toBeNull()
+  })
+
+  it('onTerminalUnavailable：注入后 attach 失败会把承载该终端的 pane 降级', () => {
+    const { api, notifyTerminalUnavailable } = makeHarness()
+    // 订阅已改为延迟执行（避免 setup 期求值 getter 触发 TDZ），需显式触发一次。
+    api.subscribeTerminalUnavailable()
+    const rootId = api.workspacePaneTree.value.id
+    api.setActivePaneViewForPane(api.workspacePaneTree.value, 'terminal')
+    api.workspacePaneTree.value.terminalId = 'term-x'
+    notifyTerminalUnavailable('term-x')
+    const leaf = api.findWorkspacePaneById(api.workspacePaneTree.value, rootId)
+    expect(leaf.view).toBe('empty')
+    expect(leaf.terminalId).toBeNull()
+  })
+
+  it('closeWorkspacePane：关闭 terminal pane 时仅 detach 其绑定的终端（不 kill 后端进程）', () => {
+    const { api, closeTerminal } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.setActivePaneViewForPane(api.workspacePaneTree.value, 'terminal')
+    api.workspacePaneTree.value.terminalId = 'term-1'
+    api.splitWorkspacePane(rootId, 'row')
+    const secondId = api.activePaneId.value
+    api.setActivePaneViewForPane(api.findWorkspacePaneById(api.workspacePaneTree.value, secondId), 'terminal')
+    api.findWorkspacePaneById(api.workspacePaneTree.value, secondId).terminalId = 'term-2'
+    api.closeWorkspacePane(secondId)
+    expect(closeTerminal).toHaveBeenCalledWith('term-2')
+    // 原 pane 的终端不受影响
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, rootId).terminalId).toBe('term-1')
+  })
+
+  it('closeWorkspacePane：仅剩一个 terminal leaf 时降级为空并 detach 终端', () => {
+    const { api, closeTerminal } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.setActivePaneViewForPane(api.workspacePaneTree.value, 'terminal')
+    api.workspacePaneTree.value.terminalId = 'term-only'
+    api.closeWorkspacePane(rootId)
+    expect(api.workspacePaneCount.value).toBe(1)
+    const leaf = api.findWorkspacePaneById(api.workspacePaneTree.value, rootId)
+    expect(leaf.view).toBe('empty')
+    expect(leaf.terminalId).toBeNull()
+    expect(closeTerminal).toHaveBeenCalledWith('term-only')
+  })
+
+  it('setActivePaneViewForPane：从 terminal 切走时 detach 该 pane 绑定的终端', () => {
+    const { api, closeTerminal } = makeHarness()
+    const pane = api.workspacePaneTree.value
+    api.setActivePaneViewForPane(pane, 'terminal')
+    pane.terminalId = 'term-leave'
+    api.setActivePaneViewForPane(pane, 'file')
+    expect(pane.view).toBe('file')
+    expect(pane.terminalId).toBeNull()
+    expect(closeTerminal).toHaveBeenCalledWith('term-leave')
+  })
+
+  it('setActivePaneViewForPane：切到 terminal 自身时不释放终端（新建终端后不得被杀）', () => {
+    const { api, closeTerminal } = makeHarness()
+    const pane = api.workspacePaneTree.value
+    api.setActivePaneViewForPane(pane, 'terminal')
+    pane.terminalId = 'term-new'
+    // 新建终端回包后 showWorkspaceHostView('terminal') 会把承载 pane 重新置为 terminal 视图
+    api.setActivePaneViewForPane(pane, 'terminal')
+    expect(pane.view).toBe('terminal')
+    expect(pane.terminalId).toBe('term-new')
+    expect(closeTerminal).not.toHaveBeenCalled()
+  })
+  it('sanitizeWorkspacePaneNode：恢复后回填运行时 leaf.terminalId（避免刷新后误补建终端）', () => {
+    localStorage.setItem('jarvis_workspace_pane_layout', JSON.stringify({
+      version: 3,
+      activePaneId: 'pane-1',
+      tree: { type: 'leaf', id: 'pane-1', view: 'terminal', content: { terminalId: 'term-restored' } },
+    }))
+    const { api } = makeHarness()
+    api.restoreWorkspacePaneLayout()
+    const leaf = api.workspacePaneTree.value
+    expect(leaf.view).toBe('terminal')
+    expect(leaf.terminalId).toBe('term-restored')
+    expect(leaf.content).toStrictEqual({ terminalId: 'term-restored' })
   })
 
   it('setSplitWorkspaceContainerRef：注册/移除容器并触发 scheduleWorkspaceLayout', () => {
@@ -1984,5 +2243,25 @@ describe('useWorkspacePane', () => {
     await api.restoreWorkspacePaneContents()
     expect(tree.view).toBe('session')
     expect(tree.content).toBeNull()
+  })
+  // ===== 终端标签登记（「同步」恢复会话后必须能被标签栏看到） =====
+  it('addTerminalTabToPane：登记后 paneTerminalTabsOf 能查到该会话，且幂等', () => {
+    const { api, terminalSessions } = makeHarness()
+    terminalSessions.value = [{ terminal_id: 't1', interpreter: 'bash' }]
+    api.addTerminalTabToPane('pane-1', 't1')
+    api.addTerminalTabToPane('pane-1', 't1')
+    expect(api.paneTerminalTabsOf('pane-1').map(t => t.terminal_id)).toEqual(['t1'])
+  })
+  it('paneTerminalTabsOf：会话不在 terminalSessions 中时被过滤（关闭标签后标签消失）', () => {
+    const { api, terminalSessions } = makeHarness()
+    terminalSessions.value = [{ terminal_id: 't1', interpreter: 'bash' }]
+    api.addTerminalTabToPane('pane-1', 't1')
+    // 关闭标签 = 从 terminalSessions 移除（detach，后端进程仍存活）
+    terminalSessions.value = []
+    expect(api.paneTerminalTabsOf('pane-1')).toEqual([])
+    // 「同步」把会话加回全局列表后，重新登记即可恢复显示
+    terminalSessions.value = [{ terminal_id: 't1', interpreter: 'bash' }]
+    api.addTerminalTabToPane('pane-1', 't1')
+    expect(api.paneTerminalTabsOf('pane-1').map(t => t.terminal_id)).toEqual(['t1'])
   })
 })

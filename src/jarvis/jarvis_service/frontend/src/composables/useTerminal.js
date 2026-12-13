@@ -230,7 +230,7 @@ export function useTerminal({
   }
   // 在指定节点创建终端并绑定到指定 pane（分屏终端「分割即新建」）。
   // 调用方需先 requestTerminalForPane 登记绑定，本函数只负责发创建消息。
-  function createTerminalForPane(paneId, nodeId) {
+  function createTerminalForPane(paneId, nodeId, workingDir = '') {
     if (!socket.value) {
       console.warn('[independent-terminal] No socket connection')
       // 创建请求发不出去：撤销刚登记的绑定，避免残留请求误绑后续终端
@@ -240,6 +240,9 @@ export function useTerminal({
     const normalizedNodeId = String(nodeId || '').trim()
     const payload = {}
     if (normalizedNodeId) payload.node_id = normalizedNodeId
+    // 工作目录：与 createTerminal / createTerminalForAgent 保持一致（在 Agent 工作目录下开终端）
+    const normalizedWorkingDir = String(workingDir || '').trim()
+    if (normalizedWorkingDir) payload.working_dir = normalizedWorkingDir
     const message = { type: 'terminal_create', payload }
     socket.value.send(JSON.stringify(message))
     markTerminalCreationPending()
@@ -1329,10 +1332,11 @@ export function useTerminal({
     showWorkspaceHostView('terminal')
   }
 
-  function closeTerminal(terminalId) {
-    // 关闭标签页仅关闭本地 xterm 视图，不退出实际终端进程（类似 tmux detach）。
-    // 后端会话保留，可通过「同步」按钮重新恢复（restoreTerminalSessions）。
-  
+  // 关闭终端：默认只关闭本地 xterm 视图（类似 tmux detach，后端会话保留，可「同步」恢复）。
+  // kill=true 时同时请求后端结束进程（分屏 pane 被关闭时使用，避免留下无人承载的终端）。
+  // 注意：本函数会被 terminal_closed 回包路径复用（useMessage），那里必须保持默认 kill=false，
+  // 否则会「收到已关闭通知 → 再发一次关闭请求」形成回环。
+  function closeTerminal(terminalId, { kill = false } = {}) {
     // 清理终端实例
     const sessionIndex = terminalSessions.value.findIndex(t => t.terminal_id === terminalId)
     if (sessionIndex !== -1) {
@@ -1344,18 +1348,30 @@ export function useTerminal({
           console.warn('[independent-terminal] Failed to dispose terminal', error)
         }
       }
+      if (session.resizeObserver) {
+        try { session.resizeObserver.disconnect() } catch (e) {}
+      }
       // 从数组中移除
       terminalSessions.value.splice(sessionIndex, 1)
     }
-  
+
     // 如果关闭的是当前激活的终端，切换到另一个
     if (activeTerminalId.value === terminalId) {
       activeTerminalId.value = terminalSessions.value.length > 0 ? terminalSessions.value[0].terminal_id : null
     }
-  
+
     // 清理 ref
     independentTerminalHosts.value.delete(terminalId)
     lastSentTerminalSize.delete(terminalId)
+
+    // 结束后端进程：关闭 pane 即「关掉这个终端」，否则进程会一直存活并可能被后续同步重新拉回
+    if (kill && socket.value) {
+      try {
+        socket.value.send(JSON.stringify({ type: 'terminal_close', payload: { terminal_id: terminalId } }))
+      } catch (e) {
+        console.warn('[independent-terminal] Failed to send terminal_close:', e)
+      }
+    }
   }
 
   const TERMINAL_PANEL_MIN_WIDTH = 400

@@ -24,8 +24,9 @@
 //   layoutGitDiffEditor / disposeDiffEditorForPane / disposeAllDiffEditors / loadDiffForPane（getter 注入）
 // - getter 注入（定义在调用点之后，内部通过 xxx() 二次求值）：panels / activePanelId /
 //   getPanelAgent / workspaceSessionPanelId / agentList / gitAgentId / switchAgent /
-//   activeTerminalId / terminalSessions / restoreTerminalSessions / focusFirstIn
-import { computed, nextTick, ref, triggerRef, watch } from 'vue'
+//   activeTerminalId / terminalSessions / restoreTerminalSessions / onTerminalUnavailable /
+//   closeTerminal（getter）/ focusFirstIn
+import { computed, nextTick, reactive, ref, triggerRef, watch } from 'vue'
 import { usePlugins } from './usePlugins.js'
 import { fetchPluginExtensions, loadExtensionComponent } from '../pluginExtensions.js'
 export function useWorkspacePane({
@@ -63,7 +64,11 @@ export function useWorkspacePane({
   activeTerminalId,
   terminalSessions,
   restoreTerminalSessions,
-  onTerminalUnavailable,
+  // 终端 attach 失败订阅（useTerminal 提供）。App.vue 以 getter 注入（该符号定义在调用点之后，
+  // 直接传值会触发 TDZ：Cannot access 'xxx' before initialization），内部二次求值。
+  onTerminalUnavailable: onTerminalUnavailableGetter = null,
+  // 关闭 pane 时释放其绑定的终端（从标签栏移除）。App.vue 以 getter 注入（定义在调用点之后）。
+  closeTerminal: closeTerminalGetter = null,
   focusFirstIn,
   // pane -> 绑定文件（useWorkspaceEditor 内的 reactive Map）。
   // 编辑器侧所有写入都经 setPaneViewPath 写这份 Map，模板直读即可响应式更新标签高亮。
@@ -116,6 +121,40 @@ export function useWorkspacePane({
   const notifyPreviewPaneRestored = typeof onPreviewPaneRestoredCb === 'function'
     ? (paneId) => { try { onPreviewPaneRestoredCb(paneId) } catch (e) { console.warn('[workspace-pane] onPreviewPaneRestored failed', e) } }
     : () => {}
+  // 终端「已不可用」订阅（来自 useTerminal）：attach 失败（进程已死 / 节点离线）时把承载该终端的
+  // pane 降级为空，避免 pane 停在 terminal 视图反复渲染空 XTerm。
+  // ⚠️ 依赖以 getter 注入（App.vue 的 useTerminal 解构在 useWorkspacePane 调用点之后），
+  // 且**绝不能在 setup 期间立即求值**：此时 useTerminal 尚未执行，getter 返回的绑定仍处于
+  // TDZ（Cannot access 'zy' before initialization），会直接让整个 App 挂载失败白屏。
+  // 因此订阅动作延迟到首次真正需要时（restoreTerminalSessions 触发 notify 之前）执行。
+  let terminalUnavailableSubscribed = false
+  // 「终端已不可用」回调（降级 + 释放）的幂等订阅：两个回调共用同一次订阅动作。
+  // 注意：订阅失败（getter 尚未就绪）时不置位标志，允许后续调用再试一次。
+  let terminalUnavailableCallbacks = null
+  function ensureTerminalUnavailableSubscribed() {
+    if (terminalUnavailableSubscribed) return
+    const fn = typeof onTerminalUnavailableGetter === 'function' ? onTerminalUnavailableGetter() : null
+    if (typeof fn !== 'function') return
+    terminalUnavailableSubscribed = true
+    terminalUnavailableCallbacks = {
+      onUnavailable: (terminalId) => {
+        downgradeTerminalPanes(terminalId)
+        // 同步释放该 pane 绑定的终端（从标签栏移除 + 结束后端进程）：
+        // 只降级不释放的话，pane 变成空区域，但那个已死的终端仍留在标签栏里，
+        // 点它又会挂载 host → attach 失败 → 再降级，形成「标签栏 ↔ 空 pane」的反复抖动。
+        try { closeTerminal()?.(terminalId, { kill: true }) } catch (e) { console.warn('[workspace-pane] close unavailable terminal failed:', e) }
+      },
+    }
+    try { fn(terminalUnavailableCallbacks.onUnavailable) } catch (e) { console.warn('[workspace-pane] subscribe onTerminalUnavailable failed', e) }
+  }
+  // 关闭 pane 时释放终端：getter 可能尚未就绪（调用点之后定义），故二次求值 + 存在性判断。
+  // 注意：这里返回的是「终端关闭函数」本身（调用方写 closeTerminal()(id, opts)），
+  // 不能写成 (...args) => fn(...args) 的转发器 —— 那样 closeTerminal() 会直接执行关闭，
+  // 返回值 undefined 再被当作函数调用，导致 TypeError 且终端从未真正关闭。
+  const closeTerminal = () => {
+    const fn = typeof closeTerminalGetter === 'function' ? closeTerminalGetter() : null
+    return typeof fn === 'function' ? fn : null
+  }
 
 const EDITOR_PANEL_MIN_WIDTH = 360
 const EDITOR_PANEL_MIN_HEIGHT = 260
@@ -798,7 +837,10 @@ function computeSplitDirection() {
 // 注意：session / chat / terminal leaf 不能把承载内容复制给新 leaf（否则同一 Panel 或同一
 // host 单例被两个 pane 承载，xterm / chat 状态会争抢），因此切分时新 leaf 一律为 file leaf。
 function splitWorkspacePane(paneId, direction) {
-  if (windowWidth.value <= 768) return
+  // 移动端保护：windowWidth 明确 <= 768 时拒绝；windowWidth 尚未初始化（0）时
+  // 用「布局已恢复」作为放行依据，避免桌面端首次点击分屏被静默拒绝（看起来像卡死）。
+  if (windowWidth.value > 0 && windowWidth.value <= 768) return
+  if (!(windowWidth.value > 768) && !workspacePaneSplitAllowed) return
   const parent = findWorkspacePaneParent(workspacePaneTree.value, paneId)
   const target = findWorkspacePaneById(workspacePaneTree.value, paneId)
   if (!target) return
@@ -807,6 +849,12 @@ function splitWorkspacePane(paneId, direction) {
   // 新 pane 一律为「空」leaf：不带 file/session/chat/terminal 任何属性，
   // 用户需显式打开文件/会话才会赋予内容（避免新 pane 凭空显示文件或会话）。
   const newLeaf = createWorkspacePaneLeaf('empty')
+  // 新 leaf 保持 'empty'（与其它视图分割语义一致：新区域是中性空区域）。
+  // 唯一例外是 terminal：splitTerminalPane 会在分割后立刻把新 leaf 改成 terminal 并新建终端，
+  // 若这里先渲染一次 empty 占位再切换，会多一次子树卸载/重建（xterm 容器抖动），
+  // 因此仅对 terminal 让新 leaf 直接继承视图（内容不继承，terminalId 仍为空：
+  // 同一终端 host 绝不能被两个 pane 同时承载）。
+  if (target.view === 'terminal') newLeaf.view = 'terminal'
   const splitNode = {
     type: 'split',
     direction: direction === 'column' ? 'column' : 'row',
@@ -832,6 +880,22 @@ function splitWorkspacePane(paneId, direction) {
     if (currentPath) syncPaneViewPath(target.id, currentPath)
   }
   activePaneId.value = newLeaf.id
+  // 终端 pane 首次分割：把原 pane 的终端标签复制给新 pane（各自独立的标签栏）。
+  // 与 file pane 的 workspacePaneTabs 语义一致：分割后两边互不影响，可各自增删标签。
+  if (target.view === 'terminal') {
+    // ⚠ 不能把原 pane 的终端标签复制给新 pane：
+    // 同一终端只能被一个 pane 承载。复制后两个 pane 的标签栏都指向同一个 terminal_id，
+    // 调用方（splitTerminalPane）随后给新 pane 新建终端，新 pane 就变成「原终端 + 新终端」两个标签；
+    // 而原终端在另一个 pane 里正被渲染，两个 TerminalPanel 争抢同一 hostEl
+    // （setHostRef 互相覆盖 → xterm 反复 dispose/重建）→ 整页卡死。
+    // 正确语义：新 pane 从「无标签」开始，只承载它自己新建的终端。
+    // 新 pane 尚无自己的终端：激活项显式置空，避免回退到全局 activeTerminalId。
+    setPaneActiveTerminalId(newLeaf.id, null)
+    // 原 pane 若还没有运行时激活项，用它的 leaf.terminalId 补齐
+    if (!paneActiveTerminalIdOf(target.id) && target.terminalId) {
+      setPaneActiveTerminalId(target.id, target.terminalId)
+    }
+  }
   // 分割会改变布局，若此前处于最大化则先还原
   maximizedPaneId.value = null
   persistWorkspacePaneLayout()
@@ -842,19 +906,67 @@ function splitWorkspacePane(paneId, direction) {
 }
 // 关闭指定 leaf：兄弟节点顶替；仅剩一个 leaf 时不允许关闭。
 function closeWorkspacePane(paneId) {
-  if (workspacePaneCount.value <= 1) return
+  // 仅剩一个 leaf 时不允许「关闭 pane」，但若该 leaf 承载终端，仍应释放它绑定的终端：
+  // 否则该终端会从标签栏消失却继续占用后端进程（且 leaf.terminalId 残留，下次切回误判已绑定）。
+  // 语义：关闭最后一个 terminal pane = 关掉这个终端，pane 本身降级为空区域。
+  if (workspacePaneCount.value <= 1) {
+    const only = findWorkspacePaneById(workspacePaneTree.value, paneId)
+    if (only && only.view === 'terminal') {
+      const terminalId = only.terminalId
+      only.view = 'empty'
+      only.agentId = null
+      only.sessionPanelId = null
+      only.terminalId = null
+      only.content = null
+      setPaneActiveTerminalId(paneId, null)
+      if (terminalId) {
+        // 仅 detach：关闭 pane 不杀后端进程，终端仍可被「同步」重新拉回。
+        try { closeTerminal()?.(terminalId) } catch (e) { console.warn('[workspace-pane] close terminal for last pane failed:', e) }
+      }
+      persistWorkspacePaneLayout()
+    }
+    return
+  }
   const parent = findWorkspacePaneParent(workspacePaneTree.value, paneId)
   if (!parent) return
   const index = parent.children.findIndex(child => child.type === 'leaf' && child.id === paneId)
   if (index < 0) return
+  // 摘除前先留存该 leaf（关闭后无法再从树上定位，terminalId 需据此释放）
+  const closedLeaf = parent.children[index]
   parent.children.splice(index, 1)
   // 该 pane 的独立标签列表一并丢弃（其文件若仍被其他 pane 引用则保持）
   workspacePaneTabs().delete(paneId)
   workspacePaneTabsVersion().value += 1
+  // 终端 pane 的标签归属同样丢弃（终端本身由下面的释放逻辑处理）
+  paneTerminalTabs.delete(paneId)
+  paneTerminalTabsVersion.value += 1
+  setPaneActiveTerminalId(paneId, null)
   // 该 pane 若承载 diff，释放其独立 diff 实例
   disposeDiffEditorForPane()(paneId)
   // 该 pane 若承载预览，通知宿主清掉停靠记录（预览状态一并关闭）
   if (!findWorkspacePaneById(workspacePaneTree.value, paneId)) notifyPreviewPaneClosed(paneId)
+  // 该 pane 若承载终端：关闭 pane 即释放它绑定的终端（从标签栏移除，语义与标签页的 ✕ 一致）。
+  // 必须在从树上摘除前取到 terminalId —— 摘除后无法再定位该 leaf。
+  const closedTerminals = new Set()
+  if (closedLeaf && closedLeaf.view === 'terminal') {
+    for (const t of paneTerminalTabsOf(paneId)) closedTerminals.add(t.terminal_id)
+    const activeClosed = paneActiveTerminalIdOf(paneId)
+    if (activeClosed) closedTerminals.add(activeClosed)
+    if (closedLeaf.terminalId) closedTerminals.add(closedLeaf.terminalId)
+  }
+  if (closedTerminals.size > 0) {
+    // 先断开关联再释放：closeTerminal 会触发 terminalSessions 变化，App 侧 watch 若看到
+    // 「terminal pane + terminalId 指向一个已不存在的会话」就会自动补建终端，
+    // 在 pane 已关闭的场景下会凭空多建一个终端（甚至反复补建）。清空 terminalId 后
+    // 该 pane 已不在树上，watch 也不会再命中它。
+    closedLeaf.terminalId = null
+    closedLeaf.content = null
+    // 仅 detach：关闭 pane 不杀后端进程。终端进程继续存活，可用「同步」重新拉回
+    // （关闭 = 关掉视图，不是终止进程）。
+    for (const terminalId of closedTerminals) {
+      try { closeTerminal()?.(terminalId) } catch (e) { console.warn('[workspace-pane] close terminal for closed pane failed:', e) }
+    }
+  }
   // 父节点只剩一个 child 时，用该 child 顶替父节点（压缩冗余层级）
   if (parent.children.length === 1) {
     const only = parent.children[0]
@@ -1047,6 +1159,7 @@ function isSameTabPaneKind(pane, kind) {
   if (!pane || pane.type !== 'leaf') return false
   if (kind === 'session') return pane.view === 'session'
   if (kind === 'file') return pane.view === 'file'
+  if (kind === 'terminal') return pane.view === 'terminal'
   return false
 }
 // 从源 pane 移除一个 tab（session 或 file）。返回是否成功。
@@ -1093,6 +1206,33 @@ function removeTabFromPane(sourcePane, kind, payload) {
     }
     return true
   }
+  if (kind === 'terminal') {
+    const terminalId = payload.terminalId
+    if (!terminalId) return false
+    const ids = paneTerminalTabs.get(sourcePane.id)
+    if (!ids) return false
+    const idx = ids.indexOf(terminalId)
+    if (idx < 0) return false
+    ids.splice(idx, 1)
+    paneTerminalTabsVersion.value += 1
+    const remaining = ids.slice()
+    const wasActive = paneActiveTerminalIdOf(sourcePane.id) === terminalId
+    // 源 pane 的激活项指向被移走的终端：切到剩余标签（或清空）
+    if (wasActive) {
+      const next = remaining.length > 0 ? remaining[Math.min(idx, remaining.length - 1)] : null
+      setPaneActiveTerminalId(sourcePane.id, next)
+      sourcePane.terminalId = next
+      sourcePane.content = next ? { terminalId: next } : null
+    }
+    // ⚠ 终端本身不销毁：它只是换了承载它的 pane（同一终端绝不能被两个 pane 同时渲染）。
+    if (remaining.length === 0) {
+      sourcePane.view = 'empty'
+      sourcePane.terminalId = null
+      sourcePane.content = null
+      setPaneActiveTerminalId(sourcePane.id, null)
+    }
+    return true
+  }
   return false
 }
 // 把源 pane 的某个 tab 拆成新 pane：在源 pane 的 position 侧分割出新 leaf 承载该 tab。
@@ -1105,7 +1245,12 @@ function detachTabToNewPane(sourcePaneId, kind, payload, position = 'right') {
   const pos = ['left', 'right', 'up', 'down'].includes(position) ? position : 'right'
   // 先构造新 leaf 并插入，再从源 pane 移除 tab（保证失败时源 pane 不被破坏）
   let newLeaf
-  if (kind === 'session') {
+  if (kind === 'terminal') {
+    const terminalId = payload.terminalId
+    if (!terminalId) return null
+    if (!(paneTerminalTabs.get(source.id) || []).includes(terminalId)) return null
+    newLeaf = createWorkspacePaneLeaf('terminal')
+  } else if (kind === 'session') {
     const panelId = payload.panelId
     if (!panelId) return null
     if (!paneSessionPanelIds(source).includes(panelId)) return null
@@ -1118,6 +1263,14 @@ function detachTabToNewPane(sourcePaneId, kind, payload, position = 'right') {
     newLeaf = createWorkspacePaneLeaf('file')
   }
   if (!insertWorkspacePaneBeside(newLeaf, sourcePaneId, pos)) return null
+  // 终端标签迁移到新 pane：必须在 removeTabFromPane 之前登记归属，
+  // 否则源 pane 被移空降级为 empty 时，removeTabFromPane 会按「已无标签」清掉 terminalId，
+  // 而那一刻新 pane 还没登记，标签会变成无人承载的孤儿（从标签栏消失）。
+  if (kind === 'terminal') {
+    paneTerminalTabs.set(newLeaf.id, [payload.terminalId])
+    paneTerminalTabsVersion.value += 1
+    setTerminalPaneOf(payload.terminalId, newLeaf.id)
+  }
   // 插入成功后再从源 pane 移除该 tab
   if (!removeTabFromPane(source, kind, payload)) {
     // 理论上不会发生（前面已校验存在）；兜底回滚新 leaf
@@ -1129,6 +1282,11 @@ function detachTabToNewPane(sourcePaneId, kind, payload, position = 'right') {
     workspacePaneTabs().set(newLeaf.id, [path])
     workspacePaneTabsVersion().value += 1
     syncPaneViewPath(newLeaf.id, path)
+  } else if (kind === 'terminal') {
+    const terminalId = payload.terminalId
+    setPaneActiveTerminalId(newLeaf.id, terminalId)
+    newLeaf.terminalId = terminalId
+    newLeaf.content = { terminalId }
   }
   activePaneId.value = newLeaf.id
   maximizedPaneId.value = null
@@ -1181,6 +1339,32 @@ function moveTabToPane(sourcePaneId, targetPaneId, kind, payload) {
       workspacePaneTabsVersion().value += 1
     }
     syncPaneViewPath(target.id, path)
+  } else if (kind === 'terminal') {
+    const terminalId = payload.terminalId
+    if (!terminalId) return false
+    const ids = paneTerminalTabs.get(source.id)
+    if (!ids || !ids.includes(terminalId)) return false
+    // 目标已承载该终端：忽略（同一终端只能被一个 pane 渲染）
+    if ((paneTerminalTabs.get(target.id) || []).includes(terminalId)) return false
+    // 空 pane 先转为 terminal pane（必须在 removeTabFromPane 之前完成：
+    // 源 pane 被移空时会降级为 empty 并清掉 terminalId，若目标尚未就绪，标签会变成孤儿）
+    if (targetIsEmpty) {
+      target.view = 'terminal'
+      target.terminalId = null
+      target.content = null
+    }
+    addTerminalTabToPane(target.id, terminalId)
+    setPaneActiveTerminalId(target.id, terminalId)
+    target.terminalId = terminalId
+    target.content = { terminalId }
+    if (!removeTabFromPane(source, kind, payload)) {
+      // 兜底回滚（前面已校验存在，理论上不会发生）
+      removeTerminalTabFromPane(target.id, terminalId)
+      target.terminalId = null
+      target.content = null
+      setPaneActiveTerminalId(target.id, null)
+      return false
+    }
   } else {
     return false
   }
@@ -1197,7 +1381,198 @@ function moveTabToPane(sourcePaneId, targetPaneId, kind, payload) {
 // 下次刷新不会再把已死的终端恢复出来。
 function closePaneForTerminal(terminalId) {
   if (!terminalId) return
-  downgradeTerminalPanes(terminalId)
+  // ⚠️ 这里绝不能「降级 pane」。
+  // terminal pane 现在是标签页模式：一个 pane 同时承载多个终端标签，leaf.terminalId 只是
+  // 「当前激活终端」。某个终端 exit（terminal_closed）时若把 pane 降级为 empty，
+  // 整个标签栏连同其它还活着的终端会一起消失 —— 即「一个标签 exit，整个面板被销毁」。
+  // 正确语义：只把该 pane 的激活项切到其它存活终端；仅当该 pane 已无任何终端可显示时才降级。
+  const tree = workspacePaneTree.value
+  if (!tree) return
+  const hitIds = []
+  const walk = (n) => {
+    if (!n) return
+    if (n.type === 'leaf') {
+      if (n.view === 'terminal' && (
+        n.terminalId === terminalId
+        || n.content?.terminalId === terminalId
+        || paneActiveTerminalIdOf(n.id) === terminalId
+      )) {
+        hitIds.push(n.id)
+      }
+      return
+    }
+    ;(n.children || []).forEach(walk)
+  }
+  walk(tree)
+  if (hitIds.length === 0) return
+  // 该终端已死：先从所有 pane 的标签列表里剔除，避免标签栏残留死标签
+  pruneTerminalTabEverywhere(terminalId)
+  for (const id of hitIds) {
+    const leaf = findWorkspacePaneById(workspacePaneTree.value, id)
+    if (!leaf) continue
+    // 优先切到「本 pane 自己标签列表里」仍存活的终端（多实例：各 pane 标签互不共享）；
+    // 优先回到用户上次选中的标签，而不是列表第一个（避免一个后台终端 exit 就把视图跳走）
+    const ownTabs = paneTerminalTabsOf(id).filter(t => t.terminal_id !== terminalId)
+    const preferred = panePreferredTerminalIdOf(id)
+    const next = ownTabs.find(t => t.terminal_id === preferred) || ownTabs[0] || null
+    if (next) {
+      leaf.terminalId = next.terminal_id
+      leaf.content = { terminalId: next.terminal_id }
+      setPaneActiveTerminalId(id, next.terminal_id)
+      setPanePreferredTerminalId(id, next.terminal_id)
+      continue
+    }
+    // 本 pane 已无终端可显示：降级为空 pane（此时标签栏本就为空，降级不损失信息）
+    leaf.view = 'empty'
+    leaf.agentId = null
+    leaf.sessionPanelId = null
+    leaf.terminalId = null
+    leaf.content = null
+    paneTerminalTabs.delete(id)
+    setPaneActiveTerminalId(id, null)
+    setPanePreferredTerminalId(id, null)
+  }
+  paneTerminalTabsVersion.value += 1
+  persistWorkspacePaneLayout()
+}
+
+// 终端 pane 的「标签归属」：paneId -> [terminal_id]。
+// 终端面板支持多实例：每个 terminal pane 各自维护自己的标签列表，互不共享
+// （与 file pane 的 workspacePaneTabs 同构）。此 Map 是响应式的（reactive），
+// 模板读 paneTerminalTabs(pane.id) 即可随增删自动重渲染。
+// 不持久化：终端会话本身由后端持有，刷新后由 restoreTerminalSessions 重新拉取，
+// 各 pane 的归属在恢复时按 leaf.terminalId 重建（见 adoptTerminalTabsForPane）。
+const paneTerminalTabs = reactive(new Map())
+// 版本号：Map 的增删（非值修改）不一定被模板追踪，变更后 +1 强制重算
+const paneTerminalTabsVersion = ref(0)
+// 每个 terminal pane 自己的「激活终端」：paneId -> terminal_id。
+// 为什么不能直接用 leaf.terminalId：leaf.terminalId 参与布局持久化，每次切换标签都会触发
+// persistWorkspacePaneLayout（序列化整棵树 + 写 localStorage），而持久化本身又会触发
+// workspacePaneTree 的 deep watch（补登记标签 / 清理补建标记），形成「切标签 → 写盘 → watch
+// → 再渲染」的放大回路；分屏时两个 pane 交替写入更易把主线程拖住（表现为「一分割就卡死」）。
+// 因此运行时激活项放在这个不参与持久化的 Map 里，只在必要时（分割 / 关闭 / 恢复）同步到 leaf。
+const paneActiveTerminal = reactive(new Map())
+const paneActiveTerminalVersion = ref(0)
+// 每个 terminal pane 的「用户显式选中的标签」：paneId -> terminal_id。
+// 与 paneActiveTerminal 的区别：paneActiveTerminal 是「当前渲染的终端」，会随会话消失被清空；
+// 这里记录的是「用户点名要哪个标签」，即使该终端暂时不在 terminalSessions 里（刷新恢复中 /
+// 刚 detach 完）也保留，用于刷新后精确恢复用户选中的标签，而不是回退到列表第一个。
+const panePreferredTerminal = reactive(new Map())
+const panePreferredTerminalVersion = ref(0)
+function panePreferredTerminalIdOf(paneId) {
+  void panePreferredTerminalVersion.value
+  return panePreferredTerminal.get(paneId) || null
+}
+function setPanePreferredTerminalId(paneId, terminalId) {
+  if (!paneId) return
+  if (terminalId) panePreferredTerminal.set(paneId, terminalId)
+  else panePreferredTerminal.delete(paneId)
+  panePreferredTerminalVersion.value += 1
+}
+function paneActiveTerminalIdOf(paneId) {
+  void paneActiveTerminalVersion.value
+  return paneActiveTerminal.get(paneId) || null
+}
+function setPaneActiveTerminalId(paneId, terminalId) {
+  if (!paneId) return
+  if (terminalId) paneActiveTerminal.set(paneId, terminalId)
+  else paneActiveTerminal.delete(paneId)
+  paneActiveTerminalVersion.value += 1
+}
+// 读取某 pane 的终端标签列表（按全局会话顺序过滤，保证标签顺序稳定）
+function paneTerminalTabsOf(paneId) {
+  // 依赖版本号，确保 Map 增删后模板重算
+  void paneTerminalTabsVersion.value
+  const ids = paneTerminalTabs.get(paneId)
+  if (!ids || ids.length === 0) return []
+  const list = terminalSessions().value || []
+  return ids.map(id => list.find(t => t.terminal_id === id)).filter(Boolean)
+}
+// 读取某 pane 的终端标签 id 列表（不按 terminalSessions 过滤）。
+// 用于「持久化 / 恢复」：关闭标签后会话已从 terminalSessions 移除，但标签归属仍需保留，
+// 否则刷新后无法把该终端恢复到原来的 pane（只能靠「同步」手工拉回）。
+function paneTerminalTabIds(paneId) {
+  void paneTerminalTabsVersion.value
+  const ids = paneTerminalTabs.get(paneId)
+  return Array.isArray(ids) ? ids.slice() : []
+}
+// 按「持久化的标签 id 列表」重建某 pane 的标签归属（刷新恢复专用）。
+// 注意：此时 terminalSessions 可能还没恢复（restoreTerminalSessions 是异步的），
+// 所以这里**不按存活过滤**——标签是唯一实体，先登记归属，等会话恢复后自然显示；
+// 真正已死的终端会由 onTerminalUnavailable → downgradeTerminalPanes 剔除。
+// 激活项优先沿用 persistedActiveId，否则取第一个标签。
+function adoptTerminalTabsForPane(paneId, terminalIds, persistedActiveId = null) {
+  if (!paneId || !Array.isArray(terminalIds)) return
+  const ids = terminalIds.filter(id => typeof id === 'string' && id)
+  if (ids.length === 0) return
+  paneTerminalTabs.set(paneId, ids.slice())
+  paneTerminalTabsVersion.value += 1
+  // 激活项优先级：持久化的 activeId（布局里记录的）→ 用户上次显式选中的标签 → 列表第一个
+  const preferred = panePreferredTerminalIdOf(paneId)
+  const active = (persistedActiveId && ids.includes(persistedActiveId))
+    ? persistedActiveId
+    : ((preferred && ids.includes(preferred)) ? preferred : ids[0])
+  setPaneActiveTerminalId(paneId, active)
+  const leaf = findWorkspacePaneById(workspacePaneTree.value, paneId)
+  if (leaf) {
+    leaf.terminalId = active
+    leaf.content = { terminalId: active }
+  }
+}
+// 记录「标签当前落在哪个 pane」（terminal_id -> paneId）。
+// tab 是唯一实体、pane 只是容器：关闭标签 / 换 pane 承载时都更新这里，
+// 「同步」据此把后端存活但前端未承载的标签放回它原来的 pane。
+const terminalPaneOf = reactive(new Map())
+function setTerminalPaneOf(terminalId, paneId) {
+  if (!terminalId) return
+  if (paneId) terminalPaneOf.set(terminalId, paneId)
+  else terminalPaneOf.delete(terminalId)
+}
+function terminalPaneOfId(terminalId) {
+  return terminalId ? (terminalPaneOf.get(terminalId) || null) : null
+}
+// 把某个终端登记到某 pane 的标签列表（幂等，已存在则忽略）
+function addTerminalTabToPane(paneId, terminalId) {
+  if (!paneId || !terminalId) return
+  setTerminalPaneOf(terminalId, paneId)
+  const ids = paneTerminalTabs.get(paneId)
+  if (!ids) {
+    paneTerminalTabs.set(paneId, [terminalId])
+    paneTerminalTabsVersion.value += 1
+    return
+  }
+  if (ids.includes(terminalId)) return
+  ids.push(terminalId)
+  paneTerminalTabsVersion.value += 1
+}
+// 从某 pane 的标签列表移除终端（关闭标签 / 终端 exit 时调用）
+function removeTerminalTabFromPane(paneId, terminalId) {
+  const ids = paneTerminalTabs.get(paneId)
+  if (!ids) return
+  const idx = ids.indexOf(terminalId)
+  if (idx < 0) return
+  ids.splice(idx, 1)
+  paneTerminalTabsVersion.value += 1
+  // 标签被关闭：它不再被任何 pane 承载，但「原来在哪个 pane」要记住，
+  // 这样「同步」能把后端仍存活的它放回原处（tab 唯一，pane 只是容器）。
+  // 因此这里**不清** terminalPaneOf 记录。
+}
+// 终端会话消失后，把它从所有 pane 的标签列表里剔除（防止残留死标签）
+function pruneTerminalTabEverywhere(terminalId) {
+  if (!terminalId) return
+  for (const ids of paneTerminalTabs.values()) {
+    const idx = ids.indexOf(terminalId)
+    if (idx >= 0) ids.splice(idx, 1)
+  }
+  paneTerminalTabsVersion.value += 1
+}
+// 初始化新分割出的 terminal pane 的标签列表（空）。
+// 注意：绝不复制原 pane 的标签 —— 同一终端只能被一个 pane 承载，复制会让两个 pane
+// 同时渲染同一 terminal 的 host（互相覆盖 hostEl → 反复 dispose/重建 → 卡死），
+// 且新 pane 会凭空多出「原终端」标签。新 pane 只承载它自己新建的终端。
+function seedTerminalTabsForSplit(sourcePaneId, newPaneId) {
+  paneTerminalTabs.set(newPaneId, [])
+  paneTerminalTabsVersion.value += 1
 }
 
 function findFirstWorkspacePaneId(node) {
@@ -1598,6 +1973,29 @@ function setActivePaneViewForPane(pane, view, sessionPanelId = null) {
   if (pane.view === 'preview' && view !== 'preview') {
     notifyPreviewPaneClosed(pane.id)
   }
+  // 从 terminal 切走时释放该 pane 绑定的终端：pane 不再承载它，终端会从标签栏消失
+  // （且 leaf.terminalId 残留会让下次切回时误判「已绑定」）。
+  // 与「关闭 pane」语义一致：仅 detach（不 kill 后端进程），终端进程继续存活，可用「同步」重新拉回。
+  // ⚠️ 例外：切到 'terminal' 自身（新建终端后 showWorkspaceHostView('terminal') 会把承载 pane
+  // 重新置为 terminal 视图）绝不能释放 —— 否则刚创建的终端会被立刻关掉，表现为「一新建就没标签」。
+  // 该分支已由下面的 view !== 'terminal' 条件排除，此处保持显式判断以免后续改动误伤。
+  if (pane.view === 'terminal' && view !== 'terminal') {
+    // 释放本 pane 的全部终端（标签页模式下一个 pane 可能承载多个终端）：
+    // 只看 leaf.terminalId 会漏掉非激活标签，它们会继续占着后端进程且从标签栏消失。
+    const leaving = new Set(paneTerminalTabsOf(pane.id).map(t => t.terminal_id))
+    if (pane.terminalId) leaving.add(pane.terminalId)
+    const activeLeaving = paneActiveTerminalIdOf(pane.id)
+    if (activeLeaving) leaving.add(activeLeaving)
+    pane.terminalId = null
+    paneTerminalTabs.delete(pane.id)
+    paneTerminalTabsVersion.value += 1
+    setPaneActiveTerminalId(pane.id, null)
+    setPanePreferredTerminalId(pane.id, null)
+    for (const terminalId of leaving) {
+      // 仅 detach：切走视图不杀后端进程，终端仍可被「同步」重新拉回。
+      try { closeTerminal()?.(terminalId) } catch (e) { console.warn('[workspace-pane] close terminal for pane view switch failed:', e) }
+    }
+  }
   pane.view = view
   pane.sessionPanelId = view === 'session' ? sessionPanelId : null
   // 非 session 视图：清空多 tab 字段，避免残留脏数据（sessionPanelIds 只在 session 视图有效）
@@ -1842,7 +2240,12 @@ function sanitizeWorkspacePaneNode(raw) {
     if (raw.view === 'terminal') {
       // 终端 pane：持久化终端会话 id（刷新后由 restoreTerminalSessions 恢复的会话列表中匹配）。
       const terminalId = typeof content?.terminalId === 'string' && content.terminalId ? content.terminalId : null
-      return { type: 'leaf', id: raw.id, view: 'terminal', sessionPanelId: null, agentId: null, content: terminalId ? { terminalId } : null }
+      const leaf = { type: 'leaf', id: raw.id, view: 'terminal', sessionPanelId: null, agentId: null, content: terminalId ? { terminalId } : null }
+      // 同时回填运行时字段 leaf.terminalId：渲染层（TerminalPanel 的 pinnedTerminalId）与
+      // 持久化（serialize 只读 leaf.terminalId）都依赖它。若只留 content，恢复后 leaf.terminalId
+      // 为 null，pane 会被误判为「未绑定终端」而自动补建，刷新后凭空多出终端。
+      if (terminalId) leaf.terminalId = terminalId
+      return leaf
     }
     if (raw.view === 'preview') {
       // 预览 pane：只恢复「预览类型」（markdown / image），不恢复具体内容
@@ -1903,6 +2306,22 @@ function syncWorkspacePaneSeq(tree) {
   walk(tree)
   workspacePaneSeq = Math.max(workspacePaneSeq, maxSeq)
 }
+// 从持久化数据恢复布局后，把「恢复出来的 leaf 对象」重新挂到响应式树上。
+// 原因：restoreWorkspacePaneLayout 在 onMounted 里执行，若此时 workspacePaneTree 仍是
+// 初始的默认 leaf（未被任何响应式副作用读取过，Vue 3.5 的响应式对象惰性转换），
+// 直接赋值 workspacePaneTree.value = tree 会让这棵树**永远不是响应式对象**：
+// 之后 splitWorkspacePane 往 children 里 splice 新 leaf 不会触发任何渲染，
+// 界面上看不到新 pane，而 activePaneId 已指向它 —— 表现为「点了分屏整页无响应」。
+// 这里做一次「写回自身」的赋值：值变化（新对象）→ 触发响应式系统的深度转换，保证树一定被代理。
+function reattachRestoredPaneTree(tree) {
+  if (!tree || typeof tree !== 'object') return
+  workspacePaneTree.value = null
+  workspacePaneTree.value = tree
+}
+// 分割许可：splitWorkspacePane 的移动端保护用的是「windowWidth 或 DOM 实测宽度 < 768」。
+// 但 DOM 尺寸在首帧/布局未完成时可能为 0，导致桌面端点分屏被静默拒绝（表现为「点了没反应」）。
+// 一旦布局恢复完成（restoreWorkspacePaneLayout）或窗口宽度明确 > 768，即视为允许分割。
+let workspacePaneSplitAllowed = false
 
 // 写入 localStorage（失败静默，不影响功能）
 function persistWorkspacePaneLayout() {
@@ -1919,7 +2338,14 @@ function persistWorkspacePaneLayout() {
     }
     // version 3：除布局外，每个 leaf 额外携带 content（各视图的内容恢复信息）；
     // session leaf 的 content 记录多 tab 的 agentIds 列表（旧版单 agentId 兼容迁移）。
-    const payload = { version: 3, activePaneId: activePaneId.value, tree: serializeWorkspacePaneTree(tree) }
+    const payload = {
+      version: 3,
+      activePaneId: activePaneId.value,
+      tree: serializeWorkspacePaneTree(tree),
+      // 每个 terminal pane 的标签归属（多 tab）：leaf.content 只记「激活终端」，
+      // 不记整份标签列表，刷新后非激活标签会全部丢失（表现为「只恢复了第一个 pane 的标签」）。
+      terminalTabs: serializePaneTerminalTabs(tree),
+    }
     localStorage.setItem(EDITOR_PANE_LAYOUT_KEY, JSON.stringify(payload))
   } catch (e) {
     // 忽略：localStorage 不可用（隐私模式 / 配额满）时静默降级
@@ -1978,7 +2404,36 @@ function serializeWorkspacePaneTree(tree) {
   }
   return clone(tree)
 }
-
+// 序列化终端标签归属。
+// 语义：tab（terminal_id）是唯一实体，pane 只是「当前承载它的容器」，二者不是强绑定关系。
+// 因此持久化的是「标签清单 + 每个标签当前落在哪个 pane」，而不是「pane 拥有哪些标签」：
+//   { tabs: [terminalId...], activeId, paneOf: { [terminalId]: paneId } }
+// 恢复时按 paneOf 把标签放回原 pane；pane 已不存在 / 已不是 terminal 视图的标签
+// 交给「同步」按后端存活列表重新分配，绝不因为 pane 消失而丢掉标签。
+function serializePaneTerminalTabs(tree) {
+  const tabs = []
+  const paneOf = {}
+  let activeId = null
+  const walk = (node) => {
+    if (!node) return
+    if (node.type !== 'leaf') {
+      ;(node.children || []).forEach(walk)
+      return
+    }
+    if (node.view !== 'terminal') return
+    const ids = paneTerminalTabIds(node.id)
+    for (const id of ids) {
+      if (tabs.includes(id)) continue // 同一标签只属于一个 pane（唯一性兜底）
+      tabs.push(id)
+      paneOf[id] = node.id
+    }
+    const paneActive = paneActiveTerminalIdOf(node.id) || node.terminalId || null
+    if (!activeId && paneActive && ids.includes(paneActive)) activeId = paneActive
+  }
+  walk(tree)
+  if (tabs.length === 0) return null
+  return { tabs, activeId, paneOf }
+}
 // 从 localStorage 恢复（setup 阶段调用）；失败回退默认单 leaf
 function restoreWorkspacePaneLayout() {
   let raw = null
@@ -2002,10 +2457,46 @@ function restoreWorkspacePaneLayout() {
   }
   workspacePaneTree.value = tree
   syncWorkspacePaneSeq(tree)
+  // 保证恢复后的树是响应式对象（见 reattachRestoredPaneTree 注释：否则后续分割不触发渲染）
+  reattachRestoredPaneTree(tree)
+  // 恢复后的树一定已渲染（DOM 尺寸可测），此前未分割时 splitWorkspacePane 会走
+  // 「DOM 尺寸 < 768 则拒绝分割」的移动端保护；这里显式放行，避免宽度探测误判导致点分屏无反应。
+  workspacePaneSplitAllowed = true
   const wantActive = parsed && parsed.activePaneId
   activePaneId.value = findWorkspacePaneById(tree, wantActive)
     ? wantActive
     : findFirstWorkspacePaneId(tree)
+  // 终端标签归属（多 tab）随布局持久化：恢复时把每个 terminal pane 的标签列表重建出来。
+  // 必须在树挂上之后做（adoptTerminalTabsForPane 需要按 id 定位 leaf 回填 terminalId）。
+  // 此时 terminalSessions 可能还没恢复（restoreTerminalSessions 是异步的），
+  // adopt 只登记「当前已存在」的会话，剩下的由后续同步（syncTerminalsIntoPane）补齐。
+  restorePersistedTerminalTabs(parsed)
+}
+// 从持久化数据重建终端标签归属（刷新恢复 / 布局恢复共用）。
+// 数据形如 { tabs: [terminalId...], activeId, paneOf: { [terminalId]: paneId } }。
+// 语义：tab 唯一，pane 只是容器 —— 按 paneOf 把每个标签放回它原来的 pane；
+// pane 已不存在 / 已不是 terminal 视图的标签不丢弃，留给「同步」按后端存活列表重新分配。
+function restorePersistedTerminalTabs(parsed) {
+  const info = parsed && parsed.terminalTabs
+  if (!info || typeof info !== 'object') return
+  const tabs = Array.isArray(info.tabs) ? info.tabs.filter(id => typeof id === 'string' && id) : []
+  if (tabs.length === 0) return
+  const paneOf = info.paneOf && typeof info.paneOf === 'object' ? info.paneOf : {}
+  const activeId = typeof info.activeId === 'string' ? info.activeId : null
+  // 按 pane 分组（保持持久化顺序）
+  const byPane = new Map()
+  for (const terminalId of tabs) {
+    const paneId = paneOf[terminalId]
+    if (!paneId) continue
+    const leaf = findWorkspacePaneById(workspacePaneTree.value, paneId)
+    if (!leaf || leaf.view !== 'terminal') continue
+    if (!byPane.has(paneId)) byPane.set(paneId, [])
+    byPane.get(paneId).push(terminalId)
+  }
+  for (const [paneId, ids] of byPane) {
+    // 激活项只对「它所在的那个 pane」有意义
+    adoptTerminalTabsForPane(paneId, ids, ids.includes(activeId) ? activeId : null)
+  }
 }
 
 // 终端已不可用（进程已死 / 所属 daemon 节点已离线）：把承载该终端的 pane 降级为空 pane。
@@ -2019,7 +2510,11 @@ function downgradeTerminalPanes(terminalId) {
     if (!n) return
     if (n.type === 'leaf') {
       // 兼容两种来源：内容恢复期 leaf.content.terminalId，或运行时 leaf.terminalId
-      if (n.view === 'terminal' && (n.content?.terminalId === terminalId || n.terminalId === terminalId)) {
+      if (n.view === 'terminal' && (
+        n.content?.terminalId === terminalId
+        || n.terminalId === terminalId
+        || paneActiveTerminalIdOf(n.id) === terminalId
+      )) {
         hitIds.push(n.id)
       }
       return
@@ -2036,6 +2531,7 @@ function downgradeTerminalPanes(terminalId) {
     leaf.sessionPanelId = null
     leaf.terminalId = null
     leaf.content = null
+    setPaneActiveTerminalId(id, null)
   }
   if (activeTerminalId().value === terminalId) {
     activeTerminalId().value = null
@@ -2064,9 +2560,7 @@ function downgradeTerminalPaneIfMissing(leaf, terminalId) {
 // 幂等：只执行一次；无法恢复的 leaf 降级为空 pane（与 Issue #82 补充说明一致）。
 let workspacePaneContentsRestored = false
 // 订阅终端不可用事件（restoreTerminalSessions 内 attach 失败时触发）
-if (typeof onTerminalUnavailable === 'function') {
-  onTerminalUnavailable(downgradeTerminalPanes)
-}
+// 订阅动作在 useWorkspacePane 顶部完成（依赖可能存在性判断，见 onTerminalUnavailable 包装处）。
 // 内容恢复的前置条件：网关已连接（鉴权能力就绪）且 Agent 列表非空。
 // 两者缺一都不得恢复——否则 session pane 会因找不到 Agent 被误降级为空 pane，
 // 且 leaf.content 被一次性清空后不再重试。
@@ -2081,6 +2575,8 @@ async function restoreWorkspacePaneContents() {
   const tree = workspacePaneTree.value
   if (!tree) return
   workspacePaneContentsRestored = true
+  // 此刻 useTerminal 已执行完毕，getter 可安全求值：完成 onTerminalUnavailable 订阅。
+  ensureTerminalUnavailableSubscribed()
   const leaves = []
   const walk = (n) => {
     if (!n) return
@@ -2164,27 +2660,46 @@ async function restoreWorkspacePaneContents() {
           pane.diff = null
           pane.agentId = null
         }
-      } else if (leaf.view === 'terminal' && content.terminalId) {
-        // 终端会话由 restoreTerminalSessions 恢复；此处仅匹配并激活。
-        let session = terminalSessions().value.find(t => t.terminal_id === content.terminalId)
-        if (!session) {
+      } else if (leaf.view === 'terminal') {
+        // 终端标签归属已由 restorePersistedTerminalTabs 按「标签清单 + paneOf」重建
+        // （见 restoreWorkspacePaneLayout），这里只负责「确认会话是否存活」：
+        //   - 有存活标签：保持 terminal 视图，激活项沿用 adopt 的结果（不覆盖）；
+        //   - 全部不存活：降级为空 pane（保留 paneOf 记录，供「同步」放回原处）。
+        // 注意：不能只按 content.terminalId 判断 —— 它只记「激活的那一个」，
+        // 非激活标签（多 tab）会被漏掉，表现为「只恢复了第一个 pane 的标签」。
+        const tabIds = paneTerminalTabIds(leaf.id)
+        const candidates = tabIds.length > 0
+          ? tabIds
+          : (content.terminalId ? [content.terminalId] : [])
+        if (candidates.length === 0) continue
+        const alive = () => candidates.filter(id => terminalSessions().value.some(t => t.terminal_id === id))
+        let live = alive()
+        if (live.length === 0) {
           // 兜底：再尝试拉取一次存活终端（可能 restoreTerminalSessions 尚未完成）。
           // 注意：restoreTerminalSessions 自身幂等（已恢复的会话会被跳过），但这里仍只兜底一次，
           // 避免「终端已死」时反复拉取形成请求风暴。
           await restoreTerminalSessions()()
-          session = terminalSessions().value.find(t => t.terminal_id === content.terminalId)
+          live = alive()
         }
-        if (session) {
-          activeTerminalId().value = content.terminalId
+        if (live.length > 0) {
+          // 只在「当前激活终端」尚未确定时接管：分屏终端下多个 pane 各自绑定不同终端，
+          // 逐个覆盖会让最后恢复的 pane 抢走激活态（标签页模式的高亮/焦点错乱）。
+          if (!activeTerminalId().value) activeTerminalId().value = live[0]
+          // 运行时激活项缺失时补一个（adopt 已设置过则不覆盖）
+          if (!paneActiveTerminalIdOf(leaf.id)) setPaneActiveTerminalId(leaf.id, live[0])
           // 记录运行时归属，供 downgradeTerminalPanes 按 terminalId 定位（content 已清空后）
-          leaf.terminalId = content.terminalId
+          leaf.terminalId = paneActiveTerminalIdOf(leaf.id) || live[0]
         } else {
           // 终端会话已不存在（进程已死 / 所属 daemon 节点已离线）：降级为空 pane，
           // 不能保留 terminal 视图，否则 TerminalPanel 仍会渲染 host 并创建空 XTerm。
+          // 标签归属（paneOf）不清：后端若重新出现该终端，「同步」可放回原 pane。
           leaf.view = 'empty'
           leaf.agentId = null
           leaf.terminalId = null
           leaf.content = null
+          paneTerminalTabs.delete(leaf.id)
+          paneTerminalTabsVersion.value += 1
+          setPaneActiveTerminalId(leaf.id, null)
         }
       } else if (leaf.view === 'preview') {
         // 预览 pane：内容（HTML / 图片）不持久化，但必须把「停靠记录」重新指向该 pane，
@@ -2310,6 +2825,19 @@ watch([workspaceSecondarySidebarView, showWorkspaceSecondarySidebar], () => {
     moveTabToPane,
     closeWorkspacePane,
     closePaneForTerminal,
+    // 终端 pane 多实例标签：每个 pane 各自维护自己的终端标签列表
+    paneTerminalTabsOf,
+    paneTerminalTabIds,
+    adoptTerminalTabsForPane,
+    terminalPaneOfId,
+    paneActiveTerminalIdOf,
+    setPaneActiveTerminalId,
+    panePreferredTerminalIdOf,
+    setPanePreferredTerminalId,
+    addTerminalTabToPane,
+    removeTerminalTabFromPane,
+    pruneTerminalTabEverywhere,
+    seedTerminalTabsForSplit,
     collapseWorkspacePanes,
     findWorkspacePaneBySessionPanelId,
     findWorkspacePaneByView,
@@ -2335,6 +2863,7 @@ watch([workspaceSecondarySidebarView, showWorkspaceSecondarySidebar], () => {
     startWorkspacePaneResize,
     persistWorkspacePaneLayout,
     downgradeTerminalPanes,
+    subscribeTerminalUnavailable: ensureTerminalUnavailableSubscribed,
     restoreWorkspacePaneLayout,
     restoreWorkspacePaneContents,
     canRestoreWorkspacePaneContents,

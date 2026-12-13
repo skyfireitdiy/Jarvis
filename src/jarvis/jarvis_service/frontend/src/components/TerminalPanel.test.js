@@ -94,14 +94,26 @@ describe("TerminalPanel 恢复会话渲染", () => {
       expect(latest).toContain("t2");
     });
   });
-  test("activeId 未命中任何会话时回退渲染第一个会话的 host", () => {
+  test("activeId 未命中任何会话时回退渲染第一个会话的 host（非嵌入单面板）", () => {
     const wrapper = mountPanel({
       sessions: [session("t1"), session("t2")],
       activeId: "gone",
+      embedded: false,
     });
     expect(wrapper.findAll(".terminal-host").length).toBe(1);
     const ids = wrapper.emitted("setHostRef").map((e) => e[0]);
     expect(ids).toContain("t1");
+  });
+  test("嵌入 pane 时 activeId 未命中不回退渲染其它终端（避免多 pane 抢同一 hostEl 卡死）", () => {
+    const wrapper = mountPanel({
+      sessions: [session("t1"), session("t2")],
+      activeId: "gone",
+      embedded: true,
+    });
+    // 不渲染任何 host，只显示等待/断开提示
+    expect(wrapper.findAll(".terminal-host").length).toBe(0);
+    expect(wrapper.find(".terminal-empty").exists()).toBe(true);
+    expect(wrapper.emitted("setHostRef")).toBeUndefined();
   });
 
   test("owner 会话显示分享与关闭按钮，read 会话显示只读徽标", () => {
@@ -216,5 +228,32 @@ describe("TerminalPanel 分屏模式（pinnedTerminalId）", () => {
     // 单面板模式（无 pinned）不算「缺失」，避免误触发自动补建
     const single = mountPanel({ sessions: [session("t1")], activeId: "t1" });
     expect(single.vm.pinnedMissing).toBe(false);
+  });
+});
+
+describe("TerminalPanel 标签标题与右键菜单", () => {
+  test("会话有自定义 title 时优先显示 title，否则回退 interpreter", () => {
+    const wrapper = mountPanel({
+      sessions: [
+        session("t1", { title: "构建日志" }),
+        session("t2"),
+      ],
+      activeId: "t1",
+    });
+    const tabs = wrapper.findAll(".terminal-tab");
+    expect(tabs[0].text()).toContain("构建日志");
+    expect(tabs[0].text()).not.toContain("bash");
+    expect(tabs[1].text()).toContain("bash");
+  });
+
+  test("在标签上右键触发 tabContextMenu 事件，携带 terminal_id 与事件对象", async () => {
+    const wrapper = mountPanel({ sessions: [session("t1"), session("t2")], activeId: "t1" });
+    const tabs = wrapper.findAll(".terminal-tab");
+    await tabs[1].trigger("contextmenu");
+    const events = wrapper.emitted("tabContextMenu");
+    expect(events).toBeTruthy();
+    expect(events.length).toBe(1);
+    expect(events[0][0]).toBe("t2");
+    expect(events[0][1]).toBeTruthy();
   });
 });

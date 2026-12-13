@@ -351,9 +351,11 @@
                   </div>
                 </template>
                 <template v-else-if="pane.view === 'terminal'">
-                  <!-- terminal leaf：分屏终端（多实例）。每个 terminal pane 通过 pane.terminalId
-                       绑定各自的终端会话，TerminalPanel 以 pinnedTerminalId 只渲染该终端。
-                       分割/关闭等操作由 pane 头部统一提供（与其它视图一致）。 -->
+                  <!-- terminal leaf：终端 pane 统一走「标签页模式」（pinned 恒为 false）。
+                       pane.terminalId 只表示「该 pane 当前激活的终端」，不再表示「该 pane 独占一个终端」——
+                       若用 terminalId 决定 pinned，新建终端回包写入 terminalId 后标签栏会立刻消失
+                       （TerminalPanel 的标签栏条件是 sessions.length>0 && !pinned），即「一新建就没标签」。
+                       标签切换由 switchTerminalInPane 同步写回 pane.terminalId，刷新后仍能恢复激活项。 -->
                   <div class="workspace-pane-embed-wrap" @mousedown="activateWorkspacePane(pane.id)">
                     <TerminalPanel
                       :visible="true"
@@ -363,24 +365,27 @@
                       :nodeOptions="terminalNodeOptions"
                       :selectedNodeId="selectedTerminalNodeId"
                       :socket="socket"
-                      :sessions="terminalSessions"
-                      :activeId="activeTerminalId"
-                      :pinnedTerminalId="pane.terminalId || null"
-                      :pinned="true"
+                      :sessions="paneTerminalTabsOf(pane.id)"
+                      :activeId="paneActiveTerminalIdOf(pane.id)"
+                      :pinnedTerminalId="paneActiveTerminalIdOf(pane.id)"
+                      :pinned="false"
                       :resizeDirections="[]"
                       :formatNodeLabel="formatNodeOptionLabel"
                       :embedded="true"
                       @focus="focusWindow"
                       @startMove="startTerminalPanelMove"
                       @update:selectedNodeId="selectedTerminalNodeId = $event"
-                      @createTerminal="ensureTerminalForPane(pane, selectedTerminalNodeId)"
-                      @syncTerminals="restoreTerminalSessions"
+                      @createTerminal="bindNewTerminalToTerminalPane(selectedTerminalNodeId, '', pane.id) || createTerminalForSelectedNode()"
+                      @syncTerminals="syncTerminalsIntoPane(pane)"
                       @close="setActivePaneView('file')"
-                      @switch="switchTerminal"
-                      @closeTerminal="closeTerminal"
+                      @switch="switchTerminalInPane(pane, $event)"
+                      @closeTerminal="closeTerminalTabInPane(pane, $event)"
                       @shareTerminal="openTerminalShareDialog"
                       @setHostRef="setTerminalHostRef"
                       @startResize="startTerminalPanelResize"
+                      @tabDragStart="onTerminalTabDragStart(pane.id, $event)"
+                      @tabDragEnd="onTabDragEnd"
+                      @tabContextMenu="(tid, ev) => openTerminalTabContextMenu(pane.id, tid, ev)"
                     />
                   </div>
                 </template>
@@ -1354,6 +1359,27 @@
         class="file-tree-context-item"
         :disabled="act.enabled === false"
         @click="runSessionTabContextAction(act)"
+      >
+        <span class="file-tree-context-icon">{{ act.icon }}</span>
+        <span class="file-tree-context-label">{{ act.label }}</span>
+      </button>
+    </div>
+    <!-- 终端标签栏右键菜单：关闭所有 / 关闭除当前 / 关闭右侧 / 重命名
+         注意：这里的「关闭」一律是 detach（不杀后端进程），可用「同步」重新拉回。 -->
+    <div
+      v-if="terminalTabContextMenu.visible"
+      class="file-tree-context-menu"
+      :style="{ left: terminalTabContextMenu.x + 'px', top: terminalTabContextMenu.y + 'px' }"
+      @pointerdown.stop
+      @click.stop
+      @contextmenu.prevent.stop
+    >
+      <button
+        v-for="act in terminalTabContextActions"
+        :key="act.id"
+        class="file-tree-context-item"
+        :disabled="act.enabled === false"
+        @click="runTerminalTabContextAction(act)"
       >
         <span class="file-tree-context-icon">{{ act.icon }}</span>
         <span class="file-tree-context-label">{{ act.label }}</span>
@@ -3305,6 +3331,11 @@ const {
   findWorkspacePaneById, activateWorkspacePane, toggleMaximizeWorkspacePane,
   togglePaneCollapse, expandAllCollapsedPanes, togglePaneCollapseSide,
   moveActivePaneInDirection, splitWorkspacePane, moveWorkspacePane, detachTabToNewPane, moveTabToPane, closeWorkspacePane, closePaneForTerminal, collapseWorkspacePanes,
+  // 终端 pane 多实例标签（每个 pane 各自一套终端标签，互不共享）
+  paneTerminalTabsOf, addTerminalTabToPane, removeTerminalTabFromPane, pruneTerminalTabEverywhere,
+  paneTerminalTabIds, terminalPaneOfId,
+  paneActiveTerminalIdOf, setPaneActiveTerminalId,
+  panePreferredTerminalIdOf, setPanePreferredTerminalId,
   findWorkspacePaneBySessionPanelId, findWorkspacePaneByView, findEmptyWorkspacePane, ensureAgentEditorPane,
   ensureEditorPaneForFileOpen, setMainViewOnLeaf, ensurePaneForView, setActivePaneView,
   setActivePaneViewForPane, getWorkspacePaneTitle, getWorkspacePaneStatus, getPanePanel,
@@ -3313,6 +3344,7 @@ const {
   addSessionTabToPane, activateSessionTabInPane, closeSessionTabInPane,
   startWorkspacePaneResize, persistWorkspacePaneLayout,
   restoreWorkspacePaneLayout, restoreWorkspacePaneContents, canRestoreWorkspacePaneContents,
+  subscribeTerminalUnavailable,
   // 插件扩展（usePlugins 返回透传）
   pluginExtensions, pluginAdminTabs, pluginSidebarViews, pluginToolPanels, pluginPaneViews, pluginContextMenuItems,
   pluginFileLinkHandlers,
@@ -3363,6 +3395,13 @@ const {
   activeTerminalId: () => activeTerminalId,
   terminalSessions: () => terminalSessions,
   restoreTerminalSessions: () => restoreTerminalSessions,
+  // 终端 attach 失败订阅（useTerminal 提供）：useWorkspacePane 据此把承载该终端的 pane 降级为空，
+  // 避免 pane 停在 terminal 视图反复渲染空 XTerm。
+  // 注意：onTerminalUnavailable 由 useTerminal 在下方（8272 行）解构，晚于本调用点，
+  // 必须用 getter 注入（内部二次求值），直接传值会触发 TDZ：Cannot access before initialization。
+  onTerminalUnavailable: () => onTerminalUnavailable,
+  // 关闭 pane 时释放其绑定的终端（从标签栏移除）
+  closeTerminal: () => closeTerminal,
   focusFirstIn: () => focusFirstIn,
   // getter 注入：网关 WebSocket（socket 定义在 2269 行，早于本调用点，仍以 getter 传入保持一致）
   socket: () => socket,
@@ -4431,6 +4470,11 @@ function onEditorTabDragStart(event, paneId, path) {
 function onSessionTabDragStart(paneId, panelId) {
   tabDragInfo.value = { kind: 'session', sourcePaneId: paneId, payload: { panelId } }
 }
+// 终端标签拖动：与 session / file 标签同一套落点逻辑（并入同类 pane / 空 pane / 拆新 pane）。
+// 终端本身不销毁，只是换承载它的 pane（同一终端绝不能被两个 pane 同时渲染）。
+function onTerminalTabDragStart(paneId, terminalId) {
+  tabDragInfo.value = { kind: 'terminal', sourcePaneId: paneId, payload: { terminalId } }
+}
 function onTabDragEnd() {
   tabDragInfo.value = null
 }
@@ -4443,7 +4487,8 @@ function onTabDrop(targetPaneId, position) {
   const target = findWorkspacePaneById(workspacePaneTree.value, targetPaneId)
   // 同类 pane 或空 pane 且非源 pane 自身 → 并入（空 pane 转为对应类型）；否则拆新 pane（默认分割到源 pane 右侧）
   const targetIsEmpty = target && target.type === 'leaf' && target.view === 'empty'
-  const sameKind = target && target.type === 'leaf' && target.view === (kind === 'session' ? 'session' : 'file')
+  const targetView = kind === 'session' ? 'session' : (kind === 'terminal' ? 'terminal' : 'file')
+  const sameKind = target && target.type === 'leaf' && target.view === targetView
   if ((sameKind || targetIsEmpty) && targetPaneId !== sourcePaneId) {
     if (moveTabToPane(sourcePaneId, targetPaneId, kind, payload)) return
   }
@@ -5818,7 +5863,7 @@ const commandPaletteCtx = computed(() => ({
   viewCurrentDiff: () => { const a = getCurrentAgentOrNull(); if (a) viewDiff(a) },
   viewCurrentRules: () => { const a = getCurrentAgentOrNull(); if (a) viewRules(a) },
   viewCurrentTools: () => { const a = getCurrentAgentOrNull(); if (a) viewTools(a) },
-  createTerminalForCurrent: () => { const a = getCurrentAgentOrNull(); if (a) createTerminalForAgent(a) },
+  createTerminalForCurrent: () => { const a = getCurrentAgentOrNull(); if (a) { if (!bindNewTerminalToTerminalPane(a.node_id, a.working_dir)) createTerminalForAgent(a) } },
   openWorkspaceForCurrent: () => { const a = getCurrentAgentOrNull(); if (a) createWorkspaceForAgent(a) },
   // 全局：打开/隐藏编辑器面板（与 Ctrl+E 分支行为一致，不依赖当前 Agent）
   toggleWorkspacePanel,
@@ -5953,7 +5998,7 @@ const commandPaletteCtx = computed(() => ({
   // 节点组：作用于大厅中选中的节点（lobbyActiveNodeId）
   currentNodeId: lobbyActiveNodeId.value,
   createAgentOnNode: (nodeId) => onLobbyCreateAgentOnNode(nodeId),
-  openTerminalOnNode: (nodeId) => createTerminalForNode(nodeId),
+  openTerminalOnNode: (nodeId) => { if (!bindNewTerminalToTerminalPane(nodeId)) createTerminalForNode(nodeId) },
   updateNodeCode: (nodeId) => confirmUpdateNodeCode(nodeId),
   restartNodeService: (nodeId) => confirmRestartNodeService(nodeId),
   renameNode: (nodeId) => { petLobbyRef.value?.renameActiveNode?.(nodeId) },
@@ -6222,7 +6267,7 @@ function onLobbyNodeContextRun({ action, nodeId }) {
   if (action.id === 'node-create-agent') {
     onLobbyCreateAgentOnNode(nodeId)
   } else if (action.id === 'node-open-terminal') {
-    createTerminalForNode(nodeId)
+    if (!bindNewTerminalToTerminalPane(nodeId)) createTerminalForNode(nodeId)
   } else if (action.id === 'node-update-code') {
     confirmUpdateNodeCode(nodeId)
   } else if (action.id === 'node-restart-service') {
@@ -8235,6 +8280,10 @@ const {
   initIndependentTerminal,
   attachTerminalSession,
   restoreTerminalSessions,
+  // 终端 attach 失败（进程已死 / 节点离线）订阅：useWorkspacePane 据此把承载该终端的 pane 降级。
+  // 必须在此注入，否则 useWorkspacePane 里 onTerminalUnavailable 为 undefined，
+  // downgradeTerminalPanes 永不生效，pane 会停在 terminal 视图反复渲染空 XTerm。
+  onTerminalUnavailable,
   applyTerminalThemeToAll,
   createTerminalForSelectedNode,
   createTerminalForNode,
@@ -8287,6 +8336,12 @@ const {
   availableUserOptions,
   historyStorage,
 })
+// 终端 attach 失败订阅：useWorkspacePane 在 setup 期间不能求值该 getter（useTerminal 尚未解构，
+// 会触发 TDZ 白屏），故在此处（useTerminal 已就绪）显式完成一次订阅。
+// useWorkspacePane 内部有幂等标志，重复订阅无副作用。
+if (typeof onTerminalUnavailable === 'function' && typeof subscribeTerminalUnavailable === 'function') {
+  subscribeTerminalUnavailable()
+}
 // 消息处理（拆自 composable useMessage）：WebSocket 消息分发、输入处理、缓冲区、消息渲染。
 // 依赖注入与 App.vue 保持一致。connectErrorMessage 定义在调用点之后（useGatewayConnection），
 // 以 getter 形式注入；其余依赖均定义在调用点之前可直传。
@@ -9274,7 +9329,10 @@ const openWorkspaceAgentList = () => {
 // 回调把新 terminal_id 写入该 pane 的 leaf.terminalId（pane 已关闭/已改视图则忽略）。
 // pendingTerminalPaneIds 记录「已登记、尚未兑现」的 pane，供 pane 树 watch 在 pane 消失时撤销绑定。
 const pendingTerminalPaneIds = new Set()
-function ensureTerminalForPane(pane, nodeId) {
+// 自动补建去重：同一 pane 只补建一次（失败后不再重试，防止请求风暴）。
+// 声明必须在 ensureTerminalForPane 之前 —— 其回包回调会清除该标记。
+const terminalPaneAutoCreateTried = new Set()
+function ensureTerminalForPane(pane, nodeId, workingDir = '') {
   if (!pane || pane.type !== 'leaf') return false
   const paneId = pane.id
   const registered = requestTerminalForPane(paneId, (terminalId) => {
@@ -9283,42 +9341,301 @@ function ensureTerminalForPane(pane, nodeId) {
     const target = findWorkspacePaneById(workspacePaneTree.value, paneId)
     if (!target || target.view !== 'terminal') return
     target.terminalId = terminalId
-    activeTerminalId.value = terminalId
+    setPaneActiveTerminalId(paneId, terminalId)
+    // 多实例：新终端只登记到「发起创建的那个 pane」的标签列表，其它 pane 的标签栏不受影响
+    addTerminalTabToPane(paneId, terminalId)
+    // 该 pane 的终端已兑现：清掉补建标记，后续会话消失时允许再补建一次
+    terminalPaneAutoCreateTried.delete(paneId)
+    // 关键：新终端必须成为该 pane 的「激活终端」。
+    // 否则 pane.terminalId 为空时 :activeId 会回退到全局 activeTerminalId，
+    // 两个 terminal pane 会同时渲染同一个终端的 host（互相覆盖 hostEl → 反复 dispose/重建
+    // xterm → 整页无响应），或新 pane 一直停在「正在创建终端…」。
+    switchTerminalInPane(target, terminalId)
     persistWorkspacePaneLayout()
   })
   if (!registered) return false
   pendingTerminalPaneIds.add(paneId)
-  const ok = createTerminalForPane(paneId, nodeId)
+  const ok = createTerminalForPane(paneId, nodeId, workingDir)
   // 创建请求没发出去（无 socket）：useTerminal 已撤销绑定，这里同步清掉登记
   if (!ok) pendingTerminalPaneIds.delete(paneId)
   return ok
 }
 
 // 分割指定的 terminal pane（pane 头部的分割按钮 / 快捷键路由到此处）：
-// 1) 沿用通用分割（新 leaf 为 empty，保证结构/持久化逻辑单一来源）；
-// 2) 把新 leaf 设为 terminal 视图；
-// 3) 为新 pane 新建终端并登记绑定。
+// 1) 沿用通用分割（保证结构/持久化逻辑单一来源）；
+// 2) 把新 leaf 设为 terminal 视图（仅具备终端面板属性）；
+// 3) 不自动创建终端：新 pane 标签列表为空，显示「暂无终端，点击 + 创建」。
 // 非 terminal pane 的分割行为完全不变（新 pane 仍为中性空区域）。
 function splitTerminalPane(paneId, direction) {
   const target = findWorkspacePaneById(workspacePaneTree.value, paneId)
   const isTerminal = target && target.type === 'leaf' && target.view === 'terminal'
+  // 分割前先确保原 pane 已登记它当前绑定的终端（否则原 pane 的标签栏会缺掉正在显示的那个终端）。
+  // 注意：新 pane 的标签列表由 splitWorkspacePane 初始化为空，绝不复制原 pane 的终端 ——
+  // 同一终端只能被一个 pane 承载，复制会让两个 pane 争抢同一 hostEl 导致卡死。
+  if (isTerminal && target.terminalId) {
+    addTerminalTabToPane(target.id, target.terminalId)
+    if (!paneActiveTerminalIdOf(target.id)) setPaneActiveTerminalId(target.id, target.terminalId)
+  }
   splitWorkspacePane(paneId, direction)
   if (!isTerminal) return
   // splitWorkspacePane 失败（移动端 / pane 不存在）时不会产生新 leaf，此时 activePane 仍是原 pane
   const newPane = activePane.value
   if (!newPane || newPane.id === paneId) return
+  // 新 pane 只具备「终端面板」属性，不自动开终端：标签列表为空、无激活终端，
+  // 显示「暂无终端，点击 + 创建」，由用户自己决定在哪个节点开终端。
+  // 不自动 createTerminal 的原因：分割瞬间就发 terminal_create，回包与新 pane 渲染竞争，
+  // 容易出现「新 pane 多出标签 / 两个 pane 争抢同一 hostEl」的卡死。
   newPane.view = 'terminal'
   newPane.terminalId = null
+  setPaneActiveTerminalId(newPane.id, null)
   persistWorkspacePaneLayout()
-  const nodeId = terminalSessions.value.find(t => t.terminal_id === target.terminalId)?.node_id
-    || selectedTerminalNodeId.value
-  ensureTerminalForPane(newPane, nodeId)
+}
+
+// 在某个 terminal pane 内切换标签：同步全局激活终端 + 写回该 pane 的 terminalId（刷新后恢复激活项）。
+// pane.terminalId 在标签页模式下只是「当前激活终端」的标记，不参与 pinned 判定。
+function switchTerminalInPane(pane, terminalId) {
+  if (!pane || !terminalId) return
+  // 只改运行时激活项：leaf.terminalId 参与布局持久化，每次切标签都写盘会触发
+  // workspacePaneTree 的 deep watch（补登记/清理），分屏时反复写盘+重渲染会把主线程拖住。
+  // leaf.terminalId 仅在「分割 / 关闭 / 恢复」等结构性变更时同步，保证刷新后能恢复激活项。
+  setPaneActiveTerminalId(pane.id, terminalId)
+  // 记录「用户点名选中的标签」：关闭其它标签 / 刷新恢复时据此回到这个标签，
+  // 而不是回退到标签列表第一个（否则关掉一个非激活标签也会跳走当前标签）。
+  setPanePreferredTerminalId(pane.id, terminalId)
+  if (pane.terminalId !== terminalId) pane.terminalId = terminalId
+  switchTerminal(terminalId)
+}
+// 关闭某个 terminal pane 里的一个终端标签（标签栏 ✕）：
+// 1) 从该 pane 的标签列表移除（多实例：不影响其它 pane 的标签栏）；
+// 2) 调 useTerminal.closeTerminal 关闭该终端 —— 仅 detach（不 kill 后端进程）：
+//    关闭 = 关掉这个视图，后端终端进程继续存活，可用「同步」重新拉回（tmux detach 语义）；
+// 3) 若关闭的是该 pane 的激活终端，切到本 pane 剩下的第一个标签；本 pane 已无标签则降级为空 pane。
+function closeTerminalTabInPane(pane, terminalId) {
+  if (!pane || !terminalId) return
+  // ⚠ 顺序很关键：paneTerminalTabsOf 会按 terminalSessions 过滤，
+  // 若先 closeTerminal（把会话从 terminalSessions 移除）再取剩余标签，
+  // 剩下的标签会全部被过滤掉 → 标签栏变空、pane 被误判「已无终端」而降级，
+  // 表现为「关掉一个标签，整个标签栏消失」。所以必须先取存活标签，再移除会话。
+  const wasActive = paneActiveTerminalIdOf(pane.id) === terminalId
+  removeTerminalTabFromPane(pane.id, terminalId)
+  const survivor = paneTerminalTabsOf(pane.id).find(t => t.terminal_id !== terminalId) || null
+  closeTerminal(terminalId)
+  // 只有关闭的是本 pane 的激活终端（运行时激活项为准）才需要切换激活项
+  if (!wasActive) return
+  if (survivor) {
+    pane.terminalId = survivor.terminal_id
+    pane.content = { terminalId: survivor.terminal_id }
+    setPaneActiveTerminalId(pane.id, survivor.terminal_id)
+    setPanePreferredTerminalId(pane.id, survivor.terminal_id)
+    persistWorkspacePaneLayout()
+    return
+  }
+  // 本 pane 已无终端：降级为空区域（标签栏本就为空，不损失信息）
+  pane.view = 'empty'
+  pane.agentId = null
+  pane.sessionPanelId = null
+  pane.terminalId = null
+  pane.content = null
+  setPaneActiveTerminalId(pane.id, null)
+  setPanePreferredTerminalId(pane.id, null)
+  persistWorkspacePaneLayout()
+}
+
+// 「同步」：把「后端存活、但前端任何 pane 都没有承载」的终端补回标签栏。
+// 判定口径（关键）：不是「本次新增的会话」，而是「后端有 & 前端没有」——
+// 前者在会话已存在但标签被关掉（detach 后仍在 terminalSessions 里残留）时会漏掉。
+// 语义：tab 唯一，pane 只是容器 —— **同步一律落到发起同步的这个 pane**（当前激活的 panel），
+// 不再按 paneOf 放回原 pane：用户点的是「这个 pane 的同步」，期望标签出现在眼前，
+// 而不是被塞进另一个（可能已不可见 / 已折叠的）pane 里，表现为「点了同步什么都没发生」。
+async function syncTerminalsIntoPane(pane) {
+  await restoreTerminalSessions()
+  // 恢复是异步的：按 id 重新定位 pane（期间可能被关闭 / 切走）
+  const origin = pane && pane.type === 'leaf' ? findWorkspacePaneById(workspacePaneTree.value, pane.id) : null
+  adoptOrphanTerminals(origin, { forceTarget: true })
+}
+
+// 把「后端存活、但前端任何 pane 都没有承载」的终端补回标签栏（同步 / 空 pane 恢复共用）。
+// 判定口径（关键）：不是「本次新增的会话」，而是「后端有 & 前端没有」——
+// 前者在会话已存在但标签被关掉（detach 后仍在 terminalSessions 里残留）时会漏掉。
+// 目标 pane 的确定方式：
+//   - forceTarget=true（用户点「同步」）：全部落到 fallbackPane（发起同步的 pane），
+//     它是当前激活的 panel，标签必须出现在用户眼前；fallbackPane 不可用时才回退任意 terminal pane；
+//   - forceTarget=false（打开终端视图时的自动补回）：优先放回原 pane（paneOf 记录），
+//     原 pane 已不存在 / 已不是 terminal 时再落到 fallbackPane，最后才落到任意 terminal pane。
+// 返回补回的标签数（0 表示无需补回）。
+function adoptOrphanTerminals(fallbackPane = null, { forceTarget = false } = {}) {
+  // 前端已承载的标签（所有 terminal pane 的并集）
+  const mounted = new Set()
+  const collect = (node) => {
+    if (!node) return
+    if (node.type !== 'leaf') {
+      ;(node.children || []).forEach(collect)
+      return
+    }
+    if (node.view !== 'terminal') return
+    for (const id of paneTerminalTabIds(node.id)) mounted.add(id)
+  }
+  collect(workspacePaneTree.value)
+  // 后端存活、前端未承载 → 需要恢复的标签
+  const orphans = (terminalSessions.value || [])
+    .map(t => t.terminal_id)
+    .filter(id => id && !mounted.has(id))
+  if (orphans.length === 0) return 0
+  // 目标 pane：原 pane（若仍存在且是 terminal）→ fallbackPane → 任意 terminal pane
+  const fallback = fallbackPane && fallbackPane.type === 'leaf' && fallbackPane.view === 'terminal'
+    ? fallbackPane
+    : (findWorkspacePaneByView('terminal') || null)
+  if (!fallback) return 0
+  for (const terminalId of orphans) {
+    const home = forceTarget ? null : findWorkspacePaneById(workspacePaneTree.value, terminalPaneOfId(terminalId))
+    const target = home && home.view === 'terminal' ? home : fallback
+    addTerminalTabToPane(target.id, terminalId)
+    // 同步到发起同步的 pane 时，把最后一个补回的标签设为激活项（用户点同步就是要把终端拉到眼前）；
+    // 自动补回（forceTarget=false）保持原语义：仅在 pane 没有激活项时才接管。
+    const shouldActivate = forceTarget
+      ? terminalId === orphans[orphans.length - 1]
+      : !paneActiveTerminalIdOf(target.id)
+    if (shouldActivate) {
+      target.terminalId = terminalId
+      setPaneActiveTerminalId(target.id, terminalId)
+      setPanePreferredTerminalId(target.id, terminalId)
+      switchTerminalInPane(target, terminalId)
+    }
+  }
+  persistWorkspacePaneLayout()
+  return orphans.length
+}
+
+// 打开终端视图时补齐「后端有、前端没有」的标签：
+// 关闭最后一个标签后 pane 会降级为空区域（此时 pane 内没有「同步」按钮），
+// 用户从活动栏 / 快捷键重新打开终端时，必须能把仍存活的后端终端拉回来，
+// 否则表现为「关掉标签后再也找不回来」。
+// 只在「当前没有任何 terminal pane 承载标签」时才补（避免每次打开终端都触发一次全量同步）。
+async function restoreOrphanTerminalsOnOpen() {
+  const hasTerminalPane = !!findWorkspacePaneByView('terminal')
+  if (hasTerminalPane) {
+    // 已有 terminal pane：标签栏自带「同步」按钮，交给用户显式操作
+    return
+  }
+  await restoreTerminalSessions()
+  const origin = activePane.value && activePane.value.view === 'terminal' ? activePane.value : null
+  // 用户主动打开终端视图：补回的标签直接落到当前激活 pane（与点「同步」同语义）
+  adoptOrphanTerminals(origin, { forceTarget: true })
+}
+
+// ===== 终端标签栏右键菜单：关闭所有 / 关闭除当前 / 关闭右侧 / 重命名 =====
+// 语义与 session 标签栏一致；区别是「关闭」一律 detach（不杀后端进程），
+// 关掉的标签可通过「同步」（restoreTerminalSessions）重新拉回。
+const terminalTabContextMenu = ref({ visible: false, x: 0, y: 0, paneId: null, terminalId: null })
+
+function closeTerminalTabContextMenu() {
+  if (terminalTabContextMenu.value.visible) {
+    terminalTabContextMenu.value = { ...terminalTabContextMenu.value, visible: false }
+  }
+}
+
+function openTerminalTabContextMenu(paneId, terminalId, event) {
+  if (!paneId || !terminalId) return
+  const MENU_W = 220
+  const MENU_H = 200
+  let x = event?.clientX || 0
+  let y = event?.clientY || 0
+  if (x + MENU_W > window.innerWidth) x = Math.max(window.innerWidth - MENU_W, 0)
+  if (y + MENU_H > window.innerHeight) y = Math.max(window.innerHeight - MENU_H, 0)
+  terminalTabContextMenu.value = { visible: true, x, y, paneId, terminalId }
+  document.addEventListener('pointerdown', closeTerminalTabContextMenu, { once: true })
+}
+
+// 当前右键菜单对应的终端标签 terminal_id 列表（按显示顺序）
+function getTerminalTabContextIds() {
+  const menu = terminalTabContextMenu.value
+  if (!menu.paneId) return []
+  return paneTerminalTabsOf(menu.paneId).map(t => t.terminal_id)
+}
+
+const terminalTabContextActions = computed(() => {
+  const ids = getTerminalTabContextIds()
+  const index = ids.indexOf(terminalTabContextMenu.value.terminalId)
+  const hasRight = index >= 0 && index < ids.length - 1
+  const hasOthers = ids.length > 1
+  return [
+    { id: 'close-right', icon: '⇥', label: '关闭右侧所有', enabled: hasRight },
+    { id: 'close-others', icon: '◎', label: '关闭除当前所有', enabled: hasOthers },
+    { id: 'close-all', icon: '✕', label: '关闭所有', enabled: hasOthers },
+    { id: 'rename', icon: '✎', label: '重命名', enabled: true },
+  ]
+})
+
+function runTerminalTabContextAction(act) {
+  if (!act || act.enabled === false) return
+  const menu = { ...terminalTabContextMenu.value }
+  const pane = menu.paneId ? findWorkspacePaneById(workspacePaneTree.value, menu.paneId) : null
+  if (!pane) {
+    closeTerminalTabContextMenu()
+    return
+  }
+  const ids = getTerminalTabContextIds()
+  const index = ids.indexOf(menu.terminalId)
+  if (index === -1) {
+    closeTerminalTabContextMenu()
+    return
+  }
+
+  // 重命名：写会话对象上的本地 title（不持久化，刷新后回退为 interpreter）
+  if (act.id === 'rename') {
+    const session = terminalSessions.value.find(t => t.terminal_id === menu.terminalId)
+    closeTerminalTabContextMenu()
+    if (!session) return
+    const current = session.title || session.interpreter || ''
+    const next = window.prompt('重命名终端标签', current)
+    if (next === null) return
+    const trimmed = next.trim()
+    // 留空视为清除自定义名，恢复显示 interpreter
+    session.title = trimmed || ''
+    return
+  }
+
+  let targets = []
+  if (act.id === 'close-right') {
+    targets = ids.slice(index + 1)
+  } else if (act.id === 'close-others') {
+    targets = ids.filter(id => id !== menu.terminalId)
+  } else if (act.id === 'close-all') {
+    targets = ids.slice()
+  }
+  closeTerminalTabContextMenu()
+  if (!targets.length) return
+
+  // 逐个关闭（closeTerminalTabInPane 内部已处理激活切换与 pane 降级，均为 detach）
+  for (const terminalId of targets) {
+    closeTerminalTabInPane(pane, terminalId)
+  }
+}
+
+// 新建终端（标签栏 ➕ / 各 createTerminal* 入口）时，把新终端绑定到「承载终端的 pane」，
+// 否则新终端只会出现在标签栏里，而 pane 若已绑定终端（pinned 模式）就永远只显示那一个。
+// 返回 true 表示已登记绑定（由该登记负责创建），调用方不应再走 useTerminal 的默认创建路径。
+function bindNewTerminalToTerminalPane(nodeId, workingDir = '', paneId = null) {
+  // 优先绑定到「发起创建的 pane」：分屏终端下每个 pane 有自己的标签栏，
+  // 若一律取树上第一个 terminal pane，在第二个 pane 点 ➕ 会把终端建到第一个 pane 里。
+  let pane = paneId ? findWorkspacePaneById(workspacePaneTree.value, paneId) : null
+  if (!pane || pane.type !== 'leaf' || pane.view !== 'terminal') {
+    pane = findWorkspacePaneByView('terminal')
+  }
+  if (!pane) return false
+  // 该 pane 已有未兑现的创建请求：避免重复登记导致回包错绑
+  if (pendingTerminalPaneIds.has(pane.id)) return true
+  // 未指定工作目录时，沿用该 pane 已绑定终端的工作目录（同一 pane 内新终端延续上下文）
+  let dir = workingDir
+  if (!dir && pane.terminalId) {
+    dir = terminalSessions.value.find(t => t.terminal_id === pane.terminalId)?.working_dir || ''
+  }
+  return ensureTerminalForPane(pane, nodeId, dir)
 }
 
 // terminal pane 的终端会话已不存在（刷新后未恢复 / 进程已死 / 绑定失效）时自动补建一个，
 // 避免 pane 永久停在「终端已断开」。按 paneId 去重，同一 pane 只补建一次，
 // 失败（无 socket 等）后不再重试，防止请求风暴。
-const terminalPaneAutoCreateTried = new Set()
 watch(
   terminalSessions,
   (list) => {
@@ -9329,16 +9646,40 @@ watch(
         return
       }
       if (node.view !== 'terminal') return
+      // 多实例标签：该 pane 的标签列表先剔除已不存在的会话（终端 exit / 被关闭），
+      // 否则标签栏会残留死标签（点它只会渲染空白 host）。
+      const paneTabs = paneTerminalTabsOf(node.id)
+      for (const t of paneTabs) {
+        if (!(list || []).some(s => s.terminal_id === t.terminal_id)) {
+          removeTerminalTabFromPane(node.id, t.terminal_id)
+        }
+      }
       // 已绑定且会话存在：清掉补建标记（该 pane 状态健康）
       if (node.terminalId && (list || []).some(t => t.terminal_id === node.terminalId)) {
         terminalPaneAutoCreateTried.delete(node.id)
         return
       }
+      // 已绑定但会话不存在：优先切到本 pane 其它存活标签（多实例，不跨 pane 借用）
+      if (node.terminalId) {
+        const survivor = paneTerminalTabsOf(node.id)[0] || null
+        node.terminalId = null
+        node.content = null
+        if (survivor) {
+          node.terminalId = survivor.terminal_id
+          node.content = { terminalId: survivor.terminal_id }
+          setPaneActiveTerminalId(node.id, survivor.terminal_id)
+          terminalPaneAutoCreateTried.delete(node.id)
+          return
+        }
+      }
       // 未绑定终端（terminalId 为空）也补建：刷新后恢复的 terminal pane 只持久化了
       // 「本 pane 自己的 terminalId」，若为空说明该 pane 的终端从未成功绑定（如刚分割就刷新），
       // 此时必须重建，否则 pane 会永久停在「正在创建终端…」。
+      // 已有未兑现的创建请求（刚分割 / 刚点新建）：等回包绑定，不要重复补建
+      if (pendingTerminalPaneIds.has(node.id)) return
       if (terminalPaneAutoCreateTried.has(node.id)) return
       terminalPaneAutoCreateTried.add(node.id)
+      // 节点沿用该 pane 原本的终端节点（已丢失则用全局选中节点）
       ensureTerminalForPane(node, selectedTerminalNodeId.value)
     }
     walk(workspacePaneTree.value)
@@ -9348,6 +9689,8 @@ watch(
 
 // pane 被关闭 / 改为其它视图时，撤销它尚未兑现的终端绑定请求并清掉补建标记，
 // 避免 terminal_created 回包把新终端绑到一个已不存在的 pane 上（或残留标记导致永久不补建）。
+// 同时给「新出现的 terminal pane」补齐标签归属：分割 / 刷新恢复后，pane 可能已绑定
+// leaf.terminalId 但还没登记到自己的标签列表，标签栏会空着（看不到已激活的终端）。
 watch(
   workspacePaneTree,
   () => {
@@ -9356,6 +9699,14 @@ watch(
       if (!node) return
       if (node.type === 'leaf') {
         aliveIds.add(node.id)
+        // 多实例标签兜底：terminal pane 已绑定终端但标签列表里没有它 → 补登记
+        if (node.view === 'terminal' && node.terminalId) {
+          if (!paneTerminalTabsOf(node.id).some(t => t.terminal_id === node.terminalId)) {
+            addTerminalTabToPane(node.id, node.terminalId)
+          }
+          // 运行时激活项缺失时用 leaf.terminalId 补齐（刷新恢复 / 外部写入 leaf 的场景）
+          if (!paneActiveTerminalIdOf(node.id)) setPaneActiveTerminalId(node.id, node.terminalId)
+        }
         return
       }
       ;(node.children || []).forEach(walk)
@@ -9395,6 +9746,9 @@ const toggleTerminalPanel = () => {
     return
   }
   showWorkspaceHostView('terminal')
+  // 打开后补齐「后端有、前端没有」的终端（关闭全部标签后 pane 已降级为空区域，
+  // 此时没有「同步」按钮，只能靠打开终端这个入口把存活终端拉回来）。
+  restoreOrphanTerminalsOnOpen()
 }
 // 打开/关闭编辑器面板（移动端处理history；不依赖当前 Agent，与 Ctrl+E 行为一致）
 const toggleWorkspacePanel = () => {

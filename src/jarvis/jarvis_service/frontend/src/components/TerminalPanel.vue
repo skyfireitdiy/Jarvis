@@ -10,15 +10,25 @@
       <!-- 终端标签栏与标题栏合一：标签在左，节点选择与新建恒靠右。
            分屏模式（pinnedTerminalId 有值）下不显示标签栏：该 pane 只承载一个终端，
            标签切换由 pane 头部的分割/关闭操作代替。 -->
-      <div class="terminal-tabs" v-if="sessions.length > 0 && !pinned">
+      <div
+        v-if="sessions.length > 0 && !pinned"
+        ref="tabsEl"
+        class="terminal-tabs"
+        @wheel="onTabsWheel"
+      >
         <div
           v-for="session in sessions"
           :key="session.terminal_id"
           class="terminal-tab"
+          :data-tab-key="session.terminal_id"
           :class="{ active: activeId === session.terminal_id, 'terminal-tab-readonly': session.access === 'read' }"
+          :draggable="embedded ? 'true' : 'false'"
+          @dragstart.stop="onTabDragStart($event, session.terminal_id)"
+          @dragend.stop="$emit('tabDragEnd')"
           @click="$emit('switch', session.terminal_id)"
+          @contextmenu.prevent.stop="$emit('tabContextMenu', session.terminal_id, $event)"
         >
-          <span class="terminal-tab-title">{{ session.interpreter }}</span>
+          <span class="terminal-tab-title">{{ session.title || session.interpreter }}</span>
           <span v-if="session.access === 'read'" class="terminal-tab-badge" title="只读">👁</span>
           <span v-else-if="session.access === 'interact'" class="terminal-tab-badge" title="可交互">⌨</span>
           <button v-if="session.access === 'owner'" class="terminal-tab-share" tabindex="-1" title="分享终端" @mousedown.prevent @click.stop="$emit('shareTerminal', session.terminal_id)">🔗</button>
@@ -48,14 +58,20 @@
 
     <!-- 终端内容区域 -->
     <div class="terminal-content">
+      <!-- 一个终端都没有：无论是否嵌入 pane，都显示「暂无终端」。
+           必须放在最前 —— 否则嵌入 pane 会落到下面的「正在创建终端…」分支，
+           在用户根本没发起创建时误导成「正在创建」。 -->
       <div v-if="sessions.length === 0" class="terminal-empty">
         暂无终端，点击 + 创建
       </div>
-      <!-- 分屏模式：pinned 为 true 时本 pane 只承载自己绑定的那一个终端。
-           pinnedTerminalId 为空（刚分割、尚未回包绑定）或会话不存在（进程已死 / 刷新后未恢复）
-           时一律显示提示，绝不回退到「标签页模式」的 activeSession 分支 ——
-           否则分屏下多个未绑定 pane 会同时渲染同一个全局激活终端的 host，
-           互相覆盖 hostEl 触发无限递归更新，直接卡死页面。 -->
+      <!-- 嵌入 pane：本 pane 的终端还没就绪（刚分割 / 正在创建 / 已断开）时只显示提示，
+           绝不回退渲染「全局激活终端」的 host —— 多个 terminal pane 同时渲染同一个终端的
+           host 会互相覆盖 hostEl，触发 xterm 反复 dispose/重建，整页无响应。
+           该分支必须放在标签页分支之前：sessions 非空但本 pane 未绑定时，不能落到下面的标签页分支。 -->
+      <div v-else-if="embedded && !ownSession" class="terminal-empty">
+        {{ pinnedTerminalId ? '终端已断开，请重新创建' : '正在创建终端…' }}
+      </div>
+      <!-- 分屏模式：pinned 为 true 时本 pane 只承载自己绑定的那一个终端。 -->
       <div v-else-if="pinned && !pinnedSession" class="terminal-empty">
         {{ pinnedTerminalId ? '终端已断开，请重新创建' : '正在创建终端…' }}
       </div>
@@ -88,7 +104,7 @@
 </template>
 
 <script setup>
-import { computed, defineProps, defineEmits } from 'vue'
+import { computed, defineProps, defineEmits, ref, watch, nextTick, onBeforeUnmount } from 'vue'
 
 const props = defineProps({
   visible: Boolean,
@@ -122,14 +138,22 @@ const emit = defineEmits([
   'closeTerminal',
   'shareTerminal',
   'setHostRef',
-  'startResize'
+  'startResize',
+  'tabDragStart',
+  'tabDragEnd',
+  'tabContextMenu'
 ])
-// 只渲染激活终端的 host（见模板注释）：activeId 未命中时回退到第一个会话，
-// 避免 activeId 短暂为空导致终端区域空白。
+// 只渲染激活终端的 host。
+// ⚠️ 嵌入 pane（embedded）时禁止回退到「第一个会话」：多个 terminal pane 各自有激活终端，
+// 若某个 pane 的 activeId 未命中就回退到 list[0]，两个 pane 会渲染同一个终端的 host，
+// 互相覆盖 hostEl → 反复 dispose/重建 xterm → 整页无响应（「点上下分页面卡死」）。
+// 嵌入模式下未命中即视为「本 pane 暂无终端」，显示空态/等待提示。
 const activeSession = computed(() => {
   const list = props.sessions || []
   if (list.length === 0) return null
-  return list.find(s => s.terminal_id === props.activeId) || list[0]
+  const hit = list.find(s => s.terminal_id === props.activeId)
+  if (hit) return hit
+  return props.embedded ? null : list[0]
 })
 // 分屏模式绑定的终端会话：pinnedTerminalId 命中才返回，未命中返回 null
 // （模板据此显示「终端已断开」提示，而不是错误地渲染其它终端）。
@@ -137,9 +161,75 @@ const pinnedSession = computed(() => {
   if (!props.pinnedTerminalId) return null
   return (props.sessions || []).find(s => s.terminal_id === props.pinnedTerminalId) || null
 })
+// 「本 pane 自己的激活终端」：只认 activeId 命中的会话，不回退到 list[0]。
+// 嵌入 pane 的终端内容区据此判断是否有可渲染的 host（见模板注释）。
+const ownSession = computed(() => {
+  if (!props.activeId) return null
+  return (props.sessions || []).find(s => s.terminal_id === props.activeId) || null
+})
 // 分屏模式下「已绑定终端但会话不存在」（进程已死 / 刷新后未恢复 / 绑定 id 已失效）。
 // 宿主（App）据此决定是否自动补建终端，避免 pane 永久停在「终端已断开」。
 const pinnedMissing = computed(() => !!props.pinnedTerminalId && !pinnedSession.value)
+
+// ===== 标签拖动（把终端标签拖到其它 terminal pane，或拖出成新 pane）=====
+// 仅在嵌入 pane（embedded）时允许拖动：独立浮窗只有一个标签栏，拖动无意义。
+// 落点判定与 session / file 标签一致，由 App 侧统一处理（同类并入 / 空 pane 转入 / 否则拆新 pane）。
+const TERMINAL_TAB_DRAG_MIME = 'application/x-jarvis-workspace-terminal-tab'
+function onTabDragStart(event, terminalId) {
+  if (!event.dataTransfer) return
+  event.dataTransfer.effectAllowed = 'move'
+  try {
+    event.dataTransfer.setData(TERMINAL_TAB_DRAG_MIME, terminalId)
+    event.dataTransfer.setData('text/plain', terminalId)
+  } catch (e) { /* 忽略：dataTransfer 受限时仍可通过 App 状态传递 */ }
+  emit('tabDragStart', terminalId)
+}
+
+// ===== 标签栏横向滚动（与 session / file 标签栏一致的 VS Code 式体验）=====
+// 1) 鼠标滚轮 → 横向滚动（普通纵向滚轮也映射为横向）；
+// 2) 激活标签变化 / 标签增删时，把激活标签滚入可视区，避免新标签藏在视野外。
+const tabsEl = ref(null)
+let scrollIntoViewTimer = null
+function onTabsWheel(event) {
+  const el = tabsEl.value
+  if (!el) return
+  const maxScroll = el.scrollWidth - el.clientWidth
+  if (maxScroll <= 0) return // 未溢出：不拦截，交给外层
+  const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const next = Math.max(0, Math.min(maxScroll, el.scrollLeft + delta))
+  if (next === el.scrollLeft) return // 已到边界：不拦截
+  event.preventDefault()
+  el.scrollLeft = next
+}
+function scrollActiveTabIntoView() {
+  const el = tabsEl.value
+  if (!el || !props.activeId) return
+  const target = el.querySelector(`[data-tab-key="${CSS.escape(String(props.activeId))}"]`)
+  if (!target) return
+  const elRect = el.getBoundingClientRect()
+  const tabRect = target.getBoundingClientRect()
+  if (tabRect.left < elRect.left) {
+    el.scrollLeft -= elRect.left - tabRect.left + 8
+  } else if (tabRect.right > elRect.right) {
+    el.scrollLeft += tabRect.right - elRect.right + 8
+  }
+}
+watch(
+  [() => props.activeId, () => (props.sessions || []).length],
+  () => {
+    // 延迟到 DOM 提交后再量尺寸；连续变化时合并为一次
+    if (scrollIntoViewTimer) clearTimeout(scrollIntoViewTimer)
+    scrollIntoViewTimer = setTimeout(() => {
+      scrollIntoViewTimer = null
+      nextTick(scrollActiveTabIntoView)
+    }, 0)
+  },
+  { flush: 'post' }
+)
+onBeforeUnmount(() => {
+  if (scrollIntoViewTimer) clearTimeout(scrollIntoViewTimer)
+})
 defineExpose({ pinnedMissing })
 </script>
 
@@ -269,8 +359,18 @@ defineExpose({ pinnedMissing })
   flex: 1;
   min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
   background: transparent;
   border-bottom: none;
+  /* 标签多时横向滚动：隐藏原生滚动条（与 file / session 标签栏观感一致），靠滚轮/触控板滚动 */
+  scrollbar-width: none;
+}
+.terminal-tabs::-webkit-scrollbar {
+  display: none;
+}
+/* 标签不压缩：允许超出容器宽度以触发横向滚动 */
+.terminal-tab {
+  flex: 0 0 auto;
 }
 
 .terminal-tab {
