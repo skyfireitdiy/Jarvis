@@ -3406,7 +3406,7 @@ const {
   // pane 树核心
   workspacePaneTree, activePaneId, maximizedPaneId, workspacePaneCount, activePane,
   findWorkspacePaneById, activateWorkspacePane, toggleMaximizeWorkspacePane,
-  togglePaneCollapse, expandAllCollapsedPanes, togglePaneCollapseSide,
+  togglePaneCollapse, expandAllCollapsedPanes, togglePaneCollapseSide, isWorkspacePaneCollapsed,
   moveActivePaneInDirection, splitWorkspacePane, moveWorkspacePane, detachTabToNewPane, moveTabToPane, closeWorkspacePane, closePaneForTerminal, collapseWorkspacePanes,
   // 终端 pane 多实例标签（每个 pane 各自一套终端标签，互不共享）
   paneTerminalTabsOf, addTerminalTabToPane, removeTerminalTabFromPane, pruneTerminalTabEverywhere,
@@ -9696,10 +9696,19 @@ const pendingTerminalPaneIds = new Set()
 // 自动补建去重：同一 pane 只补建一次（失败后不再重试，防止请求风暴）。
 // 声明必须在 ensureTerminalForPane 之前 —— 其回包回调会清除该标记。
 const terminalPaneAutoCreateTried = new Set()
+// 与 useTerminal 的 PANE_BINDING_TIMEOUT_MS 保持一致：超时后 useTerminal 会静默丢弃绑定请求。
+const TERMINAL_PANE_BINDING_TIMEOUT_MS = 15000
 function ensureTerminalForPane(pane, nodeId, workingDir = '') {
   if (!pane || pane.type !== 'leaf') return false
   const paneId = pane.id
+  // 兜底：绑定请求超时被丢弃时 useTerminal 不会回调，这里必须自行撤销登记，
+  // 否则 pendingTerminalPaneIds 残留会让该 pane 后续「新建终端」被直接跳过（点了没反应）。
+  const bindingTimer = setTimeout(() => {
+    pendingTerminalPaneIds.delete(paneId)
+    cancelTerminalPaneBinding(paneId)
+  }, TERMINAL_PANE_BINDING_TIMEOUT_MS)
   const registered = requestTerminalForPane(paneId, (terminalId) => {
+    clearTimeout(bindingTimer)
     pendingTerminalPaneIds.delete(paneId)
     // 回调可能在 pane 被关闭 / 切走后才到达：此时按 id 重新定位，找不到就丢弃
     const target = findWorkspacePaneById(workspacePaneTree.value, paneId)
@@ -9994,7 +10003,13 @@ function bindNewTerminalToTerminalPane(nodeId, workingDir = '', paneId = null) {
   if (!dir && pane.terminalId) {
     dir = terminalSessions.value.find(t => t.terminal_id === pane.terminalId)?.working_dir || ''
   }
-  return ensureTerminalForPane(pane, nodeId, dir)
+  // 目标 pane 可能处于折叠态（不可见）：先展开，否则终端建好了用户也看不到。
+  if (isWorkspacePaneCollapsed(pane.id)) togglePaneCollapse(pane.id)
+  activateWorkspacePane(pane.id)
+  const ok = ensureTerminalForPane(pane, nodeId, dir)
+  // 工作区未打开时（大厅右键等入口）必须主动打开并显示终端，否则「点了没反应」。
+  if (ok) showWorkspaceHostView('terminal')
+  return ok
 }
 
 // terminal pane 的终端会话已不存在（刷新后未恢复 / 进程已死 / 绑定失效）时自动补建一个，
