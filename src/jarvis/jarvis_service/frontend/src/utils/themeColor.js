@@ -14,7 +14,16 @@ export const THEME_COLOR_PRESETS = [
   { name: '青绿', value: '#2ee6a6' },
   { name: '琥珀', value: '#ffb020' },
   { name: '玫红', value: '#ff5d9e' },
-  { name: '赤红', value: '#ff5d6c' }
+  { name: '赤红', value: '#ff5d6c' },
+  { name: '湖蓝', value: '#3b82f6' },
+  { name: '天青', value: '#22d3ee' },
+  { name: '翠绿', value: '#22c55e' },
+  { name: '柠檬', value: '#eab308' },
+  { name: '橙色', value: '#f97316' },
+  { name: '珊瑚', value: '#fb7185' },
+  { name: '紫罗兰', value: '#a855f7' },
+  { name: '粉紫', value: '#e879f9' },
+  { name: '石板灰', value: '#94a3b8' }
 ]
 
 /**
