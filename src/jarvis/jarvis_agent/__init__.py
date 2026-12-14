@@ -791,6 +791,10 @@ class Agent:
         self._repeat_detected = False  # 是否已检测到重复响应
         self._repeat_count = 0  # 连续相同响应计数
         self._repeat_escalation_level = 0  # 重复响应升级级别（0/1/2）
+        # 重复工具调用检测：相同工具 + 相同参数连续调用达到阈值时注入防重复提示词
+        self._last_tool_call_sig: str = ""  # 上一次工具调用签名（name + 规范化参数）
+        self._same_tool_call_count: int = 0  # 连续相同工具调用签名计数
+        self._same_tool_call_warned: bool = False  # 本轮连续重复是否已注入提示
 
         # 原生工具调用状态（方案A：循环展开到 run_loop 主循环，每轮经过压缩/注入）
         self._pending_native_tool_calls: Optional[List[Dict[str, Any]]] = (
@@ -1122,6 +1126,69 @@ class Agent:
         """Sets the addon prompt in the session."""
         self.session.set_addon_prompt(addon_prompt)
 
+    # 相同工具 + 相同参数连续调用达到该次数时注入防重复提示词
+    SAME_TOOL_CALL_REPEAT_THRESHOLD = 5
+
+    @staticmethod
+    def _tool_call_signature(name: str, arguments: Any) -> str:
+        """生成工具调用签名：工具名 + 规范化（排序键）的 JSON 参数。"""
+        try:
+            args = arguments if isinstance(arguments, dict) else {}
+            norm = json.dumps(
+                args, sort_keys=True, ensure_ascii=False, default=str
+            )
+        except Exception:
+            norm = str(arguments)
+        return f"{name or ''}::{norm}"
+
+    def _record_tool_call_for_repeat(
+        self, calls: List[Dict[str, Any]]
+    ) -> Optional[str]:
+        """记录一批工具调用并检测「相同工具 + 相同参数连续调用」。
+
+        返回需要注入的防重复提示词（未命中返回 None）。
+        命中后同一段连续重复只注入一次，直到签名变化才重置。
+        """
+        try:
+            if not calls:
+                return None
+            sigs = [
+                self._tool_call_signature(
+                    str(c.get("name", "") or ""), c.get("arguments") or {}
+                )
+                for c in calls
+                if isinstance(c, dict)
+            ]
+            if not sigs:
+                return None
+            # 一批多个调用时取最后一个签名作为「当前调用」，
+            # 仅当整批签名完全一致且与上次一致时才累计
+            batch_sig = "|".join(sigs)
+            if batch_sig == self._last_tool_call_sig:
+                self._same_tool_call_count += 1
+            else:
+                self._last_tool_call_sig = batch_sig
+                self._same_tool_call_count = 1
+                self._same_tool_call_warned = False
+            if (
+                self._same_tool_call_count >= self.SAME_TOOL_CALL_REPEAT_THRESHOLD
+                and not self._same_tool_call_warned
+            ):
+                self._same_tool_call_warned = True
+                names = sorted({str(c.get("name", "")) for c in calls if isinstance(c, dict)})
+                PrettyOutput.auto_print(
+                    f"⚠ 检测到LLM连续{self._same_tool_call_count}次以相同参数调用相同工具"
+                    f"（{', '.join(names)}），已注入防重复提示"
+                )
+                return (
+                    f"你已连续 {self._same_tool_call_count} 次以完全相同的参数调用相同的工具"
+                    f"（{', '.join(names)}），结果不会发生变化。请停止重复调用："
+                    "重新审视已有结果，改变参数或换用其他工具，或直接给出结论。"
+                )
+            return None
+        except Exception:
+            return None
+
     def set_run_input_handlers_next_turn(self, value: bool) -> None:
         """Sets the flag to run input handlers on the next turn."""
         self.run_input_handlers_next_turn = value
@@ -1302,6 +1369,11 @@ class Agent:
         # 与文本协议一致：工具执行后触发 AFTER_TOOL_CALL 回调与事件
         # （供 diff 可视化 / 自动提交 / 构建验证 / lint 等旁路使用）
         self._fire_after_tool_call()
+        # 重复工具调用检测：相同工具 + 相同参数连续调用达到阈值时注入防重复提示词
+        # （下一轮 _invoke_model 的 _native_continue 分支会把非空 message 作为 user 消息追加）
+        repeat_tip = self._record_tool_call_for_repeat(calls)
+        if repeat_tip:
+            self.session.prompt = join_prompts([self.session.prompt, repeat_tip])
         self._pending_native_tool_calls = None
         self._native_continue = True
 

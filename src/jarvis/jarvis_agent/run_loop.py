@@ -692,6 +692,17 @@ class AgentRunLoop:
 
         ag.session.prompt = join_prompts([ag.session.prompt, safe_tool_prompt])
 
+        # 重复工具调用检测（文本协议）：相同工具 + 相同参数连续调用达到阈值时注入防重复提示词
+        try:
+            from jarvis.jarvis_agent.tool_executor import _parse_tool_call_args
+
+            parsed_calls = _parse_tool_call_args(current_response or "")
+            repeat_tip = ag._record_tool_call_for_repeat(parsed_calls)
+            if repeat_tip:
+                ag.session.prompt = join_prompts([ag.session.prompt, repeat_tip])
+        except Exception:
+            pass
+
         # 广播工具调用后的事件：emit 会按优先级调用所有订阅回调
         # （此前先手动遍历 _listeners 再 emit，导致同一批回调被派发两次）
         try:
