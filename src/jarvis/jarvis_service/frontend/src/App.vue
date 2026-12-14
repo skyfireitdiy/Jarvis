@@ -4207,7 +4207,27 @@ function openAgentInActivePane(agent) {
     nextTick(() => maybeStartTour('panel'))
     return true
   }
-  // 激活 pane 是文件/空区域：新建 Panel 落在激活 pane（覆盖文件视图是合理的）
+  // 激活 pane 是文件/插件/预览等非 session 区域：优先复用已打开的 session pane
+  // （把新 Panel 追加为 tab），找不到才分割新 pane。与 onWorkspaceSidebarAgentClick
+  // 的策略保持一致：用户从插件 pane（如 HN 原文 pane）里新建 Agent 时，不应每次都
+  // 把工作区再切一刀。
+  const sessionPane = findWorkspacePaneByView('session')
+  if (sessionPane) {
+    const targetPanel = {
+      id: `panel-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      agentId: agent.agent_id
+    }
+    panels.value.push(targetPanel)
+    activePanelId.value = targetPanel.id
+    workspaceSessionPanelId.value = targetPanel.id
+    addSessionTabToPane(sessionPane, targetPanel.id)
+    activateSessionTabInPane(sessionPane, targetPanel.id)
+    activateWorkspacePane(sessionPane.id)
+    switchAgent(agent)
+    nextTick(() => maybeStartTour('panel'))
+    return true
+  }
+  // 没有任何 session pane：新建 Panel 落在激活 pane（覆盖文件视图是合理的）
   const targetPanel = {
     id: `panel-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     agentId: agent.agent_id
