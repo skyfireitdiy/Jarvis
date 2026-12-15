@@ -1,0 +1,865 @@
+# -*- coding: utf-8 -*-
+"""角色工坊（role-studio）插件测试。
+
+覆盖：
+1. role_profiles：id 校验、角色读写/列举、工具与规则白黑名单过滤、
+   apply_role_to_agent（system_prompt / 工具 / 规则裁剪，角色不存在不改动）；
+2. pipeline_runner._build_create_agent_kwargs：可选字段提取、additional_args
+   合并、role → additional_args、_create_agent_with_retry 透传 role；
+3. 插件 api.py：角色 CRUD、工作流 CRUD、导出编排 YAML、运行工作流（mock
+   PipelineRunnerTool）、PUBLIC_FUNCTIONS 白名单完整性；
+4. --role 参数：AgentManager 保存 role_id 并在初始化后应用角色，
+   gateway _build_command 把 additional_args 的 role 转成 --role <id>；
+5. 集成：角色 → 工作流 → 导出编排 → 创建 Agent 参数透传。
+
+测试隔离：JARVIS_DATA_DIR 指向 tmp_path，清空 PluginRegistry /
+PluginContextRegistry 单例。
+"""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+_PLUGIN_DIR = Path(__file__).resolve().parents[1]
+_API_PATH = _PLUGIN_DIR / "plugin" / "api.py"
+
+
+def _load_api_module():
+    """加载插件私有功能层 api.py（非包内模块，按文件路径加载）。"""
+    spec = importlib.util.spec_from_file_location("role_studio_plugin_api", _API_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(autouse=True)
+def _isolated_env(tmp_path, monkeypatch):
+    """隔离数据目录与全局注册表，避免污染真实 ~/.jarvis 与其它用例。"""
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path))
+    from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+    from jarvis.jarvis_agent.plugin_context import PluginContextRegistry
+
+    PluginRegistry.instance().clear()
+    PluginContextRegistry.instance().clear()
+    yield tmp_path
+    PluginRegistry.instance().clear()
+    PluginContextRegistry.instance().clear()
+
+
+@pytest.fixture
+def api():
+    return _load_api_module()
+
+
+# ---------------------------------------------------------------------------
+# role_profiles：id 校验 / 读写 / 列举
+# ---------------------------------------------------------------------------
+class TestRoleProfilesStorage:
+    def test_validate_role_id(self):
+        from jarvis.jarvis_agent.role_profiles import validate_role_id
+
+        assert validate_role_id("reviewer") is None
+        assert validate_role_id("code-review_1.0") is None
+        assert validate_role_id("") is not None
+        assert validate_role_id("   ") is not None
+        assert validate_role_id("../evil") is not None
+        assert validate_role_id("a/b") is not None
+        assert validate_role_id("-bad") is not None
+
+    def test_load_role_missing_or_invalid(self):
+        from jarvis.jarvis_agent.role_profiles import load_role
+
+        assert load_role("nope") is None
+        assert load_role("") is None
+        assert load_role("../evil") is None
+
+    def test_save_then_load_and_list(self, api):
+        from jarvis.jarvis_agent.role_profiles import list_roles, load_role
+
+        r = api.save_role(
+            {
+                "id": "reviewer",
+                "name": "代码审查员",
+                "description": "只做审查",
+                "system_prompt": "你是严格的代码审查员",
+                "tools": {"allow": ["read_code"], "deny": "search_web"},
+                "rules": {"allow": ["orchestrator"], "deny": []},
+            }
+        )
+        assert r["success"] is True
+        role = load_role("reviewer")
+        assert role is not None
+        assert role["id"] == "reviewer"
+        assert role["name"] == "代码审查员"
+        assert role["system_prompt"] == "你是严格的代码审查员"
+        assert role["tools"] == {"allow": ["read_code"], "deny": ["search_web"]}
+        assert role["rules"] == {"allow": ["orchestrator"], "deny": []}
+        assert [x["id"] for x in list_roles()] == ["reviewer"]
+
+    def test_list_roles_sorted(self, api):
+        from jarvis.jarvis_agent.role_profiles import list_roles
+
+        api.save_role({"id": "zeta"})
+        api.save_role({"id": "alpha"})
+        api.save_role({"id": "mid"})
+        assert [r["id"] for r in list_roles()] == ["alpha", "mid", "zeta"]
+
+    def test_list_roles_ignores_non_role_keys(self, api):
+        from jarvis.jarvis_agent.role_profiles import list_roles
+
+        api.save_role({"id": "a"})
+        api.save_workflow({"id": "wf1", "stages": []})
+        assert [r["id"] for r in list_roles()] == ["a"]
+
+
+# ---------------------------------------------------------------------------
+# role_profiles：白黑名单过滤
+# ---------------------------------------------------------------------------
+class TestRoleFilters:
+    def test_allow_empty_keeps_all_minus_deny(self):
+        from jarvis.jarvis_agent.role_profiles import filter_tool_names
+
+        names = ["a", "b", "c"]
+        assert filter_tool_names(names, {"allow": [], "deny": ["b"]}) == ["a", "c"]
+        assert filter_tool_names(names, {"allow": [], "deny": []}) == names
+
+    def test_allow_non_empty_intersects_preserving_order(self):
+        from jarvis.jarvis_agent.role_profiles import filter_tool_names
+
+        names = ["a", "b", "c", "d"]
+        assert filter_tool_names(names, {"allow": ["d", "b"], "deny": []}) == [
+            "b",
+            "d",
+        ]
+        assert filter_tool_names(names, {"allow": ["a", "b", "c"], "deny": ["b"]}) == [
+            "a",
+            "c",
+        ]
+
+    def test_filter_rule_names_same_semantics(self):
+        from jarvis.jarvis_agent.role_profiles import filter_rule_names
+
+        names = ["builtin:x", "builtin:y", "global:z"]
+        assert filter_rule_names(names, {"allow": ["builtin:x"], "deny": []}) == [
+            "builtin:x"
+        ]
+        assert filter_rule_names(names, {"allow": [], "deny": ["global:z"]}) == [
+            "builtin:x",
+            "builtin:y",
+        ]
+
+    def test_get_role_filters_normalize(self):
+        from jarvis.jarvis_agent.role_profiles import (
+            get_role_rule_filter,
+            get_role_system_prompt,
+            get_role_tool_filter,
+        )
+
+        role = {
+            "system_prompt": "  ",
+            "tools": {"allow": "a, b ,a", "deny": None},
+            "rules": "not-a-dict",
+        }
+        assert get_role_system_prompt(role) is None
+        assert get_role_tool_filter(role) == {"allow": ["a", "b"], "deny": []}
+        assert get_role_rule_filter(role) == {"allow": [], "deny": []}
+        assert get_role_tool_filter(None) == {"allow": [], "deny": []}
+
+
+# ---------------------------------------------------------------------------
+# role_profiles：apply_role_to_agent
+# ---------------------------------------------------------------------------
+class _FakeToolRegistry:
+    """最小 ToolRegistry 替身：tools / _all_tools / _required_tools。"""
+
+    def __init__(self, names):
+        self.tools = {n: object() for n in names}
+        self._all_tools = dict(self.tools)
+        self._required_tools = ["execute_script"]
+
+
+class _FakeRulesManager:
+    """最小 RulesManager 替身：记录 load/unload 调用与已加载集合。"""
+
+    def __init__(self, loaded=()):
+        self.loaded_rules = set(loaded)
+        self.unload_calls = []
+        self.load_calls = []
+
+    def unload_rule(self, name):
+        self.unload_calls.append(name)
+        self.loaded_rules.discard(name)
+        return True
+
+    def load_rule(self, name):
+        self.load_calls.append(name)
+        self.loaded_rules.add(name)
+        return True
+
+    def get_loaded_rules_content(self):
+        return "|".join(sorted(self.loaded_rules))
+
+
+class _FakeAgent:
+    def __init__(self, tools, loaded_rules=()):
+        self.system_prompt = "default prompt"
+        self._setup_calls = 0
+        self.output_handler = [_FakeToolRegistry(tools)]
+        self.rules_manager = _FakeRulesManager(loaded_rules)
+        self.loaded_rules = ""
+        self.loaded_rule_names = set()
+        self.use_tools = None
+
+    def _setup_system_prompt(self):
+        self._setup_calls += 1
+
+
+class TestApplyRoleToAgent:
+    def _save_role(self, api, **payload):
+        payload.setdefault("id", "r1")
+        r = api.save_role(payload)
+        assert r["success"] is True
+
+    def test_missing_role_does_not_touch_agent(self, api):
+        from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+        agent = _FakeAgent(["read_code", "execute_script"])
+        assert apply_role_to_agent(agent, "nope") is None
+        assert agent.system_prompt == "default prompt"
+        assert agent._setup_calls == 0
+        assert set(agent.output_handler[0].tools) == {"read_code", "execute_script"}
+
+    def test_empty_role_id_is_noop(self):
+        from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+        agent = _FakeAgent(["read_code"])
+        assert apply_role_to_agent(agent, None) is None
+        assert apply_role_to_agent(agent, "") is None
+        assert agent.system_prompt == "default prompt"
+
+    def test_system_prompt_override(self, api):
+        from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+        self._save_role(api, system_prompt="你是审查员")
+        agent = _FakeAgent(["read_code"])
+        role = apply_role_to_agent(agent, "r1")
+        assert role is not None and role["id"] == "r1"
+        assert agent.system_prompt == "你是审查员"
+        assert agent._setup_calls == 1
+
+    def test_empty_system_prompt_keeps_default(self, api):
+        from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+        self._save_role(api, system_prompt="")
+        agent = _FakeAgent(["read_code"])
+        apply_role_to_agent(agent, "r1")
+        assert agent.system_prompt == "default prompt"
+        assert agent._setup_calls == 0
+
+    def test_tool_filter_keeps_required_tool(self, api):
+        from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+        self._save_role(api, tools={"allow": ["read_code"], "deny": []})
+        agent = _FakeAgent(["read_code", "search_web", "execute_script"])
+        apply_role_to_agent(agent, "r1")
+        registry = agent.output_handler[0]
+        assert set(registry.tools) == {"read_code", "execute_script"}
+        assert agent.use_tools is not None
+        assert set(agent.use_tools) == {"read_code", "execute_script"}
+        # _all_tools 保持全量，便于后续按角色重算
+        assert set(registry._all_tools) == {
+            "read_code",
+            "search_web",
+            "execute_script",
+        }
+
+    def test_tool_deny_only(self, api):
+        from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+        self._save_role(api, tools={"allow": [], "deny": ["search_web"]})
+        agent = _FakeAgent(["read_code", "search_web", "execute_script"])
+        apply_role_to_agent(agent, "r1")
+        assert set(agent.output_handler[0].tools) == {"read_code", "execute_script"}
+
+    def test_no_tool_filter_leaves_tools_untouched(self, api):
+        from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+        self._save_role(api, tools={"allow": [], "deny": []})
+        agent = _FakeAgent(["read_code", "search_web"])
+        apply_role_to_agent(agent, "r1")
+        assert set(agent.output_handler[0].tools) == {"read_code", "search_web"}
+
+    def test_rule_allow_unloads_others_and_keeps_allowed(self, api):
+        from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+        self._save_role(api, rules={"allow": ["builtin:x"], "deny": []})
+        agent = _FakeAgent(["read_code"], loaded_rules=["builtin:y", "builtin:x"])
+        apply_role_to_agent(agent, "r1")
+        rm = agent.rules_manager
+        assert rm.unload_calls == ["builtin:y"]
+        assert rm.load_calls == []
+        assert agent.loaded_rule_names == {"builtin:x"}
+        assert agent.loaded_rules == "builtin:x"
+
+    def test_rule_allow_loads_missing(self, api):
+        from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+        self._save_role(api, rules={"allow": ["builtin:x", "builtin:z"], "deny": []})
+        agent = _FakeAgent(["read_code"], loaded_rules=["builtin:y"])
+        apply_role_to_agent(agent, "r1")
+        rm = agent.rules_manager
+        assert rm.unload_calls == ["builtin:y"]
+        assert rm.load_calls == ["builtin:x", "builtin:z"]
+        assert agent.loaded_rule_names == {"builtin:x", "builtin:z"}
+
+    def test_rule_deny_only_unloads(self, api):
+        from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+        self._save_role(api, rules={"allow": [], "deny": ["builtin:y"]})
+        agent = _FakeAgent(["read_code"], loaded_rules=["builtin:x", "builtin:y"])
+        apply_role_to_agent(agent, "r1")
+        rm = agent.rules_manager
+        assert rm.unload_calls == ["builtin:y"]
+        assert rm.load_calls == []
+        assert agent.loaded_rule_names == {"builtin:x"}
+
+    def test_rule_allow_and_deny_conflict_deny_wins(self, api):
+        from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+        self._save_role(api, rules={"allow": ["builtin:x"], "deny": ["builtin:x"]})
+        agent = _FakeAgent(["read_code"], loaded_rules=[])
+        apply_role_to_agent(agent, "r1")
+        rm = agent.rules_manager
+        assert rm.load_calls == []
+        assert agent.loaded_rule_names == set()
+
+    def test_agent_without_rules_manager_or_registry(self, api):
+        from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+        self._save_role(
+            api,
+            system_prompt="p",
+            tools={"allow": ["read_code"]},
+            rules={"allow": ["builtin:x"]},
+        )
+
+        class _Bare:
+            system_prompt = "default"
+
+        agent = _Bare()
+        assert apply_role_to_agent(agent, "r1") is not None
+        assert agent.system_prompt == "p"
+
+
+# ---------------------------------------------------------------------------
+# pipeline_runner._build_create_agent_kwargs
+# ---------------------------------------------------------------------------
+class TestBuildCreateAgentKwargs:
+    @pytest.fixture
+    def tool(self):
+        from jarvis.jarvis_tools.pipeline_runner import PipelineRunnerTool
+
+        return PipelineRunnerTool()
+
+    def test_none_or_empty_agent_def(self, tool):
+        assert tool._build_create_agent_kwargs(None) == {}
+        assert tool._build_create_agent_kwargs("not-a-dict") == {}
+        assert tool._build_create_agent_kwargs({}) == {}
+
+    def test_empty_fields_omitted(self, tool):
+        agent_def = {
+            "llm_group": "",
+            "tool_group": None,
+            "quick_mode": False,
+            "restore_session": None,
+            "no_interaction_mode": False,
+            "access_acl": {},
+        }
+        assert tool._build_create_agent_kwargs(agent_def) == {}
+
+    def test_non_empty_fields_extracted(self, tool):
+        agent_def = {
+            "llm_group": "g1",
+            "tool_group": "tg",
+            "quick_mode": True,
+            "restore_session": "sess-1",
+            "no_interaction_mode": True,
+            "access_acl": {"read": ["u1"]},
+        }
+        kwargs = tool._build_create_agent_kwargs(agent_def)
+        assert kwargs == {
+            "llm_group": "g1",
+            "tool_group": "tg",
+            "quick_mode": True,
+            "restore_session": "sess-1",
+            "no_interaction_mode": True,
+            "access_acl": {"read": ["u1"]},
+        }
+
+    def test_role_merged_into_additional_args(self, tool):
+        kwargs = tool._build_create_agent_kwargs({"role": " reviewer "})
+        assert kwargs == {"additional_args": {"role": "reviewer"}}
+
+    def test_additional_args_dict_merged_with_role(self, tool):
+        kwargs = tool._build_create_agent_kwargs(
+            {"additional_args": {"foo": "bar"}, "role": "reviewer"}
+        )
+        assert kwargs == {"additional_args": {"foo": "bar", "role": "reviewer"}}
+
+    def test_additional_args_json_string_parsed(self, tool):
+        kwargs = tool._build_create_agent_kwargs(
+            {"additional_args": '{"foo": "bar"}', "role": "reviewer"}
+        )
+        assert kwargs == {"additional_args": {"foo": "bar", "role": "reviewer"}}
+
+    def test_additional_args_invalid_json_ignored(self, tool):
+        kwargs = tool._build_create_agent_kwargs({"additional_args": "not-json"})
+        assert kwargs == {}
+
+    def test_existing_role_in_additional_args_wins(self, tool):
+        kwargs = tool._build_create_agent_kwargs(
+            {"additional_args": {"role": "explicit"}, "role": "ignored"}
+        )
+        assert kwargs == {"additional_args": {"role": "explicit"}}
+
+    def test_empty_role_not_added(self, tool):
+        assert tool._build_create_agent_kwargs({"role": ""}) == {}
+        assert tool._build_create_agent_kwargs({"role": "  "}) == {}
+
+
+class TestCreateAgentWithRetryRole:
+    def test_role_passed_to_create_agent(self):
+        from jarvis.jarvis_tools.pipeline_runner import PipelineRunnerTool
+
+        captured = {}
+
+        class FakeGW:
+            def _create_agent(self, agent_type, working_dir, name, **kwargs):
+                captured.update(kwargs)
+                return {
+                    "success": True,
+                    "stdout": json.dumps({"agent_id": "id_x"}),
+                    "stderr": "",
+                }
+
+        tool = PipelineRunnerTool()
+        agent_id, err = tool._create_agent_with_retry(
+            FakeGW(),
+            "s1",
+            ".",
+            agent_def={"role": "reviewer", "llm_group": "g1"},
+        )
+        assert agent_id == "id_x"
+        assert err == ""
+        assert captured["additional_args"] == {"role": "reviewer"}
+        assert captured["llm_group"] == "g1"
+
+    def test_no_agent_def_keeps_old_call(self):
+        from jarvis.jarvis_tools.pipeline_runner import PipelineRunnerTool
+
+        captured = {}
+
+        class FakeGW:
+            def _create_agent(self, agent_type, working_dir, name, **kwargs):
+                captured.update(kwargs)
+                return {
+                    "success": True,
+                    "stdout": json.dumps({"agent_id": "id_y"}),
+                    "stderr": "",
+                }
+
+        tool = PipelineRunnerTool()
+        agent_id, _ = tool._create_agent_with_retry(FakeGW(), "s1", ".")
+        assert agent_id == "id_y"
+        assert captured == {}
+
+
+# ---------------------------------------------------------------------------
+# 插件 api.py：角色 CRUD
+# ---------------------------------------------------------------------------
+class TestPluginRoleCrud:
+    def test_save_role_requires_valid_id(self, api):
+        assert api.save_role({"id": ""})["success"] is False
+        assert api.save_role({"id": "../bad"})["success"] is False
+
+    def test_save_role_normalizes_defaults(self, api):
+        r = api.save_role({"id": "r1"})
+        assert r["success"] is True
+        role = r["data"]["role"]
+        assert role == {
+            "id": "r1",
+            "name": "r1",
+            "description": "",
+            "system_prompt": "",
+            "tools": {"allow": [], "deny": []},
+            "rules": {"allow": [], "deny": []},
+        }
+
+    def test_save_role_upsert(self, api):
+        api.save_role({"id": "r1", "name": "old"})
+        api.save_role({"id": "r1", "name": "new"})
+        assert api.get_role("r1")["data"]["role"]["name"] == "new"
+        assert len(api.list_roles()["data"]["roles"]) == 1
+
+    def test_get_role_missing_and_invalid(self, api):
+        assert api.get_role("missing")["success"] is False
+        assert api.get_role("")["success"] is False
+
+    def test_delete_role(self, api):
+        api.save_role({"id": "r1"})
+        assert api.delete_role("r1")["success"] is True
+        assert api.get_role("r1")["success"] is False
+        assert api.delete_role("r1")["success"] is False
+
+    def test_list_roles(self, api):
+        api.save_role({"id": "b"})
+        api.save_role({"id": "a"})
+        roles = api.list_roles()["data"]["roles"]
+        assert [r["id"] for r in roles] == ["a", "b"]
+
+
+# ---------------------------------------------------------------------------
+# 插件 api.py：从角色创建 Agent
+# ---------------------------------------------------------------------------
+class TestPluginCreateAgentFromRole:
+    def test_missing_role(self, api):
+        r = api.create_agent_from_role(role_id="nope")
+        assert r["success"] is False
+
+    def test_invalid_agent_type(self, api):
+        api.save_role({"id": "r1"})
+        r = api.create_agent_from_role(role_id="r1", agent_type="unknown")
+        assert r["success"] is False
+
+    def test_passes_role_additional_args(self, api, monkeypatch):
+        api.save_role({"id": "r1", "name": "reviewer"})
+        captured = {}
+
+        class FakeGW:
+            def _create_agent(self, **kwargs):
+                captured.update(kwargs)
+                return {
+                    "success": True,
+                    "stdout": json.dumps({"agent_id": "a1"}),
+                    "stderr": "",
+                }
+
+        monkeypatch.setattr(
+            "jarvis.jarvis_tools.gateway_manager.GatewayManagerTool",
+            lambda: FakeGW(),
+        )
+        r = api.create_agent_from_role(role_id="r1", working_dir="/tmp", task="review")
+        assert r["success"] is True
+        assert r["data"]["agent"] == {"agent_id": "a1"}
+        assert r["data"]["additional_args"] == {"role": "r1"}
+        assert captured["name"] == "reviewer"
+        assert captured["additional_args"] == {"role": "r1"}
+        assert captured["task"] == "review"
+
+    def test_gateway_failure_reported(self, api, monkeypatch):
+        api.save_role({"id": "r1"})
+
+        class FakeGW:
+            def _create_agent(self, **kwargs):
+                return {"success": False, "stdout": "", "stderr": "boom"}
+
+        monkeypatch.setattr(
+            "jarvis.jarvis_tools.gateway_manager.GatewayManagerTool",
+            lambda: FakeGW(),
+        )
+        r = api.create_agent_from_role(role_id="r1", working_dir="/tmp")
+        assert r["success"] is False
+        assert "boom" in r["error"]
+
+
+# ---------------------------------------------------------------------------
+# 插件 api.py：工作流 CRUD / 导出 / 运行
+# ---------------------------------------------------------------------------
+class TestPluginWorkflow:
+    def _save_wf(self, api):
+        return api.save_workflow(
+            {
+                "id": "wf1",
+                "name": "review pipeline",
+                "spec": "context",
+                "working_dir": ".",
+                "stages": [
+                    {
+                        "stage": "plan",
+                        "role": "planner",
+                        "task": "break down",
+                        "output": "plan.md",
+                    },
+                    {
+                        "stage": "review",
+                        "role": "reviewer",
+                        "task": "review code",
+                        "depends_on": "plan",
+                        "output": "review.md",
+                    },
+                ],
+            }
+        )
+
+    def test_workflow_crud(self, api):
+        r = self._save_wf(api)
+        assert r["success"] is True
+        wf = r["data"]["workflow"]
+        assert wf["stages"][1]["depends_on"] == ["plan"]
+        assert api.get_workflow("wf1")["data"]["workflow"]["name"] == "review pipeline"
+        assert [w["id"] for w in api.list_workflows()["data"]["workflows"]] == ["wf1"]
+        assert api.delete_workflow("wf1")["success"] is True
+        assert api.get_workflow("wf1")["success"] is False
+
+    def test_workflow_defaults(self, api):
+        r = api.save_workflow({"id": "wf2", "stages": [{"task": "x"}]})
+        wf = r["data"]["workflow"]
+        assert wf["working_dir"] == "."
+        assert wf["default_on_error"] == "abort"
+        assert wf["stages"][0]["stage"] == "s1"
+
+    def test_workflow_to_orchestration(self, api):
+        self._save_wf(api)
+        wf = api.get_workflow("wf1")["data"]["workflow"]
+        orch = api._workflow_to_orchestration(wf)
+        assert [a["name"] for a in orch["agents"]] == [
+            "plan__planner",
+            "review__reviewer",
+        ]
+        assert orch["agents"][0]["role"] == "planner"
+        assert orch["agents"][1]["task"] == "review code"
+        assert orch["flow"][0] == {
+            "stage": "plan",
+            "agent": "plan__planner",
+            "output": "plan.md",
+        }
+        assert orch["flow"][1]["depends_on"] == ["plan"]
+        assert orch["default_on_error"] == "abort"
+
+    def test_export_workflow_writes_yaml(self, api, tmp_path):
+        self._save_wf(api)
+        out = tmp_path / "out" / "wf1.yaml"
+        r = api.export_workflow("wf1", str(out))
+        assert r["success"] is True
+        assert out.is_file()
+        import yaml
+
+        data = yaml.safe_load(out.read_text(encoding="utf-8"))
+        assert [a["name"] for a in data["agents"]] == [
+            "plan__planner",
+            "review__reviewer",
+        ]
+        assert data["flow"][1]["depends_on"] == ["plan"]
+        assert r["data"]["orchestration"] == data
+
+    def test_export_workflow_default_path(self, api, tmp_path):
+        self._save_wf(api)
+        r = api.export_workflow("wf1")
+        assert r["success"] is True
+        expected = tmp_path / "role_studio_workflows" / "wf1.yaml"
+        assert Path(r["data"]["file"]) == expected.resolve()
+        assert expected.is_file()
+
+    def test_export_workflow_no_stages(self, api):
+        api.save_workflow({"id": "empty", "stages": []})
+        assert api.export_workflow("empty")["success"] is False
+
+    def test_export_workflow_missing(self, api):
+        assert api.export_workflow("nope")["success"] is False
+
+    def test_exported_yaml_accepted_by_pipeline_dag(self, api, tmp_path):
+        from jarvis.jarvis_tools.pipeline_runner import PipelineRunnerTool
+
+        self._save_wf(api)
+        r = api.export_workflow("wf1", str(tmp_path / "wf1.yaml"))
+        orch = r["data"]["orchestration"]
+        dag = PipelineRunnerTool()._build_dag(
+            orch["flow"], {a["name"]: a for a in orch["agents"]}
+        )
+        assert dag["success"] is True
+        assert [n["stage"] for n in dag["nodes"]] == ["plan", "review"]
+        assert dag["nodes"][1]["depends_on"] == ["plan"]
+
+    def test_run_workflow_delegates_to_pipeline_runner(self, api, monkeypatch):
+        self._save_wf(api)
+        captured = {}
+
+        class FakeRunner:
+            def execute(self, args):
+                captured.update(args)
+                return {"success": True, "data": {"ok": True}}
+
+        monkeypatch.setattr(
+            "jarvis.jarvis_tools.pipeline_runner.PipelineRunnerTool",
+            lambda: FakeRunner(),
+        )
+        r = api.run_workflow("wf1", working_dir="/tmp", dry_run=True)
+        assert r["success"] is True
+        assert captured["working_dir"] == "/tmp"
+        assert captured["dry_run"] is True
+        assert captured["approve"] is False
+        assert Path(captured["orchestration_file"]).is_file()
+
+    def test_run_workflow_export_failure(self, api):
+        assert api.run_workflow("nope")["success"] is False
+
+
+# ---------------------------------------------------------------------------
+# 插件 api.py：可用工具/规则 + PUBLIC_FUNCTIONS 白名单
+# ---------------------------------------------------------------------------
+class TestPluginMetadata:
+    def test_public_functions_whitelist(self, api):
+        expected = {
+            "list_roles",
+            "get_role",
+            "save_role",
+            "delete_role",
+            "create_agent_from_role",
+            "list_workflows",
+            "get_workflow",
+            "save_workflow",
+            "delete_workflow",
+            "export_workflow",
+            "run_workflow",
+            "get_available_tools",
+            "get_available_rules",
+        }
+        assert set(api.PUBLIC_FUNCTIONS) == expected
+        for name in expected:
+            assert callable(getattr(api, name))
+
+    def test_public_functions_excludes_internal(self, api):
+        for name in api.PUBLIC_FUNCTIONS:
+            assert not name.startswith("_")
+
+    def test_get_available_tools(self, api):
+        r = api.get_available_tools()
+        assert r["success"] is True
+        assert "execute_script" in r["data"]["tools"]
+
+    def test_get_available_rules(self, api):
+        r = api.get_available_rules()
+        assert r["success"] is True
+        assert isinstance(r["data"]["rules"], list)
+
+
+# ---------------------------------------------------------------------------
+# --role 参数：AgentManager / gateway 命令
+# ---------------------------------------------------------------------------
+class TestRoleCliWiring:
+    def test_agent_manager_stores_role_id(self):
+        from jarvis.jarvis_agent.agent_manager import AgentManager
+
+        mgr = AgentManager(role_id="reviewer")
+        assert mgr.role_id == "reviewer"
+        assert AgentManager().role_id is None
+
+    def test_agent_manager_initialize_applies_role(self, monkeypatch):
+        from jarvis.jarvis_agent import agent_manager as am
+
+        applied = {}
+
+        class FakeAgent:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+
+        monkeypatch.setattr(am, "Agent", FakeAgent)
+        monkeypatch.setattr(
+            "jarvis.jarvis_agent.role_profiles.apply_role_to_agent",
+            lambda agent, role_id: applied.update(agent=agent, role_id=role_id),
+        )
+        mgr = am.AgentManager(role_id="reviewer")
+        agent = mgr.initialize()
+        assert applied["agent"] is agent
+        assert applied["role_id"] == "reviewer"
+
+    def test_agent_manager_initialize_without_role(self, monkeypatch):
+        from jarvis.jarvis_agent import agent_manager as am
+
+        calls = []
+
+        class FakeAgent:
+            def __init__(self, **kwargs):
+                pass
+
+        monkeypatch.setattr(am, "Agent", FakeAgent)
+        monkeypatch.setattr(
+            "jarvis.jarvis_agent.role_profiles.apply_role_to_agent",
+            lambda agent, role_id: calls.append(role_id),
+        )
+        am.AgentManager().initialize()
+        assert calls == []
+
+    def test_code_agent_cli_has_role_option(self):
+        from jarvis.jarvis_code_agent import code_agent as jca
+
+        content = Path(jca.__file__).read_text(encoding="utf-8")
+        assert '"--role"' in content or "'--role'" in content
+
+    def test_jvs_cli_has_role_option(self):
+        from jarvis.jarvis_agent import jarvis as jvs
+
+        content = Path(jvs.__file__).read_text(encoding="utf-8")
+        assert '"--role"' in content or "'--role'" in content
+
+    def test_gateway_build_command_includes_role(self):
+        from jarvis.jarvis_web_gateway.agent_manager import AgentManager
+
+        mgr = AgentManager()
+        cmd = mgr._build_command(
+            agent_type="agent",
+            port=12345,
+            llm_group="default",
+            tool_group="",
+            config_file=None,
+            task=None,
+            additional_args={"role": "reviewer"},
+        )
+        assert "--role" in cmd
+        assert cmd[cmd.index("--role") + 1] == "reviewer"
+
+    def test_gateway_build_command_multiple_additional_args(self):
+        from jarvis.jarvis_web_gateway.agent_manager import AgentManager
+
+        mgr = AgentManager()
+        cmd = mgr._build_command(
+            agent_type="code_agent",
+            port=12345,
+            llm_group="default",
+            tool_group="",
+            config_file=None,
+            task=None,
+            additional_args={"role": "r2", "foo": "bar"},
+        )
+        assert cmd[cmd.index("--role") + 1] == "r2"
+        assert cmd[cmd.index("--foo") + 1] == "bar"
+
+
+# ---------------------------------------------------------------------------
+# 集成：角色 → 工作流 → 导出编排 → 创建 Agent 参数透传
+# ---------------------------------------------------------------------------
+class TestEndToEndRoleToWorkflow:
+    def test_workflow_role_reaches_create_agent(self, api, tmp_path):
+        from jarvis.jarvis_tools.pipeline_runner import PipelineRunnerTool
+
+        assert api.save_role({"id": "reviewer", "system_prompt": "review"})["success"]
+        assert api.save_role({"id": "planner", "system_prompt": "plan"})["success"]
+        assert api.save_workflow(
+            {
+                "id": "wf1",
+                "stages": [
+                    {"stage": "plan", "role": "planner", "task": "plan"},
+                    {"stage": "review", "role": "reviewer", "task": "review"},
+                ],
+            }
+        )["success"]
+        r = api.export_workflow("wf1", str(tmp_path / "wf1.yaml"))
+        assert r["success"] is True
+        orch = r["data"]["orchestration"]
+        agents = {a["name"]: a for a in orch["agents"]}
+        tool = PipelineRunnerTool()
+        kwargs = tool._build_create_agent_kwargs(agents["review__reviewer"])
+        assert kwargs == {"additional_args": {"role": "reviewer"}}

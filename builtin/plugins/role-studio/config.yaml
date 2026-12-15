@@ -1,0 +1,39 @@
+id: role-studio
+name: 角色工坊
+description: >-
+  角色工坊：可视化定义、管理与编排 Agent 角色（Role Profile）。
+  角色可自定义 system_prompt、可用工具（白/黑名单）、可加载规则（白/黑名单）；
+  支持从角色一键创建 Agent（jvs/jca --role <id>），并把角色编排成可视化工作流
+  （复用 pipeline_runner DAG 调度，支持在画布上编排阶段并一键运行）。
+version: 1.0.0
+license: MIT
+logo: frontend/icon.svg
+# 内置插件标记：随 Jarvis 源码分发，不复制到 data_dir/plugins，不可卸载/升级
+builtin: true
+# --- 扩展点 ---
+rules_load_dirs:
+  - "{{plugin_dir}}/rules"
+# --- 前端扩展：管理页 Tab（角色管理 + 可视化工作流编排）---
+frontend:
+  admin_tabs:
+    - id: role-studio-admin
+      title: "角色工坊"
+      entry: admin_tab.js
+# --- 自定义能力清单（前端展示用）---
+capabilities:
+  - name: "角色管理（增删改查）"
+    description: >-
+      可视化定义角色：system_prompt、可用工具白/黑名单、可加载规则白/黑名单。
+      角色数据经 plugin_context 持久化（按插件隔离）。
+  - name: "从角色创建 Agent"
+    description: >-
+      一键从角色创建 jvs / jca Agent：角色 system_prompt、工具与规则白黑名单
+      通过 --role <id> 在 Agent 初始化时应用。
+  - name: "可视化工作流编排"
+    description: >-
+      把角色编排成 DAG 工作流（阶段 + 依赖 + 输出产物），生成编排文件并
+      通过 pipeline_runner 运行（复用网关 /api/run-orchestration 与事件总线）。
+  - name: "角色工坊规则"
+    description: >-
+      rules/role-studio.md：指导 Agent 何时使用角色工坊（角色定义、从角色创建
+      Agent、编排工作流）。

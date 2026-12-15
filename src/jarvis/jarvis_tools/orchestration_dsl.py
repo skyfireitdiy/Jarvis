@@ -57,6 +57,7 @@ _AGENT_KEYS = (
     "no_interaction_mode",
     "access_acl",
     "additional_args",
+    "role",
 )
 
 # loop 项允许的字段（第 2 层：运行时循环原语）
@@ -256,7 +257,7 @@ class Pipeline:
             name: agent 名（唯一）。
             **fields: 其余 agent 字段（working_dir/task/llm_group/tool_group/
                 node_id/proxy_node/quick_mode/restore_session/no_interaction_mode/
-                access_acl/additional_args）。未知字段会被忽略并告警式保留。
+                access_acl/additional_args/role）。未知字段会被忽略并告警式保留。
         """
         agent_name = str(name or "").strip()
         if not agent_name:

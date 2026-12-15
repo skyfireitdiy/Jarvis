@@ -1,0 +1,840 @@
+// 角色工坊（role-studio）管理页 Tab 组件。
+//
+// 约定：纯浏览器 ES module，用 window.Vue 渲染，导出 default 组件，不要 import 'vue'。
+// 宿主（AdminPanel.vue）传入的 props：
+//   userInfo / nodes / gatewayUrl / fetchWithAuth / getHttpProtocol / showToast
+//
+// 功能：
+//   1. 角色管理：角色列表 + 新建/编辑表单（system_prompt、工具白/黑名单、规则白/黑名单）
+//   2. 从角色创建 Agent（jvs / jca，经插件 function-call -> create_agent_from_role）
+//   3. 可视化工作流编排：阶段（stage + 角色 + 依赖 + 任务 + 输出）+ 保存/导出/运行
+//
+// 后端调用统一走插件私有功能代理端点：
+//   POST /api/plugins/{node_id}/function-call  body: {plugin, function, arguments}
+// 返回 {success, result: {success, data|error}}，这里统一解包为 data 或抛错。
+const PLUGIN_NAME = "role-studio";
+
+// 把 gatewayUrl（完整 URL 或 host:port）解析为 {host, port}
+function parseGatewayAddress(raw) {
+  const text = String(raw || "127.0.0.1:8000").trim();
+  if (text.includes("://")) {
+    try {
+      const url = new URL(text);
+      const isTls = url.protocol === "https:" || url.protocol === "wss:";
+      return {
+        host: url.hostname || "127.0.0.1",
+        port: url.port || (isTls ? "443" : "80"),
+      };
+    } catch (e) {
+      return { host: "127.0.0.1", port: "8000" };
+    }
+  }
+  const parts = text.split(":");
+  return { host: parts[0] || "127.0.0.1", port: parts[1] || "8000" };
+}
+
+// 空过滤器
+function emptyFilter() {
+  return { allow: [], deny: [] };
+}
+
+// 新建角色表单的默认值
+function emptyRole() {
+  return {
+    id: "",
+    name: "",
+    description: "",
+    system_prompt: "",
+    tools: { ...emptyFilter(), denyText: "" },
+    rules: { ...emptyFilter(), denyText: "" },
+  };
+}
+
+// 新建工作流表单的默认值
+function emptyWorkflow() {
+  return {
+    id: "",
+    name: "",
+    description: "",
+    spec: "",
+    working_dir: ".",
+    default_on_error: "abort",
+    stages: [],
+  };
+}
+
+// 新建阶段表单的默认值
+function emptyStage() {
+  return {
+    stage: "",
+    role: "",
+    task: "",
+    depends_on: [],
+    output: "",
+  };
+}
+
+// 把逗号分隔/数组文本规整为去重字符串数组
+function toList(value) {
+  if (Array.isArray(value)) {
+    return value.map((v) => String(v || "").trim()).filter(Boolean);
+  }
+  return String(value || "")
+    .split(/[,，\n]/)
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+
+const { ref, reactive, computed, onMounted, watch } = window.Vue;
+
+export default {
+  name: "RoleStudioAdminTab",
+  props: {
+    userInfo: { type: Object, default: null },
+    nodes: { type: Array, default: () => [] },
+    gatewayUrl: { type: String, default: "127.0.0.1:8000" },
+    fetchWithAuth: { type: Function, required: true },
+    getHttpProtocol: { type: Function, default: () => "http" },
+    showToast: { type: Function, default: () => {} },
+  },
+  setup(props) {
+    // ---------------- 通用：地址与请求 ----------------
+    const gatewayAddress = computed(() => parseGatewayAddress(props.gatewayUrl));
+    const protocol = computed(() => {
+      try {
+        return typeof props.getHttpProtocol === "function"
+          ? props.getHttpProtocol()
+          : "http";
+      } catch (e) {
+        return "http";
+      }
+    });
+    const nodeOptions = computed(() => {
+      const list = Array.isArray(props.nodes) ? props.nodes : [];
+      const ids = list
+        .map((n) => (typeof n === "string" ? n : n && (n.node_id || n.id)))
+        .filter(Boolean);
+      if (!ids.includes("master")) ids.unshift("master");
+      return ids;
+    });
+
+    function toast(message, type = "success") {
+      try {
+        if (typeof props.showToast === "function") props.showToast(message, type);
+      } catch (e) {
+        /* ignore */
+      }
+    }
+
+    // 调用插件私有功能：POST /api/plugins/{node_id}/function-call
+    async function callPluginFunction(fnName, args = {}, nodeId = "master") {
+      const { host, port } = gatewayAddress.value;
+      const nid = String(nodeId || "master").trim() || "master";
+      const url = `${protocol.value}://${host}:${port}/api/plugins/${encodeURIComponent(nid)}/function-call`;
+      const resp = await props.fetchWithAuth(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          plugin: PLUGIN_NAME,
+          function: fnName,
+          arguments: args,
+        }),
+      });
+      let payload = null;
+      try {
+        payload = await resp.json();
+      } catch (e) {
+        payload = null;
+      }
+      if (!resp.ok || !payload || !payload.success) {
+        const err = (payload && payload.error) || {};
+        throw new Error(err.message || err.code || `调用 ${fnName} 失败`);
+      }
+      // 网关返回 {success, result: <插件函数返回值>}
+      const inner = payload.result || payload.data || {};
+      if (inner && inner.success === false) {
+        throw new Error(inner.error || inner.message || `${fnName} 执行失败`);
+      }
+      return inner && inner.data !== undefined ? inner.data : inner;
+    }
+
+    // ---------------- 状态 ----------------
+    const activeSection = ref("roles"); // roles | workflows
+    const loading = ref(false);
+
+    // 角色
+    const roles = ref([]);
+    const availableTools = ref([]);
+    const availableRules = ref([]);
+    const editingRole = ref(null); // 表单对象（null 表示不显示表单）
+    const isNewRole = ref(false);
+
+    // 从角色创建 Agent
+    const createAgentRole = ref(null);
+    const createAgentForm = reactive({
+      working_dir: ".",
+      agent_type: "agent",
+      name: "",
+      task: "",
+      node_id: "master",
+      quick_mode: false,
+      no_interaction_mode: false,
+    });
+
+    // 工作流
+    const workflows = ref([]);
+    const editingWorkflow = ref(null);
+    const isNewWorkflow = ref(false);
+    const stageDraft = reactive(emptyStage());
+
+    // ---------------- 角色加载与 CRUD ----------------
+    async function loadRoles() {
+      loading.value = true;
+      try {
+        const data = await callPluginFunction("list_roles");
+        roles.value = (data && data.roles) || [];
+      } catch (e) {
+        toast(`加载角色失败: ${e.message}`, "error");
+      } finally {
+        loading.value = false;
+      }
+    }
+
+    async function loadAvailable() {
+      try {
+        const [toolsData, rulesData] = await Promise.all([
+          callPluginFunction("get_available_tools"),
+          callPluginFunction("get_available_rules"),
+        ]);
+        availableTools.value = (toolsData && toolsData.tools) || [];
+        availableRules.value = (rulesData && rulesData.rules) || [];
+      } catch (e) {
+        toast(`加载工具/规则列表失败: ${e.message}`, "error");
+      }
+    }
+
+    function openNewRole() {
+      editingRole.value = emptyRole();
+      isNewRole.value = true;
+    }
+
+    function openEditRole(role) {
+      const copy = JSON.parse(JSON.stringify(role || {}));
+      editingRole.value = {
+        id: copy.id || "",
+        name: copy.name || "",
+        description: copy.description || "",
+        system_prompt: copy.system_prompt || "",
+        tools: {
+          allow: toList(copy.tools && copy.tools.allow),
+          deny: toList(copy.tools && copy.tools.deny),
+          denyText: toList(copy.tools && copy.tools.deny).join(", "),
+        },
+        rules: {
+          allow: toList(copy.rules && copy.rules.allow),
+          deny: toList(copy.rules && copy.rules.deny),
+          denyText: toList(copy.rules && copy.rules.deny).join(", "),
+        },
+      };
+      isNewRole.value = false;
+    }
+
+    function closeRoleForm() {
+      editingRole.value = null;
+      isNewRole.value = false;
+    }
+
+    async function saveRole() {
+      const form = editingRole.value;
+      if (!form) return;
+      if (!String(form.id || "").trim()) {
+        toast("角色 id 不能为空", "error");
+        return;
+      }
+      // 去掉仅用于界面输入的 denyText 字段，避免写进角色数据
+      const payload = {
+        ...form,
+        tools: { allow: form.tools.allow, deny: form.tools.deny },
+        rules: { allow: form.rules.allow, deny: form.rules.deny },
+      };
+      try {
+        await callPluginFunction("save_role", { role: payload });
+        toast("角色已保存", "success");
+        closeRoleForm();
+        await loadRoles();
+      } catch (e) {
+        toast(`保存角色失败: ${e.message}`, "error");
+      }
+    }
+
+    async function deleteRole(role) {
+      const ok = await confirmAction(`确认删除角色「${role.name || role.id}」？`);
+      if (!ok) return;
+      try {
+        await callPluginFunction("delete_role", { role_id: role.id });
+        toast("角色已删除", "success");
+        await loadRoles();
+      } catch (e) {
+        toast(`删除角色失败: ${e.message}`, "error");
+      }
+    }
+
+    // 确认对话框：优先宿主 window.__jarvisConfirm，回退原生 confirm
+    function confirmAction(message) {
+      try {
+        if (typeof window !== "undefined" && typeof window.__jarvisConfirm === "function") {
+          return Promise.resolve(window.__jarvisConfirm(message));
+        }
+      } catch (e) {
+        /* ignore */
+      }
+      return Promise.resolve(window.confirm(message));
+    }
+
+    // 工具/规则候选勾选：把候选名列表转成 {name, checked} 视图，勾选结果写回 allow
+    function filterCandidates(names, filter) {
+      const allow = new Set((filter && filter.allow) || []);
+      return names.map((name) => ({ name, checked: allow.has(name) }));
+    }
+
+    function toggleAllow(filter, name, checked) {
+      const allow = new Set((filter && filter.allow) || []);
+      if (checked) allow.add(name);
+      else allow.delete(name);
+      filter.allow = Array.from(allow);
+    }
+
+    // ---------------- 从角色创建 Agent ----------------
+    function openCreateAgent(role) {
+      createAgentRole.value = role;
+      createAgentForm.working_dir = ".";
+      createAgentForm.agent_type = "agent";
+      createAgentForm.name = role.name || role.id || "";
+      createAgentForm.task = "";
+      createAgentForm.node_id = "master";
+      createAgentForm.quick_mode = false;
+      createAgentForm.no_interaction_mode = false;
+    }
+
+    function closeCreateAgent() {
+      createAgentRole.value = null;
+    }
+
+    async function pickWorkingDir() {
+      try {
+        if (typeof window !== "undefined" && typeof window.__jarvisPickDirectory === "function") {
+          const picked = await window.__jarvisPickDirectory();
+          if (picked) createAgentForm.working_dir = picked;
+        }
+      } catch (e) {
+        /* ignore */
+      }
+    }
+
+    async function submitCreateAgent() {
+      const role = createAgentRole.value;
+      if (!role) return;
+      if (!String(createAgentForm.working_dir || "").trim()) {
+        toast("工作目录不能为空", "error");
+        return;
+      }
+      if (createAgentForm.no_interaction_mode && !String(createAgentForm.task || "").trim()) {
+        toast("无交互模式下 task 必填", "error");
+        return;
+      }
+      try {
+        await callPluginFunction("create_agent_from_role", {
+          role_id: role.id,
+          working_dir: createAgentForm.working_dir,
+          agent_type: createAgentForm.agent_type,
+          name: createAgentForm.name,
+          task: createAgentForm.task,
+          node_id: createAgentForm.node_id,
+          quick_mode: createAgentForm.quick_mode,
+          no_interaction_mode: createAgentForm.no_interaction_mode,
+        });
+        toast(`已从角色「${role.name || role.id}」创建 Agent`, "success");
+        closeCreateAgent();
+      } catch (e) {
+        toast(`创建 Agent 失败: ${e.message}`, "error");
+      }
+    }
+
+    // ---------------- 工作流加载与 CRUD ----------------
+    async function loadWorkflows() {
+      loading.value = true;
+      try {
+        const data = await callPluginFunction("list_workflows");
+        workflows.value = (data && data.workflows) || [];
+      } catch (e) {
+        toast(`加载工作流失败: ${e.message}`, "error");
+      } finally {
+        loading.value = false;
+      }
+    }
+
+    function openNewWorkflow() {
+      editingWorkflow.value = emptyWorkflow();
+      isNewWorkflow.value = true;
+      Object.assign(stageDraft, emptyStage());
+    }
+
+    function openEditWorkflow(wf) {
+      const copy = JSON.parse(JSON.stringify(wf || {}));
+      editingWorkflow.value = {
+        id: copy.id || "",
+        name: copy.name || "",
+        description: copy.description || "",
+        spec: copy.spec || "",
+        working_dir: copy.working_dir || ".",
+        default_on_error: copy.default_on_error || "abort",
+        stages: Array.isArray(copy.stages) ? copy.stages : [],
+      };
+      isNewWorkflow.value = false;
+      Object.assign(stageDraft, emptyStage());
+    }
+
+    function closeWorkflowForm() {
+      editingWorkflow.value = null;
+      isNewWorkflow.value = false;
+    }
+
+    function addStage() {
+      const wf = editingWorkflow.value;
+      if (!wf) return;
+      const name = String(stageDraft.stage || "").trim();
+      if (!name) {
+        toast("阶段名不能为空", "error");
+        return;
+      }
+      if (wf.stages.some((s) => String(s.stage) === name)) {
+        toast(`阶段名已存在: ${name}`, "error");
+        return;
+      }
+      wf.stages.push({
+        stage: name,
+        role: String(stageDraft.role || "").trim(),
+        task: String(stageDraft.task || ""),
+        depends_on: toList(stageDraft.depends_on),
+        output: String(stageDraft.output || "").trim(),
+      });
+      Object.assign(stageDraft, emptyStage());
+    }
+
+    function removeStage(index) {
+      const wf = editingWorkflow.value;
+      if (!wf) return;
+      const removed = wf.stages[index];
+      wf.stages.splice(index, 1);
+      // 清理对被删阶段的依赖引用
+      if (removed) {
+        for (const st of wf.stages) {
+          st.depends_on = (st.depends_on || []).filter((d) => d !== removed.stage);
+        }
+      }
+    }
+
+    async function saveWorkflow() {
+      const wf = editingWorkflow.value;
+      if (!wf) return;
+      if (!String(wf.id || "").trim()) {
+        toast("工作流 id 不能为空", "error");
+        return;
+      }
+      try {
+        await callPluginFunction("save_workflow", { workflow: wf });
+        toast("工作流已保存", "success");
+        await loadWorkflows();
+      } catch (e) {
+        toast(`保存工作流失败: ${e.message}`, "error");
+      }
+    }
+
+    async function deleteWorkflow(wf) {
+      const ok = await confirmAction(`确认删除工作流「${wf.name || wf.id}」？`);
+      if (!ok) return;
+      try {
+        await callPluginFunction("delete_workflow", { workflow_id: wf.id });
+        toast("工作流已删除", "success");
+        await loadWorkflows();
+      } catch (e) {
+        toast(`删除工作流失败: ${e.message}`, "error");
+      }
+    }
+
+    // 导出编排文件：返回编排文件绝对路径
+    async function exportWorkflow(wf) {
+      const data = await callPluginFunction("export_workflow", { workflow_id: wf.id });
+      return (data && data.file) || "";
+    }
+
+    async function exportWorkflowForUser(wf) {
+      try {
+        const file = await exportWorkflow(wf);
+        toast(`已导出编排文件: ${file}`, "success");
+      } catch (e) {
+        toast(`导出失败: ${e.message}`, "error");
+      }
+    }
+
+    // 运行工作流：导出编排文件后走网关 /api/run-orchestration（立即返回、事件驱动可视化）
+    async function runWorkflow(wf) {
+      try {
+        const file = await exportWorkflow(wf);
+        if (!file) {
+          toast("导出编排文件失败", "error");
+          return;
+        }
+        const { host, port } = gatewayAddress.value;
+        const url = `${protocol.value}://${host}:${port}/api/run-orchestration`;
+        const resp = await props.fetchWithAuth(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            orchestration_file: file,
+            working_dir: wf.working_dir || ".",
+            node_id: "master",
+          }),
+        });
+        const payload = await resp.json().catch(() => ({}));
+        if (!resp.ok || !payload.success) {
+          const err = (payload && payload.error) || {};
+          throw new Error(err.message || "运行工作流失败");
+        }
+        toast("工作流已启动，可在「编排查看」中查看进度", "success");
+      } catch (e) {
+        toast(e.message || "运行工作流失败", "error");
+      }
+    }
+
+    // ---------------- 生命周期 ----------------
+    onMounted(async () => {
+      await Promise.all([loadRoles(), loadAvailable(), loadWorkflows()]);
+    });
+
+    // 角色列表变化时，刷新工作流阶段里的角色下拉候选（角色名展示用）
+    const roleNameMap = computed(() => {
+      const map = {};
+      for (const r of roles.value) {
+        map[r.id] = r.name || r.id;
+      }
+      return map;
+    });
+
+    function roleLabel(roleId) {
+      if (!roleId) return "（默认）";
+      return roleNameMap.value[roleId] || roleId;
+    }
+
+    // 阶段依赖候选：当前工作流里其它阶段
+    const stageNameOptions = computed(() => {
+      const wf = editingWorkflow.value;
+      if (!wf) return [];
+      return (wf.stages || []).map((s) => s.stage).filter(Boolean);
+    });
+
+    return {
+      // 状态
+      activeSection,
+      loading,
+      roles,
+      availableTools,
+      availableRules,
+      editingRole,
+      isNewRole,
+      createAgentRole,
+      createAgentForm,
+      workflows,
+      editingWorkflow,
+      isNewWorkflow,
+      stageDraft,
+      nodeOptions,
+      stageNameOptions,
+      // 方法
+      loadRoles,
+      loadWorkflows,
+      openNewRole,
+      openEditRole,
+      closeRoleForm,
+      saveRole,
+      deleteRole,
+      openCreateAgent,
+      closeCreateAgent,
+      pickWorkingDir,
+      submitCreateAgent,
+      openNewWorkflow,
+      openEditWorkflow,
+      closeWorkflowForm,
+      addStage,
+      removeStage,
+      saveWorkflow,
+      deleteWorkflow,
+      exportWorkflowForUser,
+      runWorkflow,
+      filterCandidates,
+      toggleAllow,
+      toList,
+      roleLabel,
+    };
+  },
+  template: `
+    <div class="role-studio-tab">
+      <div class="rs-toolbar">
+        <button class="rs-btn" :class="{ active: activeSection === 'roles' }" @click="activeSection = 'roles'">角色管理</button>
+        <button class="rs-btn" :class="{ active: activeSection === 'workflows' }" @click="activeSection = 'workflows'">工作流编排</button>
+        <span v-if="loading" class="rs-hint">加载中...</span>
+      </div>
+
+      <!-- ============ 角色管理 ============ -->
+      <div v-if="activeSection === 'roles'">
+        <div class="rs-section-head">
+          <button class="rs-btn primary" @click="openNewRole">+ 新建角色</button>
+        </div>
+
+        <table class="rs-table">
+          <thead>
+            <tr><th>ID</th><th>名称</th><th>描述</th><th>工具过滤</th><th>规则过滤</th><th>操作</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="role in roles" :key="role.id">
+              <td>{{ role.id }}</td>
+              <td>{{ role.name || '-' }}</td>
+              <td>{{ role.description || '-' }}</td>
+              <td>{{ summarizeFilter(role.tools) }}</td>
+              <td>{{ summarizeFilter(role.rules) }}</td>
+              <td class="rs-actions">
+                <button class="rs-btn sm" @click="openEditRole(role)">编辑</button>
+                <button class="rs-btn sm" @click="openCreateAgent(role)">创建 Agent</button>
+                <button class="rs-btn sm danger" @click="deleteRole(role)">删除</button>
+              </td>
+            </tr>
+            <tr v-if="roles.length === 0">
+              <td colspan="6" class="rs-empty">暂无角色，点击「新建角色」开始定义</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <!-- 角色编辑表单 -->
+        <div v-if="editingRole" class="rs-panel">
+          <div class="rs-panel-title">{{ isNewRole ? '新建角色' : '编辑角色' }} - {{ editingRole.id || '(未命名)' }}</div>
+          <div class="rs-form-row">
+            <label>角色 ID</label>
+            <input v-model="editingRole.id" :disabled="!isNewRole" placeholder="字母数字及 _ . -，如 reviewer" />
+          </div>
+          <div class="rs-form-row">
+            <label>名称</label>
+            <input v-model="editingRole.name" placeholder="角色显示名" />
+          </div>
+          <div class="rs-form-row">
+            <label>描述</label>
+            <input v-model="editingRole.description" placeholder="角色用途描述" />
+          </div>
+          <div class="rs-form-row">
+            <label>System Prompt</label>
+            <textarea v-model="editingRole.system_prompt" rows="6" placeholder="覆盖 Agent 默认 system_prompt（留空则不覆盖）"></textarea>
+          </div>
+
+          <div class="rs-filter-block">
+            <div class="rs-filter-title">工具白名单（勾选即只保留；不勾选则全部可用）</div>
+            <div class="rs-check-grid">
+              <label v-for="c in filterCandidates(availableTools, editingRole.tools)" :key="'t-allow-' + c.name" class="rs-check">
+                <input type="checkbox" :checked="c.checked" @change="toggleAllow(editingRole.tools, c.name, $event.target.checked)" />
+                <span>{{ c.name }}</span>
+              </label>
+              <span v-if="availableTools.length === 0" class="rs-hint">无可用工具</span>
+            </div>
+          </div>
+          <div class="rs-filter-block">
+            <div class="rs-filter-title">工具黑名单（逗号分隔工具名，从结果中剔除）</div>
+            <input v-model="editingRole.tools.denyText" placeholder="如: execute_script, search_web" @input="editingRole.tools.deny = toList($event.target.value)" />
+          </div>
+
+          <div class="rs-filter-block">
+            <div class="rs-filter-title">规则白名单（勾选即只加载；不勾选则按默认）</div>
+            <div class="rs-check-grid">
+              <label v-for="c in filterCandidates(availableRules, editingRole.rules)" :key="'r-allow-' + c.name" class="rs-check">
+                <input type="checkbox" :checked="c.checked" @change="toggleAllow(editingRole.rules, c.name, $event.target.checked)" />
+                <span>{{ c.name }}</span>
+              </label>
+              <span v-if="availableRules.length === 0" class="rs-hint">无可用规则</span>
+            </div>
+          </div>
+          <div class="rs-filter-block">
+            <div class="rs-filter-title">规则黑名单（逗号分隔规则名，从结果中剔除）</div>
+            <input v-model="editingRole.rules.denyText" placeholder="如: orchestrator" @input="editingRole.rules.deny = toList($event.target.value)" />
+          </div>
+
+          <div class="rs-actions">
+            <button class="rs-btn primary" @click="saveRole">保存角色</button>
+            <button class="rs-btn" @click="closeRoleForm">取消</button>
+          </div>
+        </div>
+
+        <!-- 从角色创建 Agent -->
+        <div v-if="createAgentRole" class="rs-panel">
+          <div class="rs-panel-title">从角色创建 Agent - {{ createAgentRole.name || createAgentRole.id }}</div>
+          <div class="rs-form-row">
+            <label>Agent 类型</label>
+            <select v-model="createAgentForm.agent_type">
+              <option value="agent">agent (jvs)</option>
+              <option value="code_agent">code_agent (jca)</option>
+            </select>
+          </div>
+          <div class="rs-form-row">
+            <label>名称</label>
+            <input v-model="createAgentForm.name" placeholder="Agent 名称" />
+          </div>
+          <div class="rs-form-row">
+            <label>工作目录</label>
+            <input v-model="createAgentForm.working_dir" placeholder="工作目录" />
+            <button class="rs-btn sm" @click="pickWorkingDir">选择目录</button>
+          </div>
+          <div class="rs-form-row">
+            <label>目标节点</label>
+            <select v-model="createAgentForm.node_id">
+              <option v-for="n in nodeOptions" :key="n" :value="n">{{ n }}</option>
+            </select>
+          </div>
+          <div class="rs-form-row">
+            <label>初始任务</label>
+            <textarea v-model="createAgentForm.task" rows="3" placeholder="可选：Agent 启动后的初始任务"></textarea>
+          </div>
+          <div class="rs-form-row">
+            <label>选项</label>
+            <label class="rs-check"><input type="checkbox" v-model="createAgentForm.quick_mode" /><span>快速模式</span></label>
+            <label class="rs-check"><input type="checkbox" v-model="createAgentForm.no_interaction_mode" /><span>无交互模式</span></label>
+          </div>
+          <div class="rs-actions">
+            <button class="rs-btn primary" @click="submitCreateAgent">创建 Agent</button>
+            <button class="rs-btn" @click="closeCreateAgent">取消</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 工作流编排 ============ -->
+      <div v-if="activeSection === 'workflows'">
+        <div class="rs-section-head">
+          <button class="rs-btn primary" @click="openNewWorkflow">+ 新建工作流</button>
+        </div>
+
+        <table class="rs-table">
+          <thead>
+            <tr><th>ID</th><th>名称</th><th>阶段数</th><th>工作目录</th><th>操作</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="wf in workflows" :key="wf.id">
+              <td>{{ wf.id }}</td>
+              <td>{{ wf.name || '-' }}</td>
+              <td>{{ (wf.stages || []).length }}</td>
+              <td>{{ wf.working_dir || '.' }}</td>
+              <td class="rs-actions">
+                <button class="rs-btn sm" @click="openEditWorkflow(wf)">编辑</button>
+                <button class="rs-btn sm" @click="exportWorkflowForUser(wf)">导出</button>
+                <button class="rs-btn sm" @click="runWorkflow(wf)">运行</button>
+                <button class="rs-btn sm danger" @click="deleteWorkflow(wf)">删除</button>
+              </td>
+            </tr>
+            <tr v-if="workflows.length === 0">
+              <td colspan="5" class="rs-empty">暂无工作流，点击「新建工作流」开始编排</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <!-- 工作流编辑面板 -->
+        <div v-if="editingWorkflow" class="rs-panel">
+          <div class="rs-panel-title">{{ isNewWorkflow ? '新建工作流' : '编辑工作流' }} - {{ editingWorkflow.id || '(未命名)' }}</div>
+          <div class="rs-form-row">
+            <label>工作流 ID</label>
+            <input v-model="editingWorkflow.id" :disabled="!isNewWorkflow" placeholder="如 code-review" />
+          </div>
+          <div class="rs-form-row">
+            <label>名称</label>
+            <input v-model="editingWorkflow.name" placeholder="工作流显示名" />
+          </div>
+          <div class="rs-form-row">
+            <label>描述</label>
+            <input v-model="editingWorkflow.description" placeholder="工作流用途描述" />
+          </div>
+          <div class="rs-form-row">
+            <label>Spec</label>
+            <input v-model="editingWorkflow.spec" placeholder="编排背景说明（顶层 spec）" />
+          </div>
+          <div class="rs-form-row">
+            <label>工作目录</label>
+            <input v-model="editingWorkflow.working_dir" placeholder="." />
+          </div>
+          <div class="rs-form-row">
+            <label>默认 on_error</label>
+            <select v-model="editingWorkflow.default_on_error">
+              <option value="abort">abort</option>
+              <option value="continue">continue</option>
+              <option value="skip_dependents">skip_dependents</option>
+            </select>
+          </div>
+
+          <div class="rs-filter-title">阶段列表（DAG 节点）</div>
+          <table class="rs-table">
+            <thead>
+              <tr><th>阶段名</th><th>角色</th><th>依赖</th><th>任务</th><th>输出</th><th>操作</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="(st, idx) in editingWorkflow.stages" :key="st.stage">
+                <td>{{ st.stage }}</td>
+                <td>{{ roleLabel(st.role) }}</td>
+                <td>{{ (st.depends_on || []).join(', ') || '-' }}</td>
+                <td>{{ st.task || '-' }}</td>
+                <td>{{ st.output || '-' }}</td>
+                <td><button class="rs-btn sm danger" @click="removeStage(idx)">移除</button></td>
+              </tr>
+              <tr v-if="(editingWorkflow.stages || []).length === 0">
+                <td colspan="6" class="rs-empty">暂无阶段，在下方添加</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="rs-stage-form">
+            <div class="rs-form-row">
+              <label>阶段名</label>
+              <input v-model="stageDraft.stage" placeholder="如 plan" />
+              <label>角色</label>
+              <select v-model="stageDraft.role">
+                <option value="">（默认）</option>
+                <option v-for="r in roles" :key="r.id" :value="r.id">{{ r.name || r.id }}</option>
+              </select>
+            </div>
+            <div class="rs-form-row">
+              <label>依赖阶段</label>
+              <input v-model="stageDraft.depends_on" placeholder="逗号分隔阶段名（如 plan, review）" />
+            </div>
+            <div class="rs-form-row">
+              <label>任务</label>
+              <textarea v-model="stageDraft.task" rows="2" placeholder="该阶段的任务描述"></textarea>
+            </div>
+            <div class="rs-form-row">
+              <label>输出产物</label>
+              <input v-model="stageDraft.output" placeholder="可选：产物路径（须唯一）" />
+            </div>
+            <div class="rs-actions">
+              <button class="rs-btn" @click="addStage">+ 添加阶段</button>
+            </div>
+          </div>
+
+          <div class="rs-actions">
+            <button class="rs-btn primary" @click="saveWorkflow">保存工作流</button>
+            <button class="rs-btn" @click="closeWorkflowForm">关闭</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `,
+  methods: {
+    summarizeFilter(filter) {
+      const allow = (filter && filter.allow) || [];
+      const deny = (filter && filter.deny) || [];
+      const parts = [];
+      if (allow.length) parts.push(`白名单 ${allow.length}`);
+      if (deny.length) parts.push(`黑名单 ${deny.length}`);
+      return parts.length ? parts.join(' / ') : '全部';
+    },
+  },
+};

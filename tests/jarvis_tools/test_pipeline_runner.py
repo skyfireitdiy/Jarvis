@@ -1142,7 +1142,7 @@ class TestCreateAgentRetry:
         calls = {"n": 0}
 
         class FakeGW:
-            def _create_agent(self, agent_type, working_dir, name):
+            def _create_agent(self, agent_type, working_dir, name, **kwargs):
                 calls["n"] += 1
                 if calls["n"] < 3:
                     return {"success": False, "stdout": "", "stderr": "busy"}
@@ -1163,7 +1163,7 @@ class TestCreateAgentRetry:
         calls = {"n": 0}
 
         class FakeGW:
-            def _create_agent(self, agent_type, working_dir, name):
+            def _create_agent(self, agent_type, working_dir, name, **kwargs):
                 calls["n"] += 1
                 return {"success": False, "stdout": "", "stderr": f"err{calls['n']}"}
 
@@ -1178,7 +1178,7 @@ class TestCreateAgentRetry:
         calls = {"n": 0}
 
         class FakeGW:
-            def _create_agent(self, agent_type, working_dir, name):
+            def _create_agent(self, agent_type, working_dir, name, **kwargs):
                 calls["n"] += 1
                 if calls["n"] < 2:
                     return {"success": True, "stdout": "{}", "stderr": ""}
@@ -1198,7 +1198,7 @@ class TestCreateAgentRetry:
         calls = {"n": 0}
 
         class FakeGW:
-            def _create_agent(self, agent_type, working_dir, name):
+            def _create_agent(self, agent_type, working_dir, name, **kwargs):
                 calls["n"] += 1
                 if calls["n"] < 2:
                     return {"success": False, "stdout": "", "stderr": "busy"}
@@ -1221,7 +1221,7 @@ class TestCreateAgentRetry:
         """重试耗尽 → 返回失败并附错误。"""
 
         class FakeGW:
-            def _create_agent(self, agent_type, working_dir, name):
+            def _create_agent(self, agent_type, working_dir, name, **kwargs):
                 return {"success": False, "stdout": "", "stderr": "down"}
 
         monkeypatch.setattr(
@@ -1268,7 +1268,7 @@ class TestCreateAgentRetry:
         """无 _request_gateway 的测试桩直接视为就绪。"""
 
         class FakeGW:
-            def _create_agent(self, agent_type, working_dir, name):
+            def _create_agent(self, agent_type, working_dir, name, **kwargs):
                 return {"success": True, "stdout": json.dumps({"agent_id": "x"})}
 
         ok, err = tool._wait_agent_ready(FakeGW(), "agent_1")
@@ -1327,7 +1327,7 @@ class TestCleanupAgents:
         """测试桩无 _delete_agent 时直接跳过，不报错。"""
 
         class FakeGW:
-            def _create_agent(self, agent_type, working_dir, name):
+            def _create_agent(self, agent_type, working_dir, name, **kwargs):
                 return {"success": True, "stdout": "{}"}
 
         monkeypatch.setattr(
@@ -2132,7 +2132,7 @@ class _LazyFakeGW:
         self.send_log = []  # [(agent_id, 派发时已创建数快照)]
         self.fail_creates = fail_creates
 
-    def _create_agent(self, agent_type, working_dir, name):
+    def _create_agent(self, agent_type, working_dir, name, **kwargs):
         if self.fail_creates > 0:
             self.fail_creates -= 1
             return {"success": False, "stdout": "", "stderr": "busy"}

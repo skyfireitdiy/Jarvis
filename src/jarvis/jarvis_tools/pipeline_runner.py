@@ -784,7 +784,11 @@ class PipelineRunnerTool:
             agent_def = agents_by_name[node["agent"]]
             working_dir = str(agent_def.get("working_dir") or str(work_dir))
             agent_id, last_error = self._create_agent_with_retry(
-                gw, stage_name, working_dir, pipeline_id=pipeline_id
+                gw,
+                stage_name,
+                working_dir,
+                pipeline_id=pipeline_id,
+                agent_def=agent_def,
             )
             if not agent_id:
                 return {
@@ -839,7 +843,11 @@ class PipelineRunnerTool:
         agent_def = agent_def or {}
         working_dir = str(agent_def.get("working_dir") or str(work_dir))
         agent_id, last_error = self._create_agent_with_retry(
-            gw, stage_name, working_dir, pipeline_id=pipeline_id
+            gw,
+            stage_name,
+            working_dir,
+            pipeline_id=pipeline_id,
+            agent_def=agent_def,
         )
         if not agent_id:
             return "", (
@@ -893,6 +901,51 @@ class PipelineRunnerTool:
             time.sleep(poll_interval)
         return False, f"等待 Agent 就绪超时（>{int(timeout)} 秒）: {last_err}"
 
+    def _build_create_agent_kwargs(
+        self, agent_def: Optional[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        """从编排 agent 定义中提取创建 Agent 时需要透传的可选参数。
+
+        仅包含非空字段，保证不传时 _create_agent 的默认行为不变。
+        支持字段：llm_group / tool_group / quick_mode / restore_session /
+        no_interaction_mode / access_acl / additional_args / role。
+        其中 role 会合并进 additional_args（{"role": <role_id>}），由
+        agent_manager._build_command 转成 ``--role <id>`` 传给 jvs/jca。
+        """
+        if not isinstance(agent_def, dict):
+            return {}
+        kwargs: Dict[str, Any] = {}
+        for key in (
+            "llm_group",
+            "tool_group",
+            "quick_mode",
+            "restore_session",
+            "no_interaction_mode",
+            "access_acl",
+        ):
+            value = agent_def.get(key)
+            if value not in (None, "", False, {}):
+                kwargs[key] = value
+        # additional_args：dict 或 JSON 字符串
+        extra: Dict[str, Any] = {}
+        raw_extra = agent_def.get("additional_args")
+        if isinstance(raw_extra, dict):
+            extra.update(raw_extra)
+        elif isinstance(raw_extra, str) and raw_extra.strip():
+            try:
+                parsed = json.loads(raw_extra)
+                if isinstance(parsed, dict):
+                    extra.update(parsed)
+            except (json.JSONDecodeError, TypeError):
+                pass
+        # role：角色 id → --role <id>
+        role = agent_def.get("role")
+        if isinstance(role, str) and role.strip():
+            extra.setdefault("role", role.strip())
+        if extra:
+            kwargs["additional_args"] = extra
+        return kwargs
+
     def _create_agent_with_retry(
         self,
         gw: Any,
@@ -900,6 +953,7 @@ class PipelineRunnerTool:
         working_dir: str,
         pipeline_id: str = "",
         max_attempts: int = 3,
+        agent_def: Optional[Dict[str, Any]] = None,
     ) -> tuple:
         """创建常驻 Agent，失败时重试（间隔递增）。
 
@@ -912,11 +966,13 @@ class PipelineRunnerTool:
         agent_name = (
             f"df_{pipeline_id}_{stage_name}" if pipeline_id else f"df_{stage_name}"
         )
+        create_kwargs = self._build_create_agent_kwargs(agent_def)
         for attempt in range(1, max_attempts + 1):
             create_result = gw._create_agent(
                 agent_type="agent",
                 working_dir=working_dir,
                 name=agent_name,
+                **create_kwargs,
             )
             if create_result.get("success"):
                 try:

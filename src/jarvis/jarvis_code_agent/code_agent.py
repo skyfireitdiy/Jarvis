@@ -93,10 +93,13 @@ class CodeAgent(Agent):
         enable_task_list_manager: bool = True,
         optimize_system_prompt: bool = False,
         quick_mode: bool = False,
+        role_id: Optional[str] = None,
         **kwargs: Any,
     ) -> None:
         # 存储极速模式标志
         self.quick_mode = quick_mode
+        # 角色 id（由「角色工坊」插件定义），父类初始化后应用
+        self.role_id = role_id
 
         # CodeAgent 基础属性初始化
         self._init_code_agent_base_attributes(
@@ -126,6 +129,12 @@ class CodeAgent(Agent):
 
         # 父类初始化后的设置
         self._setup_code_agent_after_parent_init()
+
+        # 应用角色档案（--role <id>）：覆盖 system_prompt、裁剪工具与规则
+        if self.role_id:
+            from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+            apply_role_to_agent(self, self.role_id)
 
     def get_user_origin_input(self) -> Union[str, List[ContentBlock]]:
         """获取原始用户输入（CodeAgent重写）
@@ -1087,6 +1096,11 @@ def cli(
         "--rule-names",
         help="指定规则名称列表，用逗号分隔，从 rules.yaml 文件中读取对应的规则内容",
     ),
+    role: Optional[str] = typer.Option(
+        None,
+        "--role",
+        help="角色 id（由「角色工坊」插件定义）：应用角色 system_prompt、工具与规则白黑名单",
+    ),
     disable_review: bool = typer.Option(
         False,
         "--disable-review",
@@ -1665,6 +1679,7 @@ def cli(
                         allow_savesession=True,
                         optimize_system_prompt=optimize_system_prompt,
                         quick_mode=quick_mode or is_enable_quick_mode(),
+                        role_id=role,
                     )
 
                     # 尝试恢复会话
@@ -1702,6 +1717,7 @@ def cli(
                         allow_savesession=True,
                         optimize_system_prompt=optimize_system_prompt,
                         quick_mode=quick_mode or is_enable_quick_mode(),
+                        role_id=role,
                     )
 
                     # 检测与当前commit一致的历史会话（仅在交互模式且未指定restore_session时）

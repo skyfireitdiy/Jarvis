@@ -904,6 +904,11 @@ def run_cli(
         "--rule-names",
         help="规则名称列表（逗号分隔），用于加载指定的规则",
     ),
+    role: Optional[str] = typer.Option(
+        None,
+        "--role",
+        help="角色 id（由「角色工坊」插件定义）：应用角色 system_prompt、工具与规则白黑名单",
+    ),
     optimize_system_prompt: bool = typer.Option(
         False,
         "-o",
@@ -1738,6 +1743,7 @@ def run_cli(
             rule_names=rule_names,
             optimize_system_prompt=optimize_system_prompt,
             quick_mode=quick_mode,
+            role_id=role,
         )
 
         # 记录任务开始时间，用于 status 文件的 duration_sec 字段

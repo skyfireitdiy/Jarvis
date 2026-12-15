@@ -33,8 +33,10 @@ class AgentManager:
         rule_names: Optional[str] = None,
         optimize_system_prompt: bool = False,
         quick_mode: bool = False,
+        role_id: Optional[str] = None,
     ):
         self.tool_group = tool_group
+        self.role_id = role_id
         self.restore_session = restore_session
         self.use_methodology = use_methodology
         self.use_analysis = use_analysis
@@ -104,6 +106,12 @@ class AgentManager:
             optimize_system_prompt=self.optimize_system_prompt,
             quick_mode=self.quick_mode,
         )
+
+        # 应用角色档案（--role <id>）：覆盖 system_prompt、裁剪工具与规则
+        if self.role_id:
+            from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
+
+            apply_role_to_agent(self.agent, self.role_id)
 
         # 尝试恢复会话
         if self.restore_session:
