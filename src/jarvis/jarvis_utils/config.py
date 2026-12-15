@@ -1406,6 +1406,7 @@ def get_plugin_hook_dirs(plugin_name: str) -> Dict[str, Any]:
         "rule_selectors",
         "tool_filters",
         "task_analysis_hooks",
+        "plugin_context",
     )
     for field in dir_fields:
         value = config.get(field)
@@ -2102,6 +2103,27 @@ def get_plugin_task_analysis_hook_dirs() -> List[str]:
     return [
         os.path.expanduser(os.path.expandvars(str(p)))
         for p in GLOBAL_CONFIG_DATA.get("task_analysis_hooks", [])
+        if p
+    ]
+
+
+def get_plugin_context_dirs() -> List[str]:
+    """获取插件声明的上下文数据存储后端目录（plugin_context 扩展点）。
+
+    插件 config.yaml 通过 ``plugin_context`` 字段声明自带的上下文存储后端
+    目录（目录内 .py 文件导出 ``CONTEXT_STORE`` 字典与
+    ``get`` / ``set`` / ``delete`` / ``list_keys`` 函数，或
+    ``register_context_stores()`` 工厂，见
+    ``PluginContextRegistry.load_plugin_stores``）：
+        plugin_context:
+          - "{{plugin_dir}}/context_stores"
+
+    返回:
+        List[str]: 插件上下文存储后端目录绝对路径列表（已展开 ~ 与环境变量）
+    """
+    return [
+        os.path.expanduser(os.path.expandvars(str(p)))
+        for p in GLOBAL_CONFIG_DATA.get("plugin_context", [])
         if p
     ]
 

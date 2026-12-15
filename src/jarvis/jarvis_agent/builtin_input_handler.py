@@ -858,6 +858,16 @@ def _do_load_plugin_manually(plugin_name: str, agent: Any) -> Tuple[bool, str]:
             PrettyOutput.auto_print(
                 f"⚠ 加载插件 {plugin_name} 任务分析钩子扩展失败: {e}"
             )
+    # 2.15) 上下文数据存储后端扩展点（plugin_context，接口版本 1.10）：
+    if hooks.get("plugin_context"):
+        try:
+            from jarvis.jarvis_agent.plugin_context import PluginContextRegistry
+            PluginContextRegistry.instance().reload_plugin_stores()
+            loaded_parts.append("plugin_context")
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 加载插件 {plugin_name} 上下文存储后端扩展失败: {e}"
+            )
     # 3) 规则：把插件的规则目录追加到 rules_manager，供 '<rule:xxx>' 按名加载
     rules_dirs = hooks.get("rules_load_dirs")
     if rules_dirs:

@@ -3118,6 +3118,24 @@ def create_app(
         )
         pass
 
+    # 加载插件声明的上下文数据存储后端（plugin_context 扩展点，接口版本 1.10）。
+    try:
+        from jarvis.jarvis_agent.plugin_context import PluginContextRegistry
+        from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+
+        plugin_context_registry = PluginContextRegistry.instance()
+        plugin_context_registry.load_plugin_stores()
+        PluginRegistry.instance().set_plugin_context_revoker(
+            plugin_context_registry.unregister_stores_by_plugin
+        )
+    except Exception as e:
+        save_exception(
+            e,
+            module="jarvis_web_gateway.app",
+            function="_build_callback_from_metadata",
+        )
+        pass
+
     # 插件扩展点声明表自检（Issue #384）：校验 EXTENSIONS 声明表与
     # PluginRegistry 的登记类别/撤销器标识是否一致。声明了 registry 却没有
     # 对应 revoker 会导致「卸载时撤不掉」的静默资源泄漏，因此此处 fail loud。

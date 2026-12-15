@@ -56,6 +56,7 @@ class PluginRegistry:
         "rule_selectors": "_plugin_rule_selectors",
         "tool_filters": "_plugin_tool_filters",
         "task_analysis_hooks": "_plugin_task_analysis_hooks",
+        "plugin_context": "_plugin_context_stores",
     }
 
     # 撤销器标识 -> 撤销器持有属性名（由 EXTENSIONS 声明表的 revoker 字段引用）
@@ -78,6 +79,7 @@ class PluginRegistry:
         "rule_selector": "_rule_selector_revoker",
         "tool_filter": "_tool_filter_revoker",
         "task_analysis_hook": "_task_analysis_hook_revoker",
+        "plugin_context": "_plugin_context_revoker",
     }
 
     # 登记类别 -> revoke_plugin 返回值中的键名（保持既有契约不变）
@@ -102,6 +104,7 @@ class PluginRegistry:
         "rule_selectors": "rule_selectors",
         "tool_filters": "tool_filters",
         "task_analysis_hooks": "task_analysis_hooks",
+        "plugin_context": "plugin_context",
     }
 
     @classmethod
@@ -153,6 +156,8 @@ class PluginRegistry:
         self._plugin_tool_filters: Dict[str, Set[str]] = {}
         # 插件名 -> 任务分析钩子 ID 集合（task_analysis_hooks 扩展点）
         self._plugin_task_analysis_hooks: Dict[str, Set[str]] = {}
+        # 插件名 -> 上下文数据存储后端 ID 集合（plugin_context 扩展点）
+        self._plugin_context_stores: Dict[str, Set[str]] = {}
         self._tool_revoker: Optional[Callable[[str], int]] = None
         self._rules_revoker: Optional[Callable[[str], int]] = None
         self._platform_revoker: Optional[Callable[[str], int]] = None
@@ -171,6 +176,7 @@ class PluginRegistry:
         self._rule_selector_revoker: Optional[Callable[[str], int]] = None
         self._tool_filter_revoker: Optional[Callable[[str], int]] = None
         self._task_analysis_hook_revoker: Optional[Callable[[str], int]] = None
+        self._plugin_context_revoker: Optional[Callable[[str], int]] = None
 
     @classmethod
     def instance(cls) -> "PluginRegistry":
@@ -331,6 +337,14 @@ class PluginRegistry:
         撤销器签名：revoker(plugin_name) -> 被撤销的钩子数量。
         """
         self._task_analysis_hook_revoker = revoker
+
+    def set_plugin_context_revoker(
+        self, revoker: Optional[Callable[[str], int]]
+    ) -> None:
+        """注册/清除全局上下文存储后端撤销器（由 PluginContextRegistry 注册）。
+        撤销器签名：revoker(plugin_name) -> 被撤销的后端数量。
+        """
+        self._plugin_context_revoker = revoker
 
     # ------------------------------------------------------------------
     # 登记
@@ -690,6 +704,13 @@ class PluginRegistry:
         self._plugin_task_analysis_hooks.setdefault(plugin_name, set()).update(
             hook_ids
         )
+    def register_plugin_context(
+        self, plugin_name: str, store_ids: List[str]
+    ) -> None:
+        """登记插件注册的一批上下文数据存储后端（plugin_context 扩展点）。"""
+        if not store_ids:
+            return
+        self._plugin_context_stores.setdefault(plugin_name, set()).update(store_ids)
 
     # ------------------------------------------------------------------
     # 声明表驱动的统一登记（Issue #384）
@@ -850,6 +871,9 @@ class PluginRegistry:
     def get_plugin_task_analysis_hooks(self, plugin_name: str) -> List[str]:
         """返回插件登记的任务分析钩子 ID 列表（task_analysis_hooks 扩展点）。"""
         return sorted(self._plugin_task_analysis_hooks.get(plugin_name, set()))
+    def get_plugin_context_stores(self, plugin_name: str) -> List[str]:
+        """返回插件登记的上下文存储后端 ID 列表（plugin_context 扩展点）。"""
+        return sorted(self._plugin_context_stores.get(plugin_name, set()))
 
     def registered_plugins(self) -> List[str]:
         """返回已登记资源的插件名列表。"""
@@ -876,6 +900,7 @@ class PluginRegistry:
             | set(self._plugin_rule_selectors.keys())
             | set(self._plugin_tool_filters.keys())
             | set(self._plugin_task_analysis_hooks.keys())
+            | set(self._plugin_context_stores.keys())
         )
 
     # ------------------------------------------------------------------
@@ -954,6 +979,7 @@ class PluginRegistry:
         task_analysis_hooks = list(
             self._plugin_task_analysis_hooks.pop(plugin_name, set())
         )
+        plugin_context = list(self._plugin_context_stores.pop(plugin_name, set()))
         return {
             "tools": tools,
             "rules": rules,
@@ -977,6 +1003,7 @@ class PluginRegistry:
             "rule_selectors": rule_selectors,
             "tool_filters": tool_filters,
             "task_analysis_hooks": task_analysis_hooks,
+            "plugin_context": plugin_context,
         }
 
     def clear_tools(self, plugin_name: str) -> None:
@@ -1027,6 +1054,9 @@ class PluginRegistry:
     def clear_task_analysis_hooks(self, plugin_name: str) -> None:
         """仅清理指定插件的任务分析钩子登记（不影响其它登记）。"""
         self._plugin_task_analysis_hooks.pop(plugin_name, None)
+    def clear_plugin_context(self, plugin_name: str) -> None:
+        """仅清理指定插件的上下文存储后端登记（不影响其它登记）。"""
+        self._plugin_context_stores.pop(plugin_name, None)
 
     def clear_agent_types(self, plugin_name: str) -> None:
         """仅清理指定插件的 Agent 类型登记（不影响其它登记）。"""
@@ -1164,6 +1194,7 @@ class PluginRegistry:
             "rule_selectors",
             "tool_filters",
             "task_analysis_hooks",
+            "plugin_context",
         ):
             result.setdefault(key, 0)
         return result
@@ -1193,6 +1224,7 @@ class PluginRegistry:
             or plugin_name in self._plugin_rule_selectors
             or plugin_name in self._plugin_tool_filters
             or plugin_name in self._plugin_task_analysis_hooks
+            or plugin_name in self._plugin_context_stores
         )
 
     def clear(self) -> None:
@@ -1220,6 +1252,7 @@ class PluginRegistry:
         self._plugin_rule_selectors.clear()
         self._plugin_tool_filters.clear()
         self._plugin_task_analysis_hooks.clear()
+        self._plugin_context_stores.clear()
         self._tool_revoker = None
         self._rules_revoker = None
         self._platform_revoker = None
@@ -1238,6 +1271,7 @@ class PluginRegistry:
         self._rule_selector_revoker = None
         self._tool_filter_revoker = None
         self._task_analysis_hook_revoker = None
+        self._plugin_context_revoker = None
 
 
 __all__ = ["PluginRegistry"]

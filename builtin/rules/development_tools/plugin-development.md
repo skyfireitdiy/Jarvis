@@ -60,6 +60,8 @@ tool_load_dirs:
 #   - "{% raw %}{{plugin_dir}}{% endraw %}/filters"
 # task_analysis_hooks: # 可选：任务分析钩子目录（见「扩展点开发规范 18」）
 #   - "{% raw %}{{plugin_dir}}{% endraw %}/hooks"
+# plugin_context: # 可选：上下文数据存储后端目录（见「扩展点开发规范 19」）
+#   - "{% raw %}{{plugin_dir}}{% endraw %}/context_stores"
 # --- 编排流水线声明（配合 OrganizeAgents + --task-file 消费）---
 orchestration:
   - name: "my-pipeline"
@@ -654,6 +656,49 @@ def register_task_analysis_hooks():
 - **`ctx` 字段**：`{"agent", "auto_completed"}`。
 **消费与重载**：网关启动时 `load_plugin_hooks()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_hooks()` 免重启生效。
 **撤销可逆**：`revoke_plugin` 返回 `task_analysis_hooks` 撤销数量，只移除该插件的钩子。
+### 19. 插件上下文数据（plugin_context/，可选，接口版本 1.10）
+插件只能通过 `plugin_configs` 读取静态配置（只读），没有可写的上下文数据存储。`plugin_context` 扩展点提供**带命名空间隔离的持久化 KV 存储**，让插件可以保存与读取自己的上下文数据（运行状态、缓存、计数器、用户偏好等），并支持插件提供自定义存储后端。
+**开箱即用（无需声明扩展点）**：内置 JSON 文件存储按插件名隔离，数据落在 `<data_dir>/plugin_context/<plugin_name>/data.json`（原子写入）：
+```python
+from jarvis.jarvis_agent.plugin_context import (
+    get_plugin_data, set_plugin_data, delete_plugin_data, list_plugin_data_keys,
+)
+set_plugin_data("my_plugin", "counter", 1)   # 写入（value 需可 JSON 序列化）
+get_plugin_data("my_plugin", "counter")      # 读取（不存在返回 None）
+list_plugin_data_keys("my_plugin")           # 列出全部 key（升序）
+delete_plugin_data("my_plugin", "counter")   # 删除（key 不存在返回 False）
+```
+**命名空间隔离**：读写以插件名为命名空间，插件只能读写自己的数据；插件名非法（空、含路径分隔符或 `..`）时抛 `ValueError`。
+**自定义存储后端**：config.yaml 声明 `plugin_context` 字段指向后端实现目录：
+```yaml
+plugin_context:
+  - "{% raw %}{{plugin_dir}}{% endraw %}/context_stores"
+```
+目录内每个 `.py`（跳过 `__init__.py`）按以下两种形式之一注册：
+```python
+# 形式一：模块级 CONTEXT_STORE + 能力函数（get/set/delete/list_keys 均可选）
+CONTEXT_STORE = {
+    "id": "redis",             # 后端 ID（缺省用文件名 stem）
+    "priority": 100,           # 越小越优先（缺省 100）
+    "is_default": False,       # 是否作为默认后端
+    "description": "上下文数据落 Redis",
+}
+def get(plugin_name, key, ctx): ...      # 读取；不存在返回 None
+def set(plugin_name, key, value, ctx): ...   # 写入；成功返回 True
+def delete(plugin_name, key, ctx): ...   # 删除；成功返回 True
+def list_keys(plugin_name, ctx): ...     # 列出该插件全部 key
+# 形式二：工厂函数（单文件注册多个后端）
+def register_context_stores():
+    return [("redis", {"get": _get, "set": _set}, 10, True, "Redis 后端")]
+```
+**执行语义**：
+- **默认后端**：内置 JSON 后端始终存在；插件以 `is_default: True` 声明默认后端时改用该后端（多个声明默认时取 `priority` 最小者）。
+- **多后端并存（双写）**：非默认后端 best-effort 接收写/删操作，失败只告警。
+- **失败降级（fail-open）**：默认后端抛异常或返回失败时自动回落到内置 JSON 后端并告警。
+- **异常隔离**：后端函数抛异常、返回非法类型时记录告警并降级。
+- **未声明任何插件后端时，行为与内置 JSON 存储一致**（零额外开销）。
+**消费与重载**：网关启动时 `load_plugin_stores()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_stores()` 免重启生效。
+**撤销可逆**：`revoke_plugin` 返回 `plugin_context` 撤销数量，只移除该插件的后端注册，**不删除已持久化的数据**。
 ## 开发流程
 
 1. **生成脚手架**：`jarvis --new-plugin <name>`（可加 `--plugin-output-dir <dir>`），生成符合加载约定的完整骨架（config.yaml/README/rules/tools/agents/orchestration/frontend）。

@@ -394,6 +394,14 @@
       },
       "default": []
     },
+    "plugin_context": {
+      "type": "array",
+      "description": "插件上下文数据存储扩展点：插件声明的上下文存储后端实现目录（目录内 .py 导出 get/set/delete/list_keys 函数与 CONTEXT_STORE 元数据），按插件名命名空间隔离持久化上下文数据，未声明时使用内置 JSON 存储，安装后自动注册到 PluginContextRegistry",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
     "audit": {
       "type": "object",
       "description": "插件审计事件扩展点：event_types 为插件自定义审计事件类型列表；sinks 为插件声明的审计 sink 实现目录（目录内 .py 导出 audit_sink(event_type, data) 函数），安装后自动注册到 AuditSinkRegistry",

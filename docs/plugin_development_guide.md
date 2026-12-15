@@ -188,6 +188,9 @@ tool_load_dirs:
 # --- 任务分析钩子扩展点（可选，声明插件自带的任务分析钩子目录，见「四.24 任务分析钩子（task_analysis_hooks/）」）---
 # task_analysis_hooks:
 #   - "{{plugin_dir}}/hooks"
+# --- 上下文数据存储扩展点（可选，声明插件自带的上下文存储后端目录，见「四.25 插件上下文数据（plugin_context/）」）---
+# plugin_context:
+#   - "{{plugin_dir}}/context_stores"
 # --- 编排流水线声明 ---
 orchestration:
   - name: "my-pipeline"
@@ -244,7 +247,7 @@ orchestration:
 
 **要点：**
 
-- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）；`tool_result_renderers` 声明的工具结果渲染器目录会在插件安装后自动注册到 `ToolResultRendererRegistry`（见「四.16 工具结果渲染器」）；`prompt_segments` 声明的 prompt 片段目录会在插件安装后自动注册到 `PromptSegmentRegistry`（见「四.17 Prompt 片段」）；`context_compressors` 声明的上下文压缩策略目录会在插件安装后自动注册到 `ContextCompressorRegistry`（见「四.18 上下文压缩器」）；`message_renderers` 声明的消息渲染器目录会在插件安装后自动注册到 `MessageRendererRegistry`（见「四.19 消息渲染器」）；`approval_policies` 声明的工具审批策略目录会在插件安装后自动注册到 `ApprovalPolicyRegistry`（见「四.20 工具审批策略」）；`session_stores` 声明的会话存储后端目录会在插件安装后自动注册到 `SessionStoreRegistry`（见「四.21 会话存储」）；`rule_selectors` 声明的规则选择器目录会在插件安装后自动注册到 `RuleSelectorRegistry`（见「四.22 规则选择」）；`tool_filters` 声明的工具过滤器目录会在插件安装后自动注册到 `ToolFilterRegistry`（见「四.23 工具过滤」）；`task_analysis_hooks` 声明的任务分析钩子目录会在插件安装后自动注册到 `TaskAnalysisHookRegistry`（见「四.24 任务分析钩子」）。
+- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）；`tool_result_renderers` 声明的工具结果渲染器目录会在插件安装后自动注册到 `ToolResultRendererRegistry`（见「四.16 工具结果渲染器」）；`prompt_segments` 声明的 prompt 片段目录会在插件安装后自动注册到 `PromptSegmentRegistry`（见「四.17 Prompt 片段」）；`context_compressors` 声明的上下文压缩策略目录会在插件安装后自动注册到 `ContextCompressorRegistry`（见「四.18 上下文压缩器」）；`message_renderers` 声明的消息渲染器目录会在插件安装后自动注册到 `MessageRendererRegistry`（见「四.19 消息渲染器」）；`approval_policies` 声明的工具审批策略目录会在插件安装后自动注册到 `ApprovalPolicyRegistry`（见「四.20 工具审批策略」）；`session_stores` 声明的会话存储后端目录会在插件安装后自动注册到 `SessionStoreRegistry`（见「四.21 会话存储」）；`rule_selectors` 声明的规则选择器目录会在插件安装后自动注册到 `RuleSelectorRegistry`（见「四.22 规则选择」）；`tool_filters` 声明的工具过滤器目录会在插件安装后自动注册到 `ToolFilterRegistry`（见「四.23 工具过滤」）；`task_analysis_hooks` 声明的任务分析钩子目录会在插件安装后自动注册到 `TaskAnalysisHookRegistry`（见「四.24 任务分析钩子」）。`plugin_context` 声明的上下文数据存储后端目录会在插件安装后自动注册到 `PluginContextRegistry`（见「四.25 插件上下文数据」）。
 
 - `{{plugin_dir}}` 是 jinja2 模板变量，运行时渲染为插件目录绝对路径（见 `render_plugin_config_template`），**勿**写死绝对路径。
 - 除扩展点字段外的其余字段（`name`/`description`/`version`/`builtin`/`license`/`dependencies`/`capabilities`/`frontend`/自定义业务字段）会被隔离到全局配置的 `plugin_configs.<plugin_name>`，**不污染全局配置顶层、多个插件同名私有字段互不覆盖**。插件可通过 `get_plugin_config(plugin_name)` 读取自己的私有配置。
@@ -1450,7 +1453,66 @@ def register_task_analysis_hooks():
 | `auto_completed` | 是否为自动完成模式 |
 **消费与重载**：网关启动时 `TaskAnalysisHookRegistry.instance().load_plugin_hooks()` 加载插件钩子并注册撤销器；插件安装/卸载/启用/禁用时 `reload_plugin_hooks()` 免重启重载；agent 会话内 `<plugin:插件名>` 手动加载同样生效。
 **卸载撤销**：插件卸载时，其注册的钩子会从 `TaskAnalysisHookRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件的钩子不受影响。
-### 25. secret-guard 内置插件（模型交互敏感信息脱敏）
+### 25. 插件上下文数据（plugin_context/，可选，接口版本 1.10）
+插件此前只能通过 `plugin_configs` 读取静态配置（只读），没有可写的上下文数据存储。`plugin_context` 扩展点提供**带命名空间隔离的持久化 KV 存储**，让插件可以保存与读取自己的上下文数据（运行状态、缓存、计数器、用户偏好等），并支持插件以声明式方式提供自定义存储后端。
+**开箱即用（无需声明扩展点）**：内置 JSON 文件存储按插件名隔离，数据落在 `<data_dir>/plugin_context/<plugin_name>/data.json`（原子写入），插件直接调用即可：
+```python
+from jarvis.jarvis_agent.plugin_context import (
+    get_plugin_data,
+    set_plugin_data,
+    delete_plugin_data,
+    list_plugin_data_keys,
+)
+
+set_plugin_data("my_plugin", "counter", 1)          # 写入（value 需可 JSON 序列化）
+get_plugin_data("my_plugin", "counter")             # 读取（不存在返回 None）
+list_plugin_data_keys("my_plugin")                  # 列出该插件全部 key（升序）
+delete_plugin_data("my_plugin", "counter")          # 删除（key 不存在返回 False）
+```
+**命名空间隔离**：所有读写都以插件名为命名空间，插件只能读写自己的数据；插件名非法（空、含路径分隔符或 `..`）时直接抛出 `ValueError`。
+**自定义存储后端（扩展点）**：插件可在 `config.yaml` 声明 `plugin_context` 字段，指向自带的存储后端实现目录：
+```yaml
+plugin_context:
+  - "{{plugin_dir}}/context_stores"
+```
+目录内每个 `.py` 文件（跳过 `__init__.py`）按以下两种形式之一注册后端：
+**形式一：模块级 `CONTEXT_STORE` + 能力函数**（单个后端，能力函数均为可选）
+```python
+# context_stores/redis_store.py
+CONTEXT_STORE = {
+    "id": "redis",              # 后端 ID（可选，缺省用文件名 stem）
+    "priority": 100,            # 越小越优先（缺省 100）
+    "is_default": False,        # 是否作为默认后端（全局只能有一个默认）
+    "description": "上下文数据落 Redis",  # 可选
+}
+
+def get(plugin_name, key, ctx):
+    """读取；不存在返回 None。"""
+
+def set(plugin_name, key, value, ctx):
+    """写入；成功返回 True。"""
+
+def delete(plugin_name, key, ctx):
+    """删除；成功返回 True。"""
+
+def list_keys(plugin_name, ctx):
+    """列出该插件的全部 key。"""
+```
+**形式二：`register_context_stores()` 工厂**（返回 `(id, handlers[, priority[, is_default[, description]]])` 列表，`handlers` 为含 `get`/`set`/`delete`/`list_keys` 键的字典或具备同名方法的对象）
+```python
+# context_stores/multi.py
+def register_context_stores():
+    return [("redis", {"get": _get, "set": _set}, 10, True, "Redis 后端")]
+```
+**执行语义**：
+- **默认后端**：内置 JSON 后端始终存在；若插件通过 `is_default: True` 声明了默认后端，则改用该插件后端；多个插件同时声明默认时取 `priority` 最小者（同优先级按 ID 升序），并告警。
+- **多后端并存（双写）**：非默认后端以 best-effort 方式接收写/删操作，失败只告警、不影响主流程。
+- **失败降级（fail-open）**：默认后端抛异常或返回失败时，自动回落到内置 JSON 后端并告警；读取同理。
+- **异常隔离**：后端函数抛异常、返回非法类型时记录告警并降级，不影响其它后端与主流程。
+- **未声明任何插件后端时，行为与内置 JSON 存储一致**（零额外开销）。
+**消费与重载**：网关启动时 `PluginContextRegistry.instance().load_plugin_stores()` 加载插件后端并注册撤销器；插件安装/卸载/启用/禁用时 `reload_plugin_stores()` 免重启重载；agent 会话内 `<plugin:插件名>` 手动加载同样生效。
+**卸载撤销**：插件卸载时，其注册的后端会从 `PluginContextRegistry` 精确移除（可逆效应，见 `PluginRegistry`），**但不会删除插件已持久化的上下文数据**，插件重新安装后可继续读取。
+### 26. secret-guard 内置插件（模型交互敏感信息脱敏）
 
 Jarvis 内置 `secret-guard` 插件（源码 `builtin/plugins/secret-guard/`），**默认开启、无需任何配置**，对 Agent 与模型之间的交互做敏感信息脱敏，防止 API 密钥、口令等凭据泄露给模型或写入会话历史：
 

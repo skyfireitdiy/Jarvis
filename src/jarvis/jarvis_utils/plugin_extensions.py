@@ -392,6 +392,16 @@ EXTENSIONS: Tuple[PluginExtension, ...] = (
         loader="TaskAnalysisHookRegistry",
         description="任务分析钩子目录（跳过分析/修改分析提示词）",
     ),
+    # ---------------- 目录类扩展点（1.10） ----------------
+    PluginExtension(
+        field="plugin_context",
+        api_version="1.10",
+        kind="dir",
+        registry="plugin_context",
+        revoker="plugin_context",
+        loader="PluginContextRegistry",
+        description="插件上下文数据存储后端目录（插件上下文数据持久化 KV）",
+    ),
     # ---------------- 纯配置合并型字段（不登记、不撤销） ----------------
     PluginExtension(
         field="ENV",

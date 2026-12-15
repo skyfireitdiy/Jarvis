@@ -1859,6 +1859,14 @@ def install_plugin(
             PrettyOutput.auto_print(
                 f"⚠ 重载插件任务分析钩子失败（不影响主流程）: {e}"
             )
+        # 免重启重载插件上下文存储后端（plugin_context 扩展点）。
+        try:
+            from jarvis.jarvis_agent.plugin_context import PluginContextRegistry
+            PluginContextRegistry.instance().reload_plugin_stores()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件上下文存储后端失败（不影响主流程）: {e}"
+            )
 
         # 免重启重载插件审计扩展：使插件声明的审计事件类型与 sink 立即注册到
         # AuditSinkRegistry。失败仅警告，不阻断安装。
@@ -2853,6 +2861,27 @@ def _build_plugin_capabilities(config: dict, plugin_dir=None) -> List[dict]:
                 f"提供 {len(task_analysis_hooks)} 个任务分析钩子目录，"
                 f"干预任务分析流程",
             )
+    # 上下文数据存储后端（plugin_context 扩展点）：插件声明自定义上下文存储
+    plugin_context = config.get("plugin_context")
+    if isinstance(plugin_context, list):
+        context_files = _collect_plugin_files(plugin_context, plugin_dir, (".py",))
+        if context_files:
+            for context_file in context_files:
+                if context_file.name == "__init__.py":
+                    continue
+                _append(
+                    "plugin_context",
+                    f"上下文存储：{context_file.stem}",
+                    f"存储后端模块 {context_file.name}，提供 "
+                    f"get/set/delete/list_keys",
+                )
+        else:
+            _append(
+                "plugin_context",
+                "上下文数据存储",
+                f"提供 {len(plugin_context)} 个上下文存储后端目录，"
+                f"接管插件上下文数据持久化",
+            )
     # 插件作者声明的自定义能力（事件钩子、@内置命令等）
     custom = config.get("capabilities")
     if isinstance(custom, list):
@@ -3126,6 +3155,7 @@ def uninstall_plugin(plugin_id: str) -> bool:
                 or result.get("agent_types")
                 or result.get("input_sources")
                 or result.get("output_sources")
+                or result.get("plugin_context")
             ):
                 PrettyOutput.auto_print(
                     f"↩️  已撤销插件 '{plugin_name}' 注册的资源"
@@ -3137,7 +3167,8 @@ def uninstall_plugin(plugin_id: str) -> bool:
                     f"消息类型 {result.get('message_types', 0)} 个，"
                     f"Agent 类型 {result.get('agent_types', 0)} 个，"
                     f"输入源 {result.get('input_sources', 0)} 个，"
-                    f"输出源 {result.get('output_sources', 0)} 个）"
+                    f"输出源 {result.get('output_sources', 0)} 个，"
+                    f"上下文存储 {result.get('plugin_context', 0)} 个）"
                 )
     except Exception as e:
         PrettyOutput.auto_print(f"⚠️ 撤销插件资源失败（继续卸载）: {str(e)}")
@@ -3292,6 +3323,14 @@ def uninstall_plugin(plugin_id: str) -> bool:
         except Exception as e:
             PrettyOutput.auto_print(
                 f"⚠ 重载插件任务分析钩子失败（不影响主流程）: {e}"
+            )
+        # 免重启重载插件上下文存储后端（plugin_context 扩展点）。
+        try:
+            from jarvis.jarvis_agent.plugin_context import PluginContextRegistry
+            PluginContextRegistry.instance().reload_plugin_stores()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件上下文存储后端失败（不影响主流程）: {e}"
             )
 
         # 免重启重载插件审计扩展：使卸载插件的审计事件类型与 sink 从
@@ -3581,6 +3620,14 @@ def _reload_plugin_runtime() -> None:
     except Exception as e:
         PrettyOutput.auto_print(
             f"⚠ 重载插件任务分析钩子失败（不影响主流程）: {e}"
+        )
+    # 免重启重载插件上下文存储后端（plugin_context 扩展点）。
+    try:
+        from jarvis.jarvis_agent.plugin_context import PluginContextRegistry
+        PluginContextRegistry.instance().reload_plugin_stores()
+    except Exception as e:
+        PrettyOutput.auto_print(
+            f"⚠ 重载插件上下文存储后端失败（不影响主流程）: {e}"
         )
     try:
         from jarvis.jarvis_audit.audit_plugins import AuditSinkRegistry
