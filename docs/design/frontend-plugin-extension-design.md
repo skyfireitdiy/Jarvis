@@ -66,7 +66,7 @@ PLUGIN_MANAGE_RESPONSE = "plugin_manage_response"
 
 **`node_http_proxy` 扩展 `plugins/` 前缀**：把 `/api/node/{node_id}/plugins/...` 转发到目标节点执行。
 
-**master 本地插件管理 API**（`/api/plugins/...`，`verify_token` + `admin:plugins` 权限）：
+**master 本地插件管理 API**（`/api/plugins/...`，`verify_token`；读路径 `GET /api/plugins` 与 `GET /api/plugins/{node_id}/{name}/frontend/{path}` 登录用户即可，管理操作仍需 `admin:plugins`）：
 | 方法 | 路径 | 功能 |
 |------|------|------|
 | GET | `/api/plugins?node_id=xxx` | 列出指定节点插件 |

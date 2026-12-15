@@ -1,8 +1,9 @@
-// 角色工坊（role-studio）管理页 Tab 组件。
+// 角色工坊（role-studio）活动栏侧边栏视图组件（sidebar_views 扩展点）。
 //
 // 约定：纯浏览器 ES module，用 window.Vue 渲染，导出 default 组件，不要 import 'vue'。
-// 宿主（AdminPanel.vue）传入的 props：
+// 宿主（WorkspaceSidebarContent.vue）传入的 props：
 //   userInfo / nodes / gatewayUrl / fetchWithAuth / getHttpProtocol / showToast
+// 普通登录用户即可打开（活动栏图标不做 admin 权限限制）。
 //
 // 功能：
 //   1. 角色管理：角色列表 + 新建/编辑表单（system_prompt、工具白/黑名单、规则白/黑名单）
@@ -88,7 +89,7 @@ function toList(value) {
 const { ref, reactive, computed, onMounted, watch } = window.Vue;
 
 export default {
-  name: "RoleStudioAdminTab",
+  name: "RoleStudioSidebarView",
   props: {
     userInfo: { type: Object, default: null },
     nodes: { type: Array, default: () => [] },

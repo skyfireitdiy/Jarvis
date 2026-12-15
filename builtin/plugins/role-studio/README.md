@@ -14,12 +14,12 @@
 
 ```text
 role-studio/
-├── config.yaml              # 插件配置（rules_load_dirs + frontend.admin_tabs + capabilities）
+├── config.yaml              # 插件配置（rules_load_dirs + frontend.sidebar_views + capabilities）
 ├── rules/
 │   └── role-studio.md       # 规则：何时用角色工坊、角色数据结构、编排约定
 ├── frontend/
 │   ├── icon.svg             # 插件图标
-│   └── admin_tab.js         # 管理页 Tab（角色管理 + 工作流编排，window.Vue 组件）
+│   └── sidebar_view.js      # 活动栏侧边栏视图（角色管理 + 工作流编排，window.Vue 组件）
 ├── plugin/
 │   └── api.py               # 插件私有功能层（CRUD / 创建 Agent / 导出 / 运行）
 └── tests/
@@ -53,9 +53,10 @@ role-studio/
 
 ## 使用方式
 
-### 1. 管理页「角色工坊」Tab
+### 1. 活动栏「角色工坊」图标
 
-打开「系统管理」→「角色工坊」Tab：
+登录后点击左侧活动栏的「角色工坊」图标（若图标被收进「更多」菜单，点开即可找到；
+普通登录用户即可使用，不受 `admin:plugins` 权限限制）：
 
 - **角色管理**：新建/编辑/删除角色；编辑表单可填 `system_prompt`、勾选工具
   白名单、填写工具黑名单（逗号分隔）、勾选规则白名单、填写规则黑名单。

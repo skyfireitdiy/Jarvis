@@ -366,7 +366,7 @@ YAML 编排流水线，配合 `OrganizeAgents` 与 `jca -n --task-file` 消费�
 | 扩展点 | 渲染位置 | 说明 |
 |--------|----------|------|
 | `admin_tabs` | 管理面板 tab | 在管理面板（AdminPanel）新增一个 tab |
-| `sidebar_views` | 工作区侧边栏 | 在活动栏新增入口，view 名为 `plugin:<id>` |
+| `sidebar_views` | 工作区侧边栏 | 在活动栏新增入口，view 名为 `plugin:<id>`；普通登录用户即可加载（`GET /api/plugins` 与前端资源不做 admin 权限限制） |
 | `tool_panels` | 工作区侧边栏 | 在活动栏新增入口，view 名为 `plugin-tool:<id>`，与 `sidebar_views` 独立 |
 | `pane_views` | 工作区 pane | 插件 UI 作为工作区自由分割 pane 承载，view 名为 `plugin-pane:<id>`（host 单例，同 id 至多一个 pane）。声明后活动栏「更多」菜单自动出现入口，点击在工作区打开该 pane（已存在则复用激活，否则在当前区域承载或分割出新 pane）；也可调用 `window.__jarvisOpenPane('plugin-pane:<id>')` 主动打开。若该 pane 只由插件自己的入口（如侧边栏点击）打开、不希望活动栏多一个图标，可声明 `activity_bar: false`：只注册 pane、不生成活动栏图标 |
 | `context_menu_items` | 目录树右键菜单 | 在目录树右键菜单新增动作条目，点击后调用插件私有功能（`plugin/api.py` 的 `PUBLIC_FUNCTIONS` 白名单函数） |

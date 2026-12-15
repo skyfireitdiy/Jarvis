@@ -903,9 +903,23 @@ class NodeConnectionManager:
                 if action == "serve_frontend":
                     name = str(payload.get("name") or "")
                     rel_path = str(payload.get("path") or "")
-                    content, content_type = self._read_plugin_frontend_file(
-                        name, rel_path
-                    )
+                    try:
+                        content, content_type = self._read_plugin_frontend_file(
+                            name, rel_path
+                        )
+                    except (FileNotFoundError, ValueError) as exc:
+                        return build_node_message(
+                            PLUGIN_MANAGE_RESPONSE,
+                            {
+                                "success": False,
+                                "action": action,
+                                "error": {
+                                    "code": "FRONTEND_NOT_FOUND",
+                                    "message": str(exc),
+                                },
+                            },
+                            request_id=request_id,
+                        )
                     return build_node_message(
                         PLUGIN_MANAGE_RESPONSE,
                         {
@@ -1057,6 +1071,9 @@ class NodeConnectionManager:
 
         返回 (文件内容, Content-Type)。rel_path 需为相对路径，且必须位于
         插件目录内（防目录穿越）。
+        仅允许读取插件 frontend/ 子目录下的文件，或插件根目录下的前端文件
+        （.js/.mjs/.css/.svg/.json/.html，兼容历史插件把前端文件放根目录的写法），
+        避免普通用户借前端资源接口读取 config.yaml、api.py 等插件内部文件。
         """
         from jarvis.jarvis_utils.config import get_data_dir
 
@@ -1077,11 +1094,24 @@ class NodeConnectionManager:
         target = None
         for plugin_dir in candidate_dirs:
             plugin_root = plugin_dir.resolve()
-            # rel_path 可相对插件目录，也可相对插件 frontend 子目录
-            for base in (plugin_root, plugin_root / "frontend"):
+            fe_root = (plugin_root / "frontend").resolve()
+            # 优先 frontend/ 子目录（entry 可写 frontend/xxx.js 或 xxx.js），
+            # 其次插件根目录（仅限前端扩展名）。
+            for base in (fe_root, plugin_root):
                 candidate = (base / safe_rel).resolve()
                 if not str(candidate).startswith(str(plugin_root)):
                     raise ValueError("invalid frontend path")
+                if base == plugin_root and candidate.parent != plugin_root:
+                    continue
+                if base == plugin_root and candidate.suffix not in (
+                    ".js",
+                    ".mjs",
+                    ".css",
+                    ".svg",
+                    ".json",
+                    ".html",
+                ):
+                    continue
                 if candidate.is_file():
                     target = candidate
                     break

@@ -662,24 +662,51 @@ def test_admin_can_access_plugin_apis(monkeypatch, isolated_data_dir):
 
 
 def test_non_admin_user_denied_plugin_apis(monkeypatch, isolated_data_dir):
-    """非 admin 且无 admin:plugins 权限的用户访问插件管理 API 应被拒。"""
+    """非 admin 且无 admin:plugins 权限的用户：可读插件列表/前端资源，管理操作被拒。"""
     monkeypatch.setenv("JARVIS_ADMIN_PASSWORD", "AdminStrongPass1!")
 
     def setup(um, pm):
         um.create_user("noperm", "NoPermPass1!")
 
     client, _, _ = _make_plugin_client(isolated_data_dir, setup)
+    plugins_dir = Path(isolated_data_dir) / "plugins"
+    _make_plugin(plugins_dir / "fe-plugin", "fe-plugin")
     headers = _login_user(client, "noperm", "NoPermPass1!")
 
+    # 读路径：登录用户即可（活动栏插件图标需要普通用户也能加载）
     resp = client.get("/api/plugins", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["success"] is True
+
+    resp = client.get(
+        "/api/plugins/master/fe-plugin/frontend/admin.js", headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["content"] == "window.__pluginTest__ = true;"
+
+    # 节点级读路径同样放行
+    resp = client.get("/api/node/master/plugins", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["success"] is True
+
+    # 管理操作仍需 admin:plugins
+    resp = client.post("/api/plugins/fe-plugin/uninstall", json={}, headers=headers)
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["success"] is False
     assert body["error"]["code"] == "PERMISSION_DENIED"
     assert "admin:plugins" in body["error"]["message"]
 
-    # 节点级路径同样被拒（HTTP 403，body 为错误信息）
-    resp = client.get("/api/node/master/plugins", headers=headers)
+    resp = client.post("/api/plugins/fe-plugin/disable", json={}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["success"] is False
+    assert body["error"]["code"] == "PERMISSION_DENIED"
+
+    # 节点代理路径的管理操作同样被 master 拒绝（HTTP 403）
+    resp = client.post(
+        "/api/node/master/plugins/fe-plugin/uninstall", json={}, headers=headers
+    )
     assert resp.status_code == 403, resp.text
     assert "Permission denied: admin:plugins" in resp.text
 
@@ -712,7 +739,7 @@ def _register_online_node(client, node_id="worker-test"):
 
 
 def test_cross_node_plugin_denied_for_non_admin(monkeypatch, isolated_data_dir):
-    """非 admin 用户跨节点访问子节点插件管理应被 master 拒绝（403）。"""
+    """非 admin 用户跨节点：可读子节点插件列表，管理操作被 master 拒绝（403）。"""
     monkeypatch.setenv("JARVIS_ADMIN_PASSWORD", "AdminStrongPass1!")
 
     def setup(um, pm):
@@ -728,10 +755,39 @@ def test_cross_node_plugin_denied_for_non_admin(monkeypatch, isolated_data_dir):
     _register_online_node(client)
     headers = _login_user(client, "noperm", "NoPermPass1!")
 
-    # 非 admin 用户访问子节点插件列表应被拒（不触发转发）
-    resp = client.get("/api/node/worker-test/plugins", headers=headers)
+    # 读路径（插件列表）放行并转发到子节点
+    fake_payload = {
+        "success": True,
+        "payload": {
+            "body": json.dumps(
+                {"success": True, "data": {"node_id": "worker-test", "plugins": []}}
+            ),
+            "status_code": 200,
+        },
+    }
+    with patch.object(
+        client.app.state.node_connection_manager,
+        "send_request_to_node",
+        new_callable=AsyncMock,
+        return_value=fake_payload,
+    ) as mock_send:
+        resp = client.get("/api/node/worker-test/plugins", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["success"] is True
+    assert mock_send.await_count == 1
+
+    # 管理操作（卸载）仍被 master 拒绝（不触发转发）
+    with patch.object(
+        client.app.state.node_connection_manager,
+        "send_request_to_node",
+        new_callable=AsyncMock,
+    ) as mock_send:
+        resp = client.post(
+            "/api/node/worker-test/plugins/fe-plugin/uninstall", json={}, headers=headers
+        )
     assert resp.status_code == 403, resp.text
     assert "Permission denied: admin:plugins" in resp.text
+    assert mock_send.await_count == 0
 
 
 def test_cross_node_plugin_allowed_for_admin(monkeypatch, isolated_data_dir):
@@ -1028,3 +1084,41 @@ def test_install_plugin_failure_does_not_remove_existing_plugin(
     # 已存在的旧插件目录必须保留（未被误删）
     assert existing.exists()
     assert sentinel.exists()
+
+
+def test_serve_plugin_frontend_rejects_plugin_root_files(client, isolated_data_dir):
+    """serve_frontend 只允许读取 frontend/ 目录（或插件根目录的前端文件），
+    不允许读取 config.yaml 等插件内部文件。"""
+    plugins_dir = Path(isolated_data_dir) / "plugins"
+    plugin_dir = _make_plugin(plugins_dir / "fe-plugin", "fe-plugin")
+    # config.yaml 位于插件根目录，但不是前端资源，应被拒绝
+    resp = client.get(
+        "/api/plugins/master/fe-plugin/frontend/config.yaml",
+        headers=_auth_headers(),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is False
+    assert body["error"]["code"] == "FRONTEND_NOT_FOUND"
+
+    # 路径穿越同样被拒绝（路由层归一化后 404，或文件层拒绝）
+    resp = client.get(
+        "/api/plugins/master/fe-plugin/frontend/../config.yaml",
+        headers=_auth_headers(),
+    )
+    assert resp.status_code in (200, 404)
+    if resp.status_code == 200:
+        assert resp.json()["success"] is False
+
+    # frontend/ 子目录下的文件可读
+    fe_dir = plugin_dir / "frontend"
+    fe_dir.mkdir(exist_ok=True)
+    (fe_dir / "view.js").write_text("export default {};", encoding="utf-8")
+    resp = client.get(
+        "/api/plugins/master/fe-plugin/frontend/view.js",
+        headers=_auth_headers(),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is True
+    assert body["data"]["content"] == "export default {};"

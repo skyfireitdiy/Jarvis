@@ -6291,6 +6291,7 @@ def create_app(
                     or _proxy_path == "plugins/install"
                     or _proxy_path.startswith("plugins/")
                 )
+                and not _is_plugin_read_path(request.method, _proxy_path)
                 and _proxy_user_id
                 and _proxy_user_id != "system"
                 and permission_manager
@@ -9876,9 +9877,21 @@ def create_app(
                 if action == "serve_frontend":
                     name = str(payload.get("name") or "")
                     rel_path = str(payload.get("path") or "")
-                    content, content_type = (
-                        NodeConnectionManager._read_plugin_frontend_file(name, rel_path)
-                    )
+                    try:
+                        content, content_type = (
+                            NodeConnectionManager._read_plugin_frontend_file(
+                                name, rel_path
+                            )
+                        )
+                    except (FileNotFoundError, ValueError) as exc:
+                        return {
+                            "success": False,
+                            "action": action,
+                            "error": {
+                                "code": "FRONTEND_NOT_FOUND",
+                                "message": str(exc),
+                            },
+                        }
                     return {
                         "success": True,
                         "action": action,
@@ -10288,17 +10301,13 @@ def create_app(
 
     @app.get("/api/plugins", dependencies=[Depends(verify_token)])
     async def list_plugins(request: Request, node_id: str = "master") -> Dict[str, Any]:
-        """列出指定节点已安装的插件（需要 admin:plugins 权限）。"""
+        """列出指定节点已安装的插件（登录用户即可）。
+
+        插件清单同时承载前端扩展声明（frontend.sidebar_views 等），活动栏图标
+        需要普通登录用户也能读取；管理类操作（install/uninstall/upgrade/...）
+        仍由各自端点校验 admin:plugins。
+        """
         try:
-            user_info = getattr(request.state, "user_info", None)
-            if node_config.is_master and _check_permission(user_info, "admin:plugins"):
-                return {
-                    "success": False,
-                    "error": {
-                        "code": "PERMISSION_DENIED",
-                        "message": "Permission denied: admin:plugins",
-                    },
-                }
             result = await _run_plugin_manage(node_id, "list", {})
             if result.get("success"):
                 return {
@@ -10596,17 +10605,12 @@ def create_app(
     async def serve_plugin_frontend(
         node_id: str, name: str, path: str, request: Request
     ) -> Dict[str, Any]:
-        """读取指定节点插件的前端资源文件（需要 admin:plugins 权限）。"""
+        """读取指定节点插件的前端资源文件（登录用户即可）。
+
+        插件前端 JS/SVG 由活动栏图标等普通用户界面动态加载，因此不做
+        admin:plugins 校验；路径穿越由 _read_plugin_frontend_file 拦截。
+        """
         try:
-            user_info = getattr(request.state, "user_info", None)
-            if node_config.is_master and _check_permission(user_info, "admin:plugins"):
-                return {
-                    "success": False,
-                    "error": {
-                        "code": "PERMISSION_DENIED",
-                        "message": "Permission denied: admin:plugins",
-                    },
-                }
             result = await _run_plugin_manage(
                 node_id, "serve_frontend", {"name": name, "path": path}
             )
@@ -12597,6 +12601,50 @@ def create_app(
                         "output": captured,
                     },
                 }
+            if (
+                method == "GET"
+                and normalized_path.startswith("/plugins/")
+                and normalized_path.endswith("/frontend")
+            ):
+                # 兜底：/plugins/{node_id}/{name}/frontend（无具体文件路径）
+                return {
+                    "success": False,
+                    "error": {
+                        "code": "INVALID_REQUEST",
+                        "message": "frontend file path is required",
+                    },
+                }
+            if method == "GET" and "/frontend/" in normalized_path:
+                # 插件前端资源：/plugins/{node_id}/{name}/frontend/{path}
+                # 节点 HTTP 代理路径 /api/node/{node_id}/plugins/{node_id}/{name}/frontend/{path}
+                # 经此分发读取（登录用户即可，权限已在 master 代理层放行）。
+                _fe_rest = normalized_path[len("/plugins/") :]
+                _fe_parts = _fe_rest.split("/frontend/", 1)
+                _fe_name = _fe_parts[0].strip("/").split("/")[-1]
+                _fe_path = _fe_parts[1] if len(_fe_parts) > 1 else ""
+                try:
+                    content, content_type = (
+                        NodeConnectionManager._read_plugin_frontend_file(
+                            _fe_name, _fe_path
+                        )
+                    )
+                except (FileNotFoundError, ValueError) as exc:
+                    return {
+                        "success": False,
+                        "error": {
+                            "code": "FRONTEND_NOT_FOUND",
+                            "message": str(exc),
+                        },
+                    }
+                return {
+                    "success": True,
+                    "data": {
+                        "node_id": local_node_id,
+                        "name": _fe_name,
+                        "content": content,
+                        "content_type": content_type,
+                    },
+                }
             if method == "POST" and normalized_path == "/plugins/check-update":
                 # 手动触发插件更新检测，刷新 plugin_updates.json 缓存，
                 # 使前端 hasUpdate 状态立即更新（无需等定时任务每小时刷新）。
@@ -12704,6 +12752,28 @@ def create_app(
             }
         finally:
             PrettyOutput.remove_sink(sink)
+
+    def _is_plugin_read_path(method: str, path: str) -> bool:
+        """判断插件管理路径是否为「登录用户即可读」的只读路径。
+
+        - GET /plugins：插件清单（含前端扩展声明，活动栏图标需要）
+        - GET /plugins/{node}/{name}/frontend/{path}：插件前端资源（JS/SVG）
+        其余（install/uninstall/upgrade/disable/enable/check-update）仍需 admin:plugins。
+        """
+        normalized_method = str(method or "GET").upper()
+        normalized_path = "/" + str(path or "").lstrip("/")
+        if normalized_method != "GET":
+            return False
+        if normalized_path == "/plugins":
+            return True
+        if not normalized_path.startswith("/plugins/"):
+            return False
+        # 仅精确匹配 /plugins/{node}/{name}/frontend/{path}（4 段起），
+        # 避免 /plugins/orchestrations 等其它插件子路径被误判为只读。
+        parts = [p for p in normalized_path.split("/") if p]
+        if len(parts) >= 5 and parts[0] == "plugins" and parts[3] == "frontend":
+            return True
+        return False
 
     def _check_permission(
         user_info: Optional[Dict[str, Any]], permission: str
@@ -12921,8 +12991,13 @@ def create_app(
             or normalized_path == "/plugins/install"
             or normalized_path.startswith("/plugins/")
         ):
-            # 插件管理：master 统一把关 admin:plugins 权限，子节点信任 master 判定
-            if node_config.is_master:
+            # 插件管理：读操作（GET /plugins 列表、GET /plugins/.../frontend/... 前端资源）
+            # 登录用户即可（活动栏插件图标需要普通用户也能加载）；其余管理操作
+            # （install/uninstall/upgrade/disable/enable/check-update）仍由 master
+            # 统一把关 admin:plugins，子节点信任 master 判定。
+            if node_config.is_master and not _is_plugin_read_path(
+                normalized_method, normalized_path
+            ):
                 _plugin_perm_resp = _check_permission(
                     _mock_req.state.user_info, "admin:plugins"
                 )

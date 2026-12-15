@@ -863,3 +863,45 @@ class TestEndToEndRoleToWorkflow:
         tool = PipelineRunnerTool()
         kwargs = tool._build_create_agent_kwargs(agents["review__reviewer"])
         assert kwargs == {"additional_args": {"role": "reviewer"}}
+
+
+# ---------------------------------------------------------------------------
+# 前端扩展声明：活动栏侧边栏视图（sidebar_views），普通用户可用
+# ---------------------------------------------------------------------------
+class TestFrontendExtension:
+    def _load_config(self):
+        import yaml
+
+        return yaml.safe_load((_PLUGIN_DIR / "config.yaml").read_text(encoding="utf-8"))
+
+    def test_config_declares_sidebar_view_not_admin_tab(self):
+        cfg = self._load_config()
+        frontend = cfg.get("frontend") or {}
+        assert "admin_tabs" not in frontend
+        views = frontend.get("sidebar_views") or []
+        assert len(views) == 1
+        view = views[0]
+        assert view["id"] == "role-studio"
+        assert view["title"] == "角色工坊"
+        assert view["entry"] == "sidebar_view.js"
+        assert view["icon"] == "frontend/icon.svg"
+
+    def test_frontend_entry_and_icon_exist(self):
+        cfg = self._load_config()
+        view = cfg["frontend"]["sidebar_views"][0]
+        fe_dir = _PLUGIN_DIR / "frontend"
+        assert (fe_dir / view["entry"]).is_file()
+        assert (fe_dir / view["entry"]).read_text(encoding="utf-8").strip()
+        icon_rel = view["icon"]
+        icon_path = _PLUGIN_DIR / icon_rel
+        assert icon_path.is_file()
+        assert "<svg" in icon_path.read_text(encoding="utf-8")
+
+    def test_plugin_list_exposes_sidebar_views(self):
+        from jarvis.jarvis_agent.utils import list_plugins_info
+
+        plugins = {p.get("id") or p.get("name"): p for p in list_plugins_info()}
+        info = plugins.get("role-studio")
+        assert info is not None
+        views = info["frontend"]["sidebar_views"]
+        assert views[0]["entry"] == "sidebar_view.js"

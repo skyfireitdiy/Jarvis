@@ -13,12 +13,14 @@ builtin: true
 # --- 扩展点 ---
 rules_load_dirs:
   - "{{plugin_dir}}/rules"
-# --- 前端扩展：管理页 Tab（角色管理 + 可视化工作流编排）---
+# --- 前端扩展：活动栏侧边栏视图（角色管理 + 可视化工作流编排）---
+# 普通登录用户即可使用（活动栏图标不做 admin 权限限制），不再放管理页 Tab。
 frontend:
-  admin_tabs:
-    - id: role-studio-admin
+  sidebar_views:
+    - id: role-studio
       title: "角色工坊"
-      entry: admin_tab.js
+      entry: sidebar_view.js
+      icon: frontend/icon.svg
 # --- 自定义能力清单（前端展示用）---
 capabilities:
   - name: "角色管理（增删改查）"
