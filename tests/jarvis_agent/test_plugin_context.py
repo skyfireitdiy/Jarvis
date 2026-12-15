@@ -81,12 +81,31 @@ def test_builtin_set_get_delete_list():
     assert reg.list_keys("demo") == ["b"]
 
 
-def test_builtin_persists_to_data_dir(tmp_path):
+def test_builtin_persists_to_single_data_file(tmp_path):
     reg = PluginContextRegistry.instance()
     reg.set("demo", "k", "v")
-    data_file = tmp_path / "plugin_context" / "demo" / "data.json"
+    data_file = tmp_path / "plugin_context" / "data.json"
     assert data_file.exists()
-    assert json.loads(data_file.read_text(encoding="utf-8")) == {"k": "v"}
+    assert json.loads(data_file.read_text(encoding="utf-8")) == {
+        "demo": {"k": "v"}
+    }
+
+
+def test_multiple_plugins_share_one_data_file(tmp_path):
+    reg = PluginContextRegistry.instance()
+    reg.set("plugin_a", "k", "a-value")
+    reg.set("plugin_b", "k", "b-value")
+    data_file = tmp_path / "plugin_context" / "data.json"
+    assert json.loads(data_file.read_text(encoding="utf-8")) == {
+        "plugin_a": {"k": "a-value"},
+        "plugin_b": {"k": "b-value"},
+    }
+    # 写一个插件不影响另一个插件的数据
+    reg.set("plugin_a", "k2", 2)
+    assert reg.get("plugin_b", "k") == "b-value"
+    assert json.loads(data_file.read_text(encoding="utf-8"))["plugin_b"] == {
+        "k": "b-value"
+    }
 
 
 def test_namespace_isolation_between_plugins():
