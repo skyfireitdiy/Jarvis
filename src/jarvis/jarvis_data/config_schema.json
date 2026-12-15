@@ -239,6 +239,30 @@
       },
       "default": []
     },
+    "rule_selectors": {
+      "type": "array",
+      "description": "插件规则选择扩展点：插件声明的规则选择器实现目录（目录内 .py 导出 select(task_description, ctx) / filter_rules(task_description, rule_names, ctx) 函数），可过滤候选规则、改写选择结果或替换内置选择方法，安装后自动注册到 RuleSelectorRegistry",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "tool_filters": {
+      "type": "array",
+      "description": "插件工具过滤扩展点：插件声明的工具过滤器实现目录（目录内 .py 导出 filter_tools(task, tools, ctx) 函数），按策略过滤可用工具（必选工具始终保留），安装后自动注册到 ToolFilterRegistry",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "task_analysis_hooks": {
+      "type": "array",
+      "description": "插件任务分析钩子扩展点：插件声明的任务分析钩子实现目录（目录内 .py 导出 before_analysis(ctx) 函数，返回 skip/prompt/append），在任务分析前跳过分析或替换/追加分析提示词，安装后自动注册到 TaskAnalysisHookRegistry",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
     "audit": {
       "type": "object",
       "description": "插件审计事件扩展点：event_types 为插件自定义审计事件类型列表；sinks 为插件声明的审计 sink 实现目录（目录内 .py 导出 audit_sink(event_type, data) 函数），安装后自动注册到 AuditSinkRegistry",
