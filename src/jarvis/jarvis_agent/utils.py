@@ -1833,6 +1833,32 @@ def install_plugin(
             PrettyOutput.auto_print(
                 f"⚠ 重载插件会话存储后端失败（不影响主流程）: {e}"
             )
+        # 免重启重载插件规则选择器（rule_selectors 扩展点）。
+        try:
+            from jarvis.jarvis_agent.rule_selectors import RuleSelectorRegistry
+            RuleSelectorRegistry.instance().reload_plugin_selectors()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件规则选择器失败（不影响主流程）: {e}"
+            )
+        # 免重启重载插件工具过滤器（tool_filters 扩展点）。
+        try:
+            from jarvis.jarvis_agent.tool_filters import ToolFilterRegistry
+            ToolFilterRegistry.instance().reload_plugin_filters()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件工具过滤器失败（不影响主流程）: {e}"
+            )
+        # 免重启重载插件任务分析钩子（task_analysis_hooks 扩展点）。
+        try:
+            from jarvis.jarvis_agent.task_analysis_hooks import (
+                TaskAnalysisHookRegistry,
+            )
+            TaskAnalysisHookRegistry.instance().reload_plugin_hooks()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件任务分析钩子失败（不影响主流程）: {e}"
+            )
 
         # 免重启重载插件审计扩展：使插件声明的审计事件类型与 sink 立即注册到
         # AuditSinkRegistry。失败仅警告，不阻断安装。
@@ -2769,6 +2795,64 @@ def _build_plugin_capabilities(config: dict, plugin_dir=None) -> List[dict]:
                 f"提供 {len(session_stores)} 个会话存储后端目录，"
                 f"接管会话持久化",
             )
+    # 规则选择器（rule_selectors 扩展点）：插件声明自定义规则选择/过滤策略
+    rule_selectors = config.get("rule_selectors")
+    if isinstance(rule_selectors, list):
+        selector_files = _collect_plugin_files(rule_selectors, plugin_dir, (".py",))
+        if selector_files:
+            for selector_file in selector_files:
+                if selector_file.name == "__init__.py":
+                    continue
+                _append(
+                    "rule_selectors",
+                    f"规则选择器：{selector_file.stem}",
+                    f"选择器模块 {selector_file.name}，过滤/修改/替换规则选择结果",
+                )
+        else:
+            _append(
+                "rule_selectors",
+                "规则选择器",
+                f"提供 {len(rule_selectors)} 个规则选择器目录，干预规则自动选择",
+            )
+    # 工具过滤器（tool_filters 扩展点）：插件按策略过滤工具
+    tool_filters = config.get("tool_filters")
+    if isinstance(tool_filters, list):
+        filter_files = _collect_plugin_files(tool_filters, plugin_dir, (".py",))
+        if filter_files:
+            for filter_file in filter_files:
+                if filter_file.name == "__init__.py":
+                    continue
+                _append(
+                    "tool_filters",
+                    f"工具过滤器：{filter_file.stem}",
+                    f"过滤器模块 {filter_file.name}，按策略过滤可用工具",
+                )
+        else:
+            _append(
+                "tool_filters",
+                "工具过滤器",
+                f"提供 {len(tool_filters)} 个工具过滤器目录，按策略过滤工具",
+            )
+    # 任务分析钩子（task_analysis_hooks 扩展点）：插件可跳过分析或改提示词
+    task_analysis_hooks = config.get("task_analysis_hooks")
+    if isinstance(task_analysis_hooks, list):
+        hook_files = _collect_plugin_files(task_analysis_hooks, plugin_dir, (".py",))
+        if hook_files:
+            for hook_file in hook_files:
+                if hook_file.name == "__init__.py":
+                    continue
+                _append(
+                    "task_analysis_hooks",
+                    f"任务分析钩子：{hook_file.stem}",
+                    f"钩子模块 {hook_file.name}，可跳过任务分析或修改分析提示词",
+                )
+        else:
+            _append(
+                "task_analysis_hooks",
+                "任务分析钩子",
+                f"提供 {len(task_analysis_hooks)} 个任务分析钩子目录，"
+                f"干预任务分析流程",
+            )
     # 插件作者声明的自定义能力（事件钩子、@内置命令等）
     custom = config.get("capabilities")
     if isinstance(custom, list):
@@ -3183,6 +3267,32 @@ def uninstall_plugin(plugin_id: str) -> bool:
             PrettyOutput.auto_print(
                 f"⚠ 重载插件会话存储后端失败（不影响主流程）: {e}"
             )
+        # 免重启重载插件规则选择器（rule_selectors 扩展点）。
+        try:
+            from jarvis.jarvis_agent.rule_selectors import RuleSelectorRegistry
+            RuleSelectorRegistry.instance().reload_plugin_selectors()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件规则选择器失败（不影响主流程）: {e}"
+            )
+        # 免重启重载插件工具过滤器（tool_filters 扩展点）。
+        try:
+            from jarvis.jarvis_agent.tool_filters import ToolFilterRegistry
+            ToolFilterRegistry.instance().reload_plugin_filters()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件工具过滤器失败（不影响主流程）: {e}"
+            )
+        # 免重启重载插件任务分析钩子（task_analysis_hooks 扩展点）。
+        try:
+            from jarvis.jarvis_agent.task_analysis_hooks import (
+                TaskAnalysisHookRegistry,
+            )
+            TaskAnalysisHookRegistry.instance().reload_plugin_hooks()
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 重载插件任务分析钩子失败（不影响主流程）: {e}"
+            )
 
         # 免重启重载插件审计扩展：使卸载插件的审计事件类型与 sink 从
         # AuditSinkRegistry 移除。失败仅警告，不阻断卸载。
@@ -3445,6 +3555,32 @@ def _reload_plugin_runtime() -> None:
     except Exception as e:
         PrettyOutput.auto_print(
             f"⚠ 重载插件会话存储后端失败（不影响主流程）: {e}"
+        )
+    # 免重启重载插件规则选择器（rule_selectors 扩展点）。
+    try:
+        from jarvis.jarvis_agent.rule_selectors import RuleSelectorRegistry
+        RuleSelectorRegistry.instance().reload_plugin_selectors()
+    except Exception as e:
+        PrettyOutput.auto_print(
+            f"⚠ 重载插件规则选择器失败（不影响主流程）: {e}"
+        )
+    # 免重启重载插件工具过滤器（tool_filters 扩展点）。
+    try:
+        from jarvis.jarvis_agent.tool_filters import ToolFilterRegistry
+        ToolFilterRegistry.instance().reload_plugin_filters()
+    except Exception as e:
+        PrettyOutput.auto_print(
+            f"⚠ 重载插件工具过滤器失败（不影响主流程）: {e}"
+        )
+    # 免重启重载插件任务分析钩子（task_analysis_hooks 扩展点）。
+    try:
+        from jarvis.jarvis_agent.task_analysis_hooks import (
+            TaskAnalysisHookRegistry,
+        )
+        TaskAnalysisHookRegistry.instance().reload_plugin_hooks()
+    except Exception as e:
+        PrettyOutput.auto_print(
+            f"⚠ 重载插件任务分析钩子失败（不影响主流程）: {e}"
         )
     try:
         from jarvis.jarvis_audit.audit_plugins import AuditSinkRegistry

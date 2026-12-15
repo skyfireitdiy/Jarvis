@@ -823,6 +823,41 @@ def _do_load_plugin_manually(plugin_name: str, agent: Any) -> Tuple[bool, str]:
             PrettyOutput.auto_print(
                 f"⚠ 加载插件 {plugin_name} 会话存储后端扩展失败: {e}"
             )
+    # 2.12) 规则选择器扩展点（rule_selectors，接口版本 1.9）：
+    if hooks.get("rule_selectors"):
+        try:
+            from jarvis.jarvis_agent.rule_selectors import RuleSelectorRegistry
+
+            RuleSelectorRegistry.instance().reload_plugin_selectors()
+            loaded_parts.append("rule_selectors")
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 加载插件 {plugin_name} 规则选择器扩展失败: {e}"
+            )
+    # 2.13) 工具过滤器扩展点（tool_filters，接口版本 1.9）：
+    if hooks.get("tool_filters"):
+        try:
+            from jarvis.jarvis_agent.tool_filters import ToolFilterRegistry
+
+            ToolFilterRegistry.instance().reload_plugin_filters()
+            loaded_parts.append("tool_filters")
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 加载插件 {plugin_name} 工具过滤器扩展失败: {e}"
+            )
+    # 2.14) 任务分析钩子扩展点（task_analysis_hooks，接口版本 1.9）：
+    if hooks.get("task_analysis_hooks"):
+        try:
+            from jarvis.jarvis_agent.task_analysis_hooks import (
+                TaskAnalysisHookRegistry,
+            )
+
+            TaskAnalysisHookRegistry.instance().reload_plugin_hooks()
+            loaded_parts.append("task_analysis_hooks")
+        except Exception as e:
+            PrettyOutput.auto_print(
+                f"⚠ 加载插件 {plugin_name} 任务分析钩子扩展失败: {e}"
+            )
     # 3) 规则：把插件的规则目录追加到 rules_manager，供 '<rule:xxx>' 按名加载
     rules_dirs = hooks.get("rules_load_dirs")
     if rules_dirs:
@@ -860,7 +895,7 @@ def _do_load_plugin_manually(plugin_name: str, agent: Any) -> Tuple[bool, str]:
         try:
             from jarvis.jarvis_platform.registry import PlatformRegistry
 
-            PlatformRegistry.instance().load_plugin_platforms()
+            PlatformRegistry.get_global_platform_registry().reload_plugin_platforms()
             loaded_parts.append("platforms")
         except Exception as e:
             PrettyOutput.auto_print(f"⚠ 加载插件 {plugin_name} 平台扩展失败: {e}")

@@ -54,6 +54,12 @@ tool_load_dirs:
 #   - "{% raw %}{{plugin_dir}}{% endraw %}/policies"
 # session_stores: # 可选：会话存储后端目录（见「扩展点开发规范 15」）
 #   - "{% raw %}{{plugin_dir}}{% endraw %}/session_stores"
+# rule_selectors: # 可选：规则选择器目录（见「扩展点开发规范 16」）
+#   - "{% raw %}{{plugin_dir}}{% endraw %}/selectors"
+# tool_filters: # 可选：工具过滤器目录（见「扩展点开发规范 17」）
+#   - "{% raw %}{{plugin_dir}}{% endraw %}/filters"
+# task_analysis_hooks: # 可选：任务分析钩子目录（见「扩展点开发规范 18」）
+#   - "{% raw %}{{plugin_dir}}{% endraw %}/hooks"
 # --- 编排流水线声明（配合 OrganizeAgents + --task-file 消费）---
 orchestration:
   - name: "my-pipeline"
@@ -555,6 +561,99 @@ def register_session_stores():
 **消费与重载**：网关启动时 `load_plugin_stores()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_stores()` 免重启生效（按后端来源插件精确撤销旧后端，含来源未知目录）。
 **撤销可逆**：`revoke_plugin` 返回 `session_stores` 撤销数量，只移除该插件的后端。
 
+### 16. 规则选择（rule_selectors/，可选，接口版本 1.9）
+插件可在 config.yaml 声明 `rule_selectors`，干预规则的**自动选择**：过滤候选规则、改写选择结果，或用自定义策略替换内置选择方法。安装后自动注册进 `RuleSelectorRegistry`，卸载后精确撤销。
+```yaml
+rule_selectors:
+  - "{% raw %}{{plugin_dir}}{% endraw %}/selectors"
+```
+**选择器文件约定**：目录内每个 `.py`（跳过 `__init__.py`）按以下两种形式之一注册：
+```python
+# 形式一：模块级 SELECTOR + 函数（select / filter_rules 均可选）
+SELECTOR = {
+    "id": "my_sel",            # 选择器 ID（缺省用文件名 stem）
+    "priority": 100,           # 优先级，小的先执行（缺省 100）
+    "description": "自定义规则选择",  # 可选
+}
+def select(task_description, ctx):
+    """返回规则名列表表示替换内置选择结果；None 表示不处理。"""
+    return ["builtin:my_rule.md"]  # 或 ["__NO_RULES_NEEDED__"] 表示任务无需规则
+def filter_rules(task_description, rule_names, ctx):
+    """对已选出的规则做过滤/修改；返回列表为新结果，None 表示不修改。"""
+    return [n for n in rule_names if n != "builtin:noise.md"]
+# 形式二：工厂函数（单文件注册多个选择器，handlers 含 select / filter_rules 键）
+def register_rule_selectors():
+    return [("my_sel", {"select": _select, "filter_rules": _filter}, 10, "多选择器")]
+```
+**执行语义**：
+- **未声明零开销**：无任何插件选择器时 `select_rule_by_task` / `match_task_cheap` 行为与引入前**逐字符一致**。
+- **`select` 链**：按 `priority` 升序（同优先级按 ID 升序）依次执行；第一个返回非 `None` 列表的选择器**替换**内置选择结果，后续选择器与内置 LLM 选择不再执行；全部返回 `None` 时走内置逻辑。
+- **`filter_rules` 链**：内置逻辑选出规则后按顺序过滤，返回 `None` 的选择器不修改列表，返回列表则作为新结果传给下一个。
+- **`__NO_RULES_NEEDED__` 标记**：`select` 返回 `["__NO_RULES_NEEDED__"]` 表示任务无需规则（`match_task_cheap` 转为空列表）。
+- **异常隔离**：选择器抛异常或返回非法类型（非 `list`/`str` 或元素非字符串）时仅告警跳过，不影响后续选择器与主流程。
+- **`ctx` 字段**：`{"task_description", "rules_manager"}`，`match_task_cheap` 链路额外带 `"mode": "cheap"`。
+**消费与重载**：网关启动时 `load_plugin_selectors()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_selectors()` 免重启生效。
+**撤销可逆**：`revoke_plugin` 返回 `rule_selectors` 撤销数量，只移除该插件的选择器。
+### 17. 工具过滤（tool_filters/，可选，接口版本 1.9）
+插件可在 config.yaml 声明 `tool_filters`，按策略**过滤可用工具**（例如按任务类型隐藏危险工具、按环境禁用某些工具）。安装后自动注册进 `ToolFilterRegistry`，卸载后精确撤销。
+```yaml
+tool_filters:
+  - "{% raw %}{{plugin_dir}}{% endraw %}/filters"
+```
+**过滤器文件约定**：目录内每个 `.py`（跳过 `__init__.py`）按以下两种形式之一注册：
+```python
+# 形式一：模块级 FILTER + filter_tools 函数
+FILTER = {
+    "id": "my_filter",         # 过滤器 ID（缺省用文件名 stem）
+    "priority": 100,           # 优先级，小的先执行（缺省 100）
+    "description": "按策略过滤工具",  # 可选
+}
+def filter_tools(task, tools, ctx):
+    """返回过滤后的工具名列表；None 表示不修改。"""
+    return [t for t in tools if t != "dangerous_tool"]
+# 形式二：工厂函数（单文件注册多个过滤器）
+def register_tool_filters():
+    return [("my_filter", _filter, 10, "多过滤器")]
+```
+**执行语义**：
+- **未声明零开销**：无任何插件过滤器时 `Agent._filter_tools_if_needed` 行为与引入前**逐字符一致**。
+- **链式过滤**：按 `priority` 升序（同优先级按 ID 升序）依次执行；每个过滤器返回列表则作为新工具名列表传给下一个，返回 `None` 则不修改；全部返回 `None` 时原样返回。
+- **必选工具始终保留**：`execute_script` 等 `_required_tools` 在过滤后仍会被补回，不会被插件过滤掉。
+- **空列表**：过滤器返回 `[]` 表示过滤掉全部可选工具（必选工具仍保留）。
+- **异常隔离**：过滤器抛异常或返回非法类型时仅告警跳过，不影响后续过滤器与主流程。
+- **`ctx` 字段**：`{"task", "agent", "tool_registry"}`。
+**消费与重载**：网关启动时 `load_plugin_filters()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_filters()` 免重启生效。
+**撤销可逆**：`revoke_plugin` 返回 `tool_filters` 撤销数量，只移除该插件的过滤器。
+### 18. 任务分析钩子（task_analysis_hooks/，可选，接口版本 1.9）
+插件可在 config.yaml 声明 `task_analysis_hooks`，在**任务分析（复盘）之前**介入：跳过分析，或替换/追加分析提示词。安装后自动注册进 `TaskAnalysisHookRegistry`，卸载后精确撤销。
+```yaml
+task_analysis_hooks:
+  - "{% raw %}{{plugin_dir}}{% endraw %}/hooks"
+```
+**钩子文件约定**：目录内每个 `.py`（跳过 `__init__.py`）按以下两种形式之一注册：
+```python
+# 形式一：模块级 HOOK + before_analysis 函数
+HOOK = {
+    "id": "my_hook",           # 钩子 ID（缺省用文件名 stem）
+    "priority": 100,           # 优先级，小的先执行（缺省 100）
+    "description": "跳过简单任务的分析",  # 可选
+}
+def before_analysis(ctx):
+    """返回 dict 干预分析流程；None 表示不干预。"""
+    return {"skip": True}      # 或 {"prompt": "..."} 替换 / {"append": "..."} 追加
+# 形式二：工厂函数（单文件注册多个钩子）
+def register_task_analysis_hooks():
+    return [("my_hook", _hook, 10, "多钩子")]
+```
+**执行语义**：
+- **未声明零开销**：无任何插件钩子时 `TaskAnalyzer.trigger_task_analysis` / `_prepare_analysis_prompt` 行为与引入前**逐字符一致**。
+- **`skip`**：任一钩子返回 `{"skip": True}` 时立即跳过分析（标记 `_analysis_done` 并返回，不再询问用户），后续钩子不再执行。
+- **`prompt`**：返回 `{"prompt": "..."}` 会**替换**分析提示词；多个钩子时后执行的覆盖先执行的。
+- **`append`**：返回 `{"append": "..."}` 会**追加**到提示词末尾；多个钩子的 `append` 按执行顺序以空行连接。
+- **异常隔离**：钩子抛异常或返回非法类型（非 `dict`）时仅告警跳过，不影响后续钩子与主流程。
+- **`ctx` 字段**：`{"agent", "auto_completed"}`。
+**消费与重载**：网关启动时 `load_plugin_hooks()` 并注册撤销器，插件安装/卸载/启用/禁用及 `<plugin:插件名>` 手动加载时 `reload_plugin_hooks()` 免重启生效。
+**撤销可逆**：`revoke_plugin` 返回 `task_analysis_hooks` 撤销数量，只移除该插件的钩子。
 ## 开发流程
 
 1. **生成脚手架**：`jarvis --new-plugin <name>`（可加 `--plugin-output-dir <dir>`），生成符合加载约定的完整骨架（config.yaml/README/rules/tools/agents/orchestration/frontend）。

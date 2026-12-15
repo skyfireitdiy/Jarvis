@@ -3066,6 +3066,57 @@ def create_app(
             function="_build_callback_from_metadata",
         )
         pass
+    # 加载插件声明的规则选择器（rule_selectors 扩展点，接口版本 1.9）。
+    try:
+        from jarvis.jarvis_agent.rule_selectors import RuleSelectorRegistry
+        from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+
+        rule_selector_registry = RuleSelectorRegistry.instance()
+        rule_selector_registry.load_plugin_selectors()
+        PluginRegistry.instance().set_rule_selector_revoker(
+            rule_selector_registry.unregister_selectors_by_plugin
+        )
+    except Exception as e:
+        save_exception(
+            e,
+            module="jarvis_web_gateway.app",
+            function="_build_callback_from_metadata",
+        )
+        pass
+    # 加载插件声明的工具过滤器（tool_filters 扩展点，接口版本 1.9）。
+    try:
+        from jarvis.jarvis_agent.tool_filters import ToolFilterRegistry
+        from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+
+        tool_filter_registry = ToolFilterRegistry.instance()
+        tool_filter_registry.load_plugin_filters()
+        PluginRegistry.instance().set_tool_filter_revoker(
+            tool_filter_registry.unregister_filters_by_plugin
+        )
+    except Exception as e:
+        save_exception(
+            e,
+            module="jarvis_web_gateway.app",
+            function="_build_callback_from_metadata",
+        )
+        pass
+    # 加载插件声明的任务分析钩子（task_analysis_hooks 扩展点，接口版本 1.9）。
+    try:
+        from jarvis.jarvis_agent.task_analysis_hooks import TaskAnalysisHookRegistry
+        from jarvis.jarvis_tools.plugin_registry import PluginRegistry
+
+        task_analysis_hook_registry = TaskAnalysisHookRegistry.instance()
+        task_analysis_hook_registry.load_plugin_hooks()
+        PluginRegistry.instance().set_task_analysis_hook_revoker(
+            task_analysis_hook_registry.unregister_hooks_by_plugin
+        )
+    except Exception as e:
+        save_exception(
+            e,
+            module="jarvis_web_gateway.app",
+            function="_build_callback_from_metadata",
+        )
+        pass
 
     # 插件扩展点声明表自检（Issue #384）：校验 EXTENSIONS 声明表与
     # PluginRegistry 的登记类别/撤销器标识是否一致。声明了 registry 却没有

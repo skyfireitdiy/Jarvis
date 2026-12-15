@@ -364,6 +364,34 @@ EXTENSIONS: Tuple[PluginExtension, ...] = (
         loader="SessionStoreRegistry",
         description="会话存储后端目录",
     ),
+    # ---------------- 目录类扩展点（1.9） ----------------
+    PluginExtension(
+        field="rule_selectors",
+        api_version="1.9",
+        kind="dir",
+        registry="rule_selectors",
+        revoker="rule_selector",
+        loader="RuleSelectorRegistry",
+        description="规则选择器目录（过滤/修改/替换规则选择结果）",
+    ),
+    PluginExtension(
+        field="tool_filters",
+        api_version="1.9",
+        kind="dir",
+        registry="tool_filters",
+        revoker="tool_filter",
+        loader="ToolFilterRegistry",
+        description="工具过滤器目录（按策略过滤工具）",
+    ),
+    PluginExtension(
+        field="task_analysis_hooks",
+        api_version="1.9",
+        kind="dir",
+        registry="task_analysis_hooks",
+        revoker="task_analysis_hook",
+        loader="TaskAnalysisHookRegistry",
+        description="任务分析钩子目录（跳过分析/修改分析提示词）",
+    ),
     # ---------------- 纯配置合并型字段（不登记、不撤销） ----------------
     PluginExtension(
         field="ENV",

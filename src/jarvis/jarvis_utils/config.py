@@ -1403,6 +1403,9 @@ def get_plugin_hook_dirs(plugin_name: str) -> Dict[str, Any]:
         "message_renderers",
         "approval_policies",
         "session_stores",
+        "rule_selectors",
+        "tool_filters",
+        "task_analysis_hooks",
     )
     for field in dir_fields:
         value = config.get(field)
@@ -2039,6 +2042,66 @@ def get_plugin_session_store_dirs() -> List[str]:
     return [
         os.path.expanduser(os.path.expandvars(str(p)))
         for p in GLOBAL_CONFIG_DATA.get("session_stores", [])
+        if p
+    ]
+
+
+def get_plugin_rule_selector_dirs() -> List[str]:
+    """获取插件声明的规则选择器目录（rule_selectors 扩展点）。
+
+    插件 config.yaml 通过 ``rule_selectors`` 字段声明自带的规则选择器目录
+    （目录内 .py 文件导出 ``SELECTOR`` 字典与 ``select`` / ``filter_rules``
+    函数，或 ``register_rule_selectors()`` 工厂，见
+    ``RuleSelectorRegistry.load_plugin_selectors``）：
+        rule_selectors:
+          - "{{plugin_dir}}/selectors"
+
+    返回:
+        List[str]: 插件规则选择器目录绝对路径列表（已展开 ~ 与环境变量）
+    """
+    return [
+        os.path.expanduser(os.path.expandvars(str(p)))
+        for p in GLOBAL_CONFIG_DATA.get("rule_selectors", [])
+        if p
+    ]
+
+
+def get_plugin_tool_filter_dirs() -> List[str]:
+    """获取插件声明的工具过滤器目录（tool_filters 扩展点）。
+
+    插件 config.yaml 通过 ``tool_filters`` 字段声明自带的工具过滤器目录
+    （目录内 .py 文件导出 ``FILTER`` 字典与 ``filter_tools`` 函数，或
+    ``register_tool_filters()`` 工厂，见
+    ``ToolFilterRegistry.load_plugin_filters``）：
+        tool_filters:
+          - "{{plugin_dir}}/filters"
+
+    返回:
+        List[str]: 插件工具过滤器目录绝对路径列表（已展开 ~ 与环境变量）
+    """
+    return [
+        os.path.expanduser(os.path.expandvars(str(p)))
+        for p in GLOBAL_CONFIG_DATA.get("tool_filters", [])
+        if p
+    ]
+
+
+def get_plugin_task_analysis_hook_dirs() -> List[str]:
+    """获取插件声明的任务分析钩子目录（task_analysis_hooks 扩展点）。
+
+    插件 config.yaml 通过 ``task_analysis_hooks`` 字段声明自带的任务分析
+    钩子目录（目录内 .py 文件导出 ``HOOK`` 字典与 ``before_analysis(ctx)``
+    函数，或 ``register_task_analysis_hooks()`` 工厂，见
+    ``TaskAnalysisHookRegistry.load_plugin_hooks``）：
+        task_analysis_hooks:
+          - "{{plugin_dir}}/analysis_hooks"
+
+    返回:
+        List[str]: 插件任务分析钩子目录绝对路径列表（已展开 ~ 与环境变量）
+    """
+    return [
+        os.path.expanduser(os.path.expandvars(str(p)))
+        for p in GLOBAL_CONFIG_DATA.get("task_analysis_hooks", [])
         if p
     ]
 

@@ -118,6 +118,16 @@ class TaskAnalyzer:
                 has_generate_new_tool=has_generate_new_tool,
             )
 
+        # 插件任务分析钩子（task_analysis_hooks 扩展点）：替换/追加分析提示词
+        hook_result = getattr(self, "_plugin_hook_result", None)
+        if hook_result:
+            if hook_result.get("prompt") is not None:
+                analysis_prompt = str(hook_result["prompt"])
+            if hook_result.get("append"):
+                analysis_prompt = join_prompts(
+                    [analysis_prompt, str(hook_result["append"])]
+                )
+
         # 全 str 输入，join_prompts 必然返回 str
         return join_prompts([analysis_prompt, satisfaction_feedback])  # ty: ignore[invalid-return-type]
 
@@ -280,6 +290,27 @@ class TaskAnalyzer:
                 e, module="jarvis_agent.task_analyzer", function="trigger_task_analysis"
             )
             pass
+
+        # 插件任务分析钩子（task_analysis_hooks 扩展点）：可跳过分析或改提示词
+        # 未注册任何钩子时零开销跳过，行为与引入前完全一致
+        self._plugin_hook_result: dict = {"skip": False, "prompt": None, "append": ""}
+        try:
+            from jarvis.jarvis_agent.task_analysis_hooks import (
+                TaskAnalysisHookRegistry,
+            )
+
+            hook_registry = TaskAnalysisHookRegistry.instance()
+            if hook_registry.has_hooks():
+                self._plugin_hook_result = hook_registry.before_analysis(
+                    {"agent": self.agent, "auto_completed": auto_completed}
+                )
+                if self._plugin_hook_result.get("skip"):
+                    self._analysis_done = True
+                    return
+        except Exception as e:
+            save_exception(
+                e, module="jarvis_agent.task_analyzer", function="trigger_task_analysis"
+            )
 
         # 任务完成后统一默认启用任务分析（默认True），不再区分场景
         if not self.agent.confirm_callback(

@@ -1380,6 +1380,16 @@ class RulesManager:
         # 自动选择上限：宁可让模型中途用 load_rule 补载，也不要一次注入太多规则体
         MAX_AUTO_RULES = 3
         try:
+            # 插件规则选择器（rule_selectors 扩展点）：无选择器时零开销直接跳过
+            from jarvis.jarvis_agent.rule_selectors import RuleSelectorRegistry
+
+            selector_registry = RuleSelectorRegistry.instance()
+            if selector_registry.has_selectors():
+                replaced = selector_registry.select(
+                    task_description, {"rules_manager": self}
+                )
+                if replaced is not None:
+                    return replaced
             # 获取所有可用规则
             all_rules_dict = self.get_all_available_rule_names()
             if not all_rules_dict:
@@ -1552,6 +1562,13 @@ class RulesManager:
                 filtered_rules = self._filter_rules_by_content(
                     task_description, rule_names
                 )
+                # 插件规则选择器（rule_selectors 扩展点）：对过滤结果做二次过滤/修改
+                if filtered_rules and selector_registry.has_selectors():
+                    filtered_rules = selector_registry.filter_rules(
+                        task_description,
+                        filtered_rules,
+                        {"rules_manager": self},
+                    )
                 if filtered_rules:
                     PrettyOutput.auto_print(
                         f"✅ 过滤后的规则: {', '.join(filtered_rules)}"
@@ -1695,6 +1712,21 @@ class RulesManager:
         只要判定可能与某规则相关即返回其名（供 Agent 强制载入），以对齐
         "≥1% 命中就载入"的语义。无 cheap 平台 / 判定失败 / 明显无关时返回空。
         """
+        # 插件规则选择器（rule_selectors 扩展点）：提供 select 的选择器可替换 cheap 判定
+        try:
+            from jarvis.jarvis_agent.rule_selectors import RuleSelectorRegistry
+
+            selector_registry = RuleSelectorRegistry.instance()
+            if selector_registry.has_selectors():
+                replaced = selector_registry.select(
+                    task_description, {"rules_manager": self, "mode": "cheap"}
+                )
+                if replaced is not None:
+                    if replaced == ["__NO_RULES_NEEDED__"]:
+                        return []
+                    return replaced[:max_rules]
+        except Exception:
+            pass
         try:
             registry = PlatformRegistry.get_global_platform_registry()
             cheap_model = registry.create_platform(platform_type="cheap")

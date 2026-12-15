@@ -2872,6 +2872,30 @@ class Agent:
         if not isinstance(tool_registry, ToolRegistry):
             return
 
+        # 插件工具过滤器（tool_filters 扩展点）：未注册过滤器时零开销跳过
+        try:
+            from jarvis.jarvis_agent.tool_filters import ToolFilterRegistry
+
+            filter_registry = ToolFilterRegistry.instance()
+            if filter_registry.has_filters():
+                current_names = list(tool_registry.tools.keys())
+                filtered_names = filter_registry.apply(
+                    task, current_names, {"agent": self, "tool_registry": tool_registry}
+                )
+                # 必选工具始终保留
+                for required in getattr(tool_registry, "_required_tools", []):
+                    if required in tool_registry.tools and required not in filtered_names:
+                        filtered_names.append(required)
+                if filtered_names != current_names:
+                    tool_registry.use_tools(filtered_names)
+                    self._setup_system_prompt()
+        except Exception as e:
+            save_exception(
+                e,
+                module="jarvis_agent.__init__",
+                function="_filter_tools_if_needed",
+            )
+
         all_tools = tool_registry.get_all_tools()
         threshold = get_tool_filter_threshold()
         if len(all_tools) <= threshold:

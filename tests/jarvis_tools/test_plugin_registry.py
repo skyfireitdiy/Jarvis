@@ -108,6 +108,9 @@ class TestPluginRegistry:
             "message_renderers": 0,
             "approval_policies": 0,
             "session_stores": 0,
+            "rule_selectors": 0,
+            "tool_filters": 0,
+            "task_analysis_hooks": 0,
         }
         assert not pr.has_plugin("p1")
 
@@ -198,6 +201,9 @@ class TestPluginRegistry:
             "message_renderers": 0,
             "approval_policies": 0,
             "session_stores": 0,
+            "rule_selectors": 0,
+            "tool_filters": 0,
+            "task_analysis_hooks": 0,
         }
         assert revoked["tools"] == ["p1"]
         assert revoked["rules"] == ["p1"]

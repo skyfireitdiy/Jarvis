@@ -179,6 +179,15 @@ tool_load_dirs:
 # --- 会话存储扩展点（可选，声明插件自带的会话存储后端目录，见「四.21 会话存储（session_stores/）」）---
 # session_stores:
 #   - "{{plugin_dir}}/session_stores"
+# --- 规则选择器扩展点（可选，声明插件自带的规则选择器目录，见「四.22 规则选择（rule_selectors/）」）---
+# rule_selectors:
+#   - "{{plugin_dir}}/selectors"
+# --- 工具过滤器扩展点（可选，声明插件自带的工具过滤器目录，见「四.23 工具过滤（tool_filters/）」）---
+# tool_filters:
+#   - "{{plugin_dir}}/filters"
+# --- 任务分析钩子扩展点（可选，声明插件自带的任务分析钩子目录，见「四.24 任务分析钩子（task_analysis_hooks/）」）---
+# task_analysis_hooks:
+#   - "{{plugin_dir}}/hooks"
 # --- 编排流水线声明 ---
 orchestration:
   - name: "my-pipeline"
@@ -235,7 +244,7 @@ orchestration:
 
 **要点：**
 
-- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）；`tool_result_renderers` 声明的工具结果渲染器目录会在插件安装后自动注册到 `ToolResultRendererRegistry`（见「四.16 工具结果渲染器」）；`prompt_segments` 声明的 prompt 片段目录会在插件安装后自动注册到 `PromptSegmentRegistry`（见「四.17 Prompt 片段」）；`context_compressors` 声明的上下文压缩策略目录会在插件安装后自动注册到 `ContextCompressorRegistry`（见「四.18 上下文压缩器」）；`message_renderers` 声明的消息渲染器目录会在插件安装后自动注册到 `MessageRendererRegistry`（见「四.19 消息渲染器」）；`approval_policies` 声明的工具审批策略目录会在插件安装后自动注册到 `ApprovalPolicyRegistry`（见「四.20 工具审批策略」）；`session_stores` 声明的会话存储后端目录会在插件安装后自动注册到 `SessionStoreRegistry`（见「四.21 会话存储」）。
+- 扩展点字段（`rules_load_dirs`/`tool_load_dirs`/`agent_definition_dirs`/`orchestration`/`roles_dirs`/`mcp`/`lsp`/`event_callbacks`/`platforms`/`timer_actions`/`audit`/`message_types`/`agent_types`/`gateway` 等）会被合并进全局配置供 getter 消费；其中 `mcp` 声明的 MCP server 列表会被合并进全局 `mcp` 配置，插件安装后自动注册为 MCP 工具，无需用户在全局 `~/.jarvis/config.yaml` 重复配置；`lsp` 声明的语言服务会按语言名深度合并进全局 `lsp.languages`，插件安装后自动生效，无需重启；`platforms` 声明的平台实现目录会在插件安装后自动注册到 `PlatformRegistry`（见「四.9 模型供应商」）；`timer_actions` 声明的定时动作实现目录会在插件安装后自动注册到 `TimerActionRegistry`（见「四.10 定时任务动作」）；`audit` 声明的自定义审计事件类型与审计 sink 目录会在插件安装后自动注册到 `AuditSinkRegistry`（见「四.11 审计扩展」）；`message_types` 声明的消息类型实现目录会在插件安装后自动注册到 `MessageTypeRegistry`（见「四.12 消息类型扩展」）；`agent_types` 声明的自定义 Agent 类型会在插件安装后自动注册到 `AgentTypeRegistry`（见「四.13 Agent 类型扩展」）；`gateway` 声明的网关路由/中间件会在插件安装后自动挂载到 `GatewayExtensionRegistry`（见「四.14 网关扩展」）；`tool_call_parsers` 声明的工具调用解析器目录会在插件安装后自动注册到 `ToolCallParserRegistry`（见「四.15 工具调用解析器」）；`tool_result_renderers` 声明的工具结果渲染器目录会在插件安装后自动注册到 `ToolResultRendererRegistry`（见「四.16 工具结果渲染器」）；`prompt_segments` 声明的 prompt 片段目录会在插件安装后自动注册到 `PromptSegmentRegistry`（见「四.17 Prompt 片段」）；`context_compressors` 声明的上下文压缩策略目录会在插件安装后自动注册到 `ContextCompressorRegistry`（见「四.18 上下文压缩器」）；`message_renderers` 声明的消息渲染器目录会在插件安装后自动注册到 `MessageRendererRegistry`（见「四.19 消息渲染器」）；`approval_policies` 声明的工具审批策略目录会在插件安装后自动注册到 `ApprovalPolicyRegistry`（见「四.20 工具审批策略」）；`session_stores` 声明的会话存储后端目录会在插件安装后自动注册到 `SessionStoreRegistry`（见「四.21 会话存储」）；`rule_selectors` 声明的规则选择器目录会在插件安装后自动注册到 `RuleSelectorRegistry`（见「四.22 规则选择」）；`tool_filters` 声明的工具过滤器目录会在插件安装后自动注册到 `ToolFilterRegistry`（见「四.23 工具过滤」）；`task_analysis_hooks` 声明的任务分析钩子目录会在插件安装后自动注册到 `TaskAnalysisHookRegistry`（见「四.24 任务分析钩子」）。
 
 - `{{plugin_dir}}` 是 jinja2 模板变量，运行时渲染为插件目录绝对路径（见 `render_plugin_config_template`），**勿**写死绝对路径。
 - 除扩展点字段外的其余字段（`name`/`description`/`version`/`builtin`/`license`/`dependencies`/`capabilities`/`frontend`/自定义业务字段）会被隔离到全局配置的 `plugin_configs.<plugin_name>`，**不污染全局配置顶层、多个插件同名私有字段互不覆盖**。插件可通过 `get_plugin_config(plugin_name)` 读取自己的私有配置。
@@ -1311,7 +1320,137 @@ def register_session_stores():
 **消费与重载**：网关启动时 `SessionStoreRegistry.instance().load_plugin_stores()` 加载插件后端并注册撤销器；插件安装/卸载/启用/禁用时 `reload_plugin_stores()` 免重启重载（按后端来源插件精确撤销旧后端，含来源未知的目录）；agent 会话内 `<plugin:插件名>` 手动加载同样生效。
 **卸载撤销**：插件卸载时，其注册的后端会从 `SessionStoreRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件的后端不受影响。
 
-### 22. secret-guard 内置插件（模型交互敏感信息脱敏）
+### 22. 规则选择（rule_selectors/，可选，接口版本 1.9）
+插件可在 `config.yaml` 声明 `rule_selectors`，干预规则的**自动选择**：过滤候选规则、改写选择结果，或用自定义策略替换内置选择方法。
+```yaml
+rule_selectors:
+  - "{{plugin_dir}}/selectors"
+```
+**为什么需要它**：规则自动选择此前完全由内置逻辑（`RulesManager.select_rule_by_task` / `match_task_cheap`）决定，插件不能屏蔽某些规则、不能改写结果，也不能替换整个选择方法。`rule_selectors` 让插件声明自己的选择器，**未声明任何选择器时行为与引入前完全一致**。
+`rule_selectors` 声明的是**目录列表**（路径用 `{{plugin_dir}}` 占位），目录内每个 `.py` 文件（跳过 `__init__.py`）按以下两种形式之一注册选择器：
+**形式一：模块级 `SELECTOR` + 函数**（单个选择器）
+```python
+# selectors/my_sel.py
+SELECTOR = {
+    "id": "my_sel",             # 选择器 ID（可选，缺省用文件名 stem）
+    "priority": 100,            # 优先级，小的先执行（缺省 100）
+    "description": "自定义规则选择",  # 可选
+}
+def select(task_description, ctx):
+    """返回规则名列表表示替换内置选择结果；返回 None 表示不处理。"""
+    return ["builtin:my_rule.md"]  # 或 ["__NO_RULES_NEEDED__"] 表示任务无需规则
+def filter_rules(task_description, rule_names, ctx):
+    """对已选出的规则列表做过滤/修改；返回列表为新结果，返回 None 表示不修改。"""
+    return [n for n in rule_names if n != "builtin:noise.md"]
+```
+`select` 与 `filter_rules` **均可选**，只实现需要的即可。
+**形式二：`register_rule_selectors()` 工厂**（返回 `(id, handlers[, priority[, description]]])` 列表，`handlers` 为含 `select` / `filter_rules` 键的字典，可一次注册多个选择器）
+```python
+# selectors/multi.py
+def register_rule_selectors():
+    return [
+        ("my_sel", {"select": _select, "filter_rules": _filter}, 10, "多选择器"),
+    ]
+```
+**执行语义**：
+- **未声明零开销**：无任何插件选择器时，`select_rule_by_task` / `match_task_cheap` 行为与引入前**逐字符一致**（直接跳过插件链路）。
+- **`select` 链**：按 `priority` 升序（同优先级按 ID 升序）依次执行；第一个返回非 `None` 列表的选择器**替换**内置选择结果，后续选择器与内置 LLM 选择不再执行；全部返回 `None` 时走内置逻辑。
+- **`filter_rules` 链**：内置逻辑选出规则后按顺序过滤，每个返回 `None` 的选择器不修改列表；返回列表则作为新结果传给下一个选择器。
+- **`__NO_RULES_NEEDED__` 标记**：`select` 返回 `["__NO_RULES_NEEDED__"]` 表示任务无需规则（`match_task_cheap` 转为空列表）。
+- **异常隔离**：选择器抛异常或返回非法类型（非 `list`/`str` 或元素非字符串）时仅告警跳过，不影响后续选择器与主流程。
+**`ctx` 字段**（函数的最后一个参数）：
+| 键 | 说明 |
+| --- | --- |
+| `task_description` | 任务描述 |
+| `rules_manager` | 当前 `RulesManager` 实例 |
+| `mode` | 仅 `match_task_cheap` 链路携带，值为 `"cheap"` |
+**消费与重载**：网关启动时 `RuleSelectorRegistry.instance().load_plugin_selectors()` 加载插件选择器并注册撤销器；插件安装/卸载/启用/禁用时 `reload_plugin_selectors()` 免重启重载；agent 会话内 `<plugin:插件名>` 手动加载同样生效。
+**卸载撤销**：插件卸载时，其注册的选择器会从 `RuleSelectorRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件的选择器不受影响。
+### 23. 工具过滤（tool_filters/，可选，接口版本 1.9）
+插件可在 `config.yaml` 声明 `tool_filters`，按策略**过滤可用工具**（例如按任务类型隐藏危险工具、按环境禁用某些工具）。
+```yaml
+tool_filters:
+  - "{{plugin_dir}}/filters"
+```
+**为什么需要它**：工具筛选此前只有内置的「数量超阈值时用大模型筛自定义工具」逻辑，插件无法按自己的策略裁剪工具集。`tool_filters` 让插件声明过滤器，**未声明任何过滤器时行为与引入前完全一致**。
+`tool_filters` 声明的是**目录列表**（路径用 `{{plugin_dir}}` 占位），目录内每个 `.py` 文件（跳过 `__init__.py`）按以下两种形式之一注册过滤器：
+**形式一：模块级 `FILTER` + `filter_tools` 函数**（单个过滤器）
+```python
+# filters/my_filter.py
+FILTER = {
+    "id": "my_filter",          # 过滤器 ID（可选，缺省用文件名 stem）
+    "priority": 100,            # 优先级，小的先执行（缺省 100）
+    "description": "按策略过滤工具",  # 可选
+}
+def filter_tools(task, tools, ctx):
+    """返回过滤后的工具名列表；返回 None 表示不修改。"""
+    return [t for t in tools if t != "dangerous_tool"]
+```
+**形式二：`register_tool_filters()` 工厂**（返回 `(id, filter_fn[, priority[, description]]])` 列表，可一次注册多个过滤器）
+```python
+# filters/multi.py
+def register_tool_filters():
+    return [("my_filter", _filter, 10, "多过滤器")]
+```
+**执行语义**：
+- **未声明零开销**：无任何插件过滤器时，`Agent._filter_tools_if_needed` 行为与引入前**逐字符一致**。
+- **链式过滤**：按 `priority` 升序（同优先级按 ID 升序）依次执行；每个过滤器返回列表则作为新工具名列表传给下一个，返回 `None` 则不修改；全部返回 `None` 时原样返回。
+- **必选工具始终保留**：`execute_script` 等 `_required_tools` 在过滤后仍会被补回，不会被插件过滤掉。
+- **空列表**：过滤器返回 `[]` 表示过滤掉全部可选工具（必选工具仍保留）。
+- **异常隔离**：过滤器抛异常或返回非法类型时仅告警跳过，不影响后续过滤器与主流程。
+**`ctx` 字段**（`filter_tools` 的最后一个参数）：
+| 键 | 说明 |
+| --- | --- |
+| `task` | 当前任务描述 |
+| `agent` | 当前 `Agent` 实例 |
+| `tool_registry` | 当前 `ToolRegistry` 实例 |
+**消费与重载**：网关启动时 `ToolFilterRegistry.instance().load_plugin_filters()` 加载插件过滤器并注册撤销器；插件安装/卸载/启用/禁用时 `reload_plugin_filters()` 免重启重载；agent 会话内 `<plugin:插件名>` 手动加载同样生效。
+**卸载撤销**：插件卸载时，其注册的过滤器会从 `ToolFilterRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件的过滤器不受影响。
+### 24. 任务分析钩子（task_analysis_hooks/，可选，接口版本 1.9）
+插件可在 `config.yaml` 声明 `task_analysis_hooks`，在**任务分析（复盘）之前**介入：跳过分析，或替换/追加分析提示词。
+```yaml
+task_analysis_hooks:
+  - "{{plugin_dir}}/hooks"
+```
+**为什么需要它**：任务分析流程此前无法被插件干预（不能按条件跳过，也不能定制复盘提示词）。`task_analysis_hooks` 让插件声明钩子，**未声明任何钩子时行为与引入前完全一致**。
+`task_analysis_hooks` 声明的是**目录列表**（路径用 `{{plugin_dir}}` 占位），目录内每个 `.py` 文件（跳过 `__init__.py`）按以下两种形式之一注册钩子：
+**形式一：模块级 `HOOK` + `before_analysis` 函数**（单个钩子）
+```python
+# hooks/my_hook.py
+HOOK = {
+    "id": "my_hook",            # 钩子 ID（可选，缺省用文件名 stem）
+    "priority": 100,            # 优先级，小的先执行（缺省 100）
+    "description": "跳过简单任务的分析",  # 可选
+}
+def before_analysis(ctx):
+    """返回 dict 干预分析流程；返回 None 表示不干预。"""
+    # 跳过分析
+    return {"skip": True}
+    # 或替换分析提示词
+    # return {"prompt": "自定义分析提示"}
+    # 或追加到提示词末尾
+    # return {"append": "额外要求：只总结关键决策"}
+```
+**形式二：`register_task_analysis_hooks()` 工厂**（返回 `(id, before_analysis[, priority[, description]]])` 列表，可一次注册多个钩子）
+```python
+# hooks/multi.py
+def register_task_analysis_hooks():
+    return [("my_hook", _hook, 10, "多钩子")]
+```
+**执行语义**：
+- **未声明零开销**：无任何插件钩子时，`TaskAnalyzer.trigger_task_analysis` / `_prepare_analysis_prompt` 行为与引入前**逐字符一致**。
+- **`skip`**：任一钩子返回 `{"skip": True}` 时立即跳过分析（标记 `_analysis_done` 并返回，不再询问用户），后续钩子不再执行。
+- **`prompt`**：返回 `{"prompt": "..."}` 会**替换**分析提示词；多个钩子时后执行的覆盖先执行的。
+- **`append`**：返回 `{"append": "..."}` 会**追加**到提示词末尾；多个钩子的 `append` 按执行顺序以空行连接。
+- **异常隔离**：钩子抛异常或返回非法类型（非 `dict`）时仅告警跳过，不影响后续钩子与主流程。
+**`ctx` 字段**（`before_analysis` 的参数）：
+| 键 | 说明 |
+| --- | --- |
+| `agent` | 当前 `Agent` 实例 |
+| `auto_completed` | 是否为自动完成模式 |
+**消费与重载**：网关启动时 `TaskAnalysisHookRegistry.instance().load_plugin_hooks()` 加载插件钩子并注册撤销器；插件安装/卸载/启用/禁用时 `reload_plugin_hooks()` 免重启重载；agent 会话内 `<plugin:插件名>` 手动加载同样生效。
+**卸载撤销**：插件卸载时，其注册的钩子会从 `TaskAnalysisHookRegistry` 精确移除（可逆效应，见 `PluginRegistry`），其他插件的钩子不受影响。
+### 25. secret-guard 内置插件（模型交互敏感信息脱敏）
 
 Jarvis 内置 `secret-guard` 插件（源码 `builtin/plugins/secret-guard/`），**默认开启、无需任何配置**，对 Agent 与模型之间的交互做敏感信息脱敏，防止 API 密钥、口令等凭据泄露给模型或写入会话历史：
 
