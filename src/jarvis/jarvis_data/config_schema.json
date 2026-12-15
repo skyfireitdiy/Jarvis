@@ -223,6 +223,137 @@
       },
       "default": []
     },
+    "orchestration": {
+      "type": "array",
+      "description": "插件编排流水线扩展点：插件声明的编排模板列表（对象数组，每项含 name/description/file，file 支持 {{plugin_dir}} 占位），供 OrganizeAgents 与 --task-file 消费",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "编排模板名（缺省可用 id 字段）"
+          },
+          "description": {
+            "type": "string",
+            "description": "编排模板描述"
+          },
+          "file": {
+            "type": "string",
+            "description": "编排 YAML 文件路径（支持 {{plugin_dir}} 占位，缺省可用 path 字段）"
+          }
+        },
+        "required": ["name", "file"],
+        "additionalProperties": true
+      },
+      "default": []
+    },
+    "event_callbacks": {
+      "type": "array",
+      "description": "插件事件回调扩展点：插件声明的事件回调目录列表，元素可为字符串目录（自动探测事件，默认 target=event_bus），或对象 {dir, events, target}（events 缺省自动探测，target 取 event_bus/hook/modifier），由 EventCallbackLoader 加载",
+      "items": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "dir": {
+                "type": "string",
+                "description": "回调目录路径（支持 {{plugin_dir}} 占位）"
+              },
+              "events": {
+                "type": "array",
+                "description": "事件短名列表（缺省时自动探测目录内 .py 文件）",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "target": {
+                "type": "string",
+                "enum": ["event_bus", "hook", "modifier"],
+                "description": "注册目标：event_bus 通知型 / hook 拦截型 / modifier 修改型（默认 event_bus）"
+              }
+            },
+            "required": ["dir"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "default": []
+    },
+    "input_sources": {
+      "type": "array",
+      "description": "插件输入源扩展点：插件声明的输入源实现目录（目录内 .py 导出 input_source_cb 或工厂方法，回调需带 source_name 属性），加载后由 jarvis_agent.io_sources 启动并登记到 PluginRegistry",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "output_sources": {
+      "type": "array",
+      "description": "插件输出源扩展点：插件声明的输出源实现目录（目录内 .py 导出 output_source_cb 或工厂方法，回调需带 source_name 属性），加载后由 jarvis_agent.io_sources 登记到 PluginRegistry，Agent 完成任务时广播输出消息",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "tool_call_parsers": {
+      "type": "array",
+      "description": "插件工具调用解析器扩展点：插件声明的解析器实现目录（目录内 .py 导出 parse_tool_calls(content) 函数），按优先级先于内置解析器执行，安装后自动注册到 ToolCallParserRegistry",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "tool_result_renderers": {
+      "type": "array",
+      "description": "插件工具结果渲染器扩展点：插件声明的渲染器实现目录（目录内 .py 导出 render(tool_name, result, context) 函数），安装后自动注册到 ToolResultRendererRegistry",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "prompt_segments": {
+      "type": "array",
+      "description": "插件 Prompt 片段扩展点：插件声明的片段实现目录（目录内 .py 导出 render(ctx) 函数与 SEGMENT 元数据），按锚点插入 system prompt / 用户消息等位置，安装后自动注册到 PromptSegmentRegistry",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "context_compressors": {
+      "type": "array",
+      "description": "插件上下文压缩策略扩展点：插件声明的压缩策略实现目录（目录内 .py 导出 compress(messages, ctx) 函数与 STRATEGY 元数据），按优先级依次尝试，安装后自动注册到 ContextCompressorRegistry",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "message_renderers": {
+      "type": "array",
+      "description": "插件消息渲染器扩展点：插件声明的渲染器实现目录（目录内 .py 导出 render(message, ctx) 函数与 RENDERER 元数据），按消息类型渲染为 HTML，安装后自动注册到 MessageRendererRegistry",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "approval_policies": {
+      "type": "array",
+      "description": "插件工具审批策略扩展点：插件声明的审批策略实现目录（目录内 .py 导出 evaluate(tool_name, arguments, ctx) 函数与 POLICY 元数据），按优先级求值给出 allow/deny/ask/log_only 决策，安装后自动注册到 ApprovalPolicyRegistry",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "session_stores": {
+      "type": "array",
+      "description": "插件会话存储后端扩展点：插件声明的存储后端实现目录（目录内 .py 导出 save/load/list_sessions/delete 函数与 STORE 元数据），安装后自动注册到 SessionStoreRegistry",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
     "timer_actions": {
       "type": "array",
       "description": "插件定时任务动作扩展点：插件声明的定时动作实现目录（目录内 .py 导出 timer_action(name, params) 函数），安装后自动注册到 TimerActionRegistry",
