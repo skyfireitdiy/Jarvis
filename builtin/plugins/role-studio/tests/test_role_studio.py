@@ -897,6 +897,27 @@ class TestFrontendExtension:
         assert icon_path.is_file()
         assert "<svg" in icon_path.read_text(encoding="utf-8")
 
+    def test_sidebar_view_injects_styles(self):
+        """侧边栏视图必须自带样式（插件 JS 经 Blob 加载，无法引用外部 CSS）。"""
+        src = (_PLUGIN_DIR / "frontend" / "sidebar_view.js").read_text(encoding="utf-8")
+        assert "role-studio-sidebar-style" in src
+        assert 'document.createElement("style")' in src
+        # 模板用到的关键类名都要在注入的 CSS 里有规则
+        for cls in (
+            ".role-studio-tab",
+            ".rs-toolbar",
+            ".rs-btn",
+            ".rs-table",
+            ".rs-panel",
+            ".rs-form-row",
+            ".rs-filter-block",
+            ".rs-check-grid",
+            ".rs-stage-form",
+            ".rs-actions",
+            ".rs-empty",
+        ):
+            assert cls in src, f"缺少样式规则: {cls}"
+
     def test_plugin_list_exposes_sidebar_views(self):
         from jarvis.jarvis_agent.utils import list_plugins_info
 

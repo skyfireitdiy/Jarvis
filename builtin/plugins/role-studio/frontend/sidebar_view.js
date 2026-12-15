@@ -15,6 +15,305 @@
 // 返回 {success, result: {success, data|error}}，这里统一解包为 data 或抛错。
 const PLUGIN_NAME = "role-studio";
 
+// 侧边栏样式：插件 JS 经 Blob URL import 加载，无法引用相对路径 CSS，
+// 这里用 <style> 标签注入到 document.head（按 id 去重，重复加载组件不会重复注入）。
+// 颜色优先取宿主主题变量（--color-*），带 fallback，深色/浅色主题都能看。
+const STYLE_ELEMENT_ID = "role-studio-sidebar-style";
+const SIDEBAR_CSS = `
+.role-studio-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 16px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-primary, #d6e4f0);
+  box-sizing: border-box;
+}
+.role-studio-tab *,
+.role-studio-tab *::before,
+.role-studio-tab *::after {
+  box-sizing: border-box;
+}
+.role-studio-tab .rs-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--color-border-subtle, rgba(32, 200, 255, 0.15));
+}
+.role-studio-tab .rs-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.role-studio-tab .rs-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--color-border, rgba(32, 200, 255, 0.25));
+  border-radius: var(--tile-radius-xs, 6px);
+  background: var(--color-bg-tertiary, rgba(18, 30, 50, 0.65));
+  color: var(--color-text-primary, #d6e4f0);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.role-studio-tab .rs-btn:hover:not(:disabled) {
+  background: var(--color-bg-hover, rgba(32, 200, 255, 0.08));
+  border-color: var(--color-border-active, #20c8ff);
+  color: var(--color-accent, #20c8ff);
+}
+.role-studio-tab .rs-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.role-studio-tab .rs-btn.active {
+  background: var(--color-accent-subtle, rgba(32, 200, 255, 0.08));
+  border-color: var(--color-accent, #20c8ff);
+  color: var(--color-accent, #20c8ff);
+  font-weight: 600;
+}
+.role-studio-tab .rs-btn.primary {
+  border-color: var(--color-accent, #20c8ff);
+  color: var(--color-accent, #20c8ff);
+  background: var(--color-accent-subtle, rgba(32, 200, 255, 0.08));
+}
+.role-studio-tab .rs-btn.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent, #20c8ff) 18%, transparent);
+}
+.role-studio-tab .rs-btn.sm {
+  padding: 2px 7px;
+  font-size: 11px;
+  border-radius: 4px;
+}
+.role-studio-tab .rs-btn.danger {
+  color: var(--color-error, #ff3c48);
+  border-color: color-mix(in srgb, var(--color-error, #ff3c48) 35%, transparent);
+}
+.role-studio-tab .rs-btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-error, #ff3c48) 12%, transparent);
+  border-color: var(--color-error, #ff3c48);
+  color: var(--color-error, #ff3c48);
+}
+.role-studio-tab .rs-hint {
+  font-size: 11px;
+  color: var(--color-text-secondary, #8ba3b8);
+}
+.role-studio-tab .rs-table {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  border: 1px solid var(--color-border-subtle, rgba(32, 200, 255, 0.15));
+  border-radius: var(--tile-radius-xs, 6px);
+  background: var(--color-bg-secondary, rgba(11, 20, 36, 0.78));
+  font-size: 12px;
+}
+.role-studio-tab .rs-table thead,
+.role-studio-tab .rs-table tbody {
+  display: block;
+}
+.role-studio-tab .rs-table tr {
+  display: table;
+  width: 100%;
+  min-width: 560px;
+  table-layout: auto;
+  border-bottom: 1px solid var(--color-border-subtle, rgba(32, 200, 255, 0.15));
+}
+.role-studio-tab .rs-table tr:last-child {
+  border-bottom: none;
+}
+.role-studio-tab .rs-table th {
+  padding: 6px 8px;
+  text-align: left;
+  font-weight: 600;
+  font-size: 11px;
+  color: var(--color-text-secondary, #8ba3b8);
+  white-space: nowrap;
+  background: var(--color-bg-tertiary, rgba(18, 30, 50, 0.65));
+  border-bottom: 1px solid var(--color-border-subtle, rgba(32, 200, 255, 0.15));
+}
+.role-studio-tab .rs-table td {
+  padding: 6px 8px;
+  vertical-align: top;
+  color: var(--color-text-primary, #d6e4f0);
+  word-break: break-word;
+}
+.role-studio-tab .rs-table tbody tr:hover td {
+  background: var(--color-bg-hover, rgba(32, 200, 255, 0.08));
+}
+.role-studio-tab .rs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.role-studio-tab .rs-empty {
+  padding: 14px 8px;
+  text-align: center;
+  color: var(--color-text-secondary, #8ba3b8);
+  font-size: 12px;
+}
+.role-studio-tab .rs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--color-border, rgba(32, 200, 255, 0.25));
+  border-radius: var(--tile-radius-sm, 8px);
+  background: var(--color-bg-secondary, rgba(11, 20, 36, 0.78));
+}
+.role-studio-tab .rs-panel-title {
+  padding-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-accent, #20c8ff);
+  border-bottom: 1px solid var(--color-border-subtle, rgba(32, 200, 255, 0.15));
+  word-break: break-word;
+}
+.role-studio-tab .rs-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.role-studio-tab .rs-form-row > label {
+  font-size: 11px;
+  color: var(--color-text-secondary, #8ba3b8);
+}
+.role-studio-tab .rs-form-row > input,
+.role-studio-tab .rs-form-row > select,
+.role-studio-tab .rs-form-row > textarea,
+.role-studio-tab .rs-filter-block > input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--color-border, rgba(32, 200, 255, 0.25));
+  border-radius: 4px;
+  background: var(--color-bg-primary, #060911);
+  color: var(--color-text-primary, #d6e4f0);
+  font-size: 12px;
+  font-family: inherit;
+  line-height: 1.5;
+  outline: none;
+  transition: border-color 0.15s;
+}
+.role-studio-tab .rs-form-row > input:focus,
+.role-studio-tab .rs-form-row > select:focus,
+.role-studio-tab .rs-form-row > textarea:focus,
+.role-studio-tab .rs-filter-block > input:focus {
+  border-color: var(--color-border-active, #20c8ff);
+}
+.role-studio-tab .rs-form-row > input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.role-studio-tab .rs-form-row > textarea {
+  resize: vertical;
+  min-height: 60px;
+}
+.role-studio-tab .rs-filter-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.role-studio-tab .rs-filter-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary, #8ba3b8);
+  line-height: 1.4;
+}
+.role-studio-tab .rs-check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 4px 8px;
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--color-border-subtle, rgba(32, 200, 255, 0.15));
+  border-radius: 4px;
+  background: var(--color-bg-primary, #060911);
+}
+.role-studio-tab .rs-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--color-text-primary, #d6e4f0);
+  cursor: pointer;
+}
+.role-studio-tab .rs-check input[type="checkbox"] {
+  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--color-accent, #20c8ff);
+  cursor: pointer;
+}
+.role-studio-tab .rs-check span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.role-studio-tab .rs-stage-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--color-border, rgba(32, 200, 255, 0.25));
+  border-radius: var(--tile-radius-xs, 6px);
+  background: var(--color-bg-tertiary, rgba(18, 30, 50, 0.65));
+}
+.role-studio-tab .rs-stage-form .rs-form-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.role-studio-tab .rs-stage-form .rs-form-row > label {
+  flex: 0 0 auto;
+  min-width: 60px;
+}
+.role-studio-tab .rs-stage-form .rs-form-row > input,
+.role-studio-tab .rs-stage-form .rs-form-row > select,
+.role-studio-tab .rs-stage-form .rs-form-row > textarea {
+  flex: 1 1 140px;
+  width: auto;
+}
+.role-studio-tab .rs-panel > .rs-actions {
+  padding-top: 4px;
+  justify-content: flex-end;
+}
+`;
+function ensureSidebarStyle() {
+  try {
+    if (typeof document === "undefined") return;
+    if (document.getElementById(STYLE_ELEMENT_ID)) return;
+    const style = document.createElement("style");
+    style.id = STYLE_ELEMENT_ID;
+    style.textContent = SIDEBAR_CSS;
+    (document.head || document.documentElement).appendChild(style);
+  } catch (e) {
+    /* ignore */
+  }
+}
+ensureSidebarStyle();
+
 // 把 gatewayUrl（完整 URL 或 host:port）解析为 {host, port}
 function parseGatewayAddress(raw) {
   const text = String(raw || "127.0.0.1:8000").trim();
