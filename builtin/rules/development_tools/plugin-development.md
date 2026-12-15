@@ -658,7 +658,7 @@ def register_task_analysis_hooks():
 **撤销可逆**：`revoke_plugin` 返回 `task_analysis_hooks` 撤销数量，只移除该插件的钩子。
 ### 19. 插件上下文数据（plugin_context/，可选，接口版本 1.10）
 插件只能通过 `plugin_configs` 读取静态配置（只读），没有可写的上下文数据存储。`plugin_context` 扩展点提供**带命名空间隔离的持久化 KV 存储**，让插件可以保存与读取自己的上下文数据（运行状态、缓存、计数器、用户偏好等），并支持插件提供自定义存储后端。
-**开箱即用（无需声明扩展点）**：内置 JSON 文件存储按插件名隔离，所有插件的数据统一存放在 `<data_dir>/plugin_context/data.json`（结构 `{plugin_name: {key: value}}`，原子写入）：
+**开箱即用（无需声明扩展点）**：内置 JSON 文件存储按插件名隔离，数据落在 `<data_dir>/plugin_context/<plugin_name>/data.json`（原子写入）：
 ```python
 from jarvis.jarvis_agent.plugin_context import (
     get_plugin_data, set_plugin_data, delete_plugin_data, list_plugin_data_keys,

@@ -9,8 +9,7 @@
 本扩展点提供**带命名空间隔离的持久化 KV 存储**，并支持插件以声明式方式
 提供自定义存储后端：
 1. **内置默认后端**：按插件名隔离的 JSON 文件存储，数据落在
-   ``<data_dir>/plugin_context/data.json``（结构 ``{plugin_name: {key: value}}``，
-   原子写入，所有插件数据集中在一个文件）。
+   ``<data_dir>/plugin_context/<plugin_name>/data.json``（原子写入）。
    所有插件开箱即用，无需声明任何扩展点。
 2. **自定义后端（扩展点）**：插件 config.yaml 通过 ``plugin_context`` 字段
    声明存储后端实现目录：
@@ -102,14 +101,9 @@ def _context_root() -> Path:
     return Path(str(get_data_dir())) / "plugin_context"
 
 
-def _plugin_data_file(plugin_name: Optional[str] = None) -> Path:
-    """返回插件上下文数据文件路径。
-
-    所有插件的数据统一存放在 ``<data_dir>/plugin_context/data.json``，
-    以插件名为顶层键实现命名空间隔离（单文件便于备份/迁移与整体查看）。
-    ``plugin_name`` 参数仅为兼容旧调用保留，不再影响文件路径。
-    """
-    return _context_root() / "data.json"
+def _plugin_data_file(plugin_name: str) -> Path:
+    """返回某插件的上下文数据文件路径。"""
+    return _context_root() / _validate_plugin_name(plugin_name) / "data.json"
 
 
 def _read_json_file(path: Path) -> Dict[str, Any]:
@@ -140,56 +134,37 @@ def _write_json_file(path: Path, data: Dict[str, Any]) -> bool:
 
 
 class JsonContextStore:
-    """内置 JSON 文件上下文存储后端（单文件按插件名隔离，原子写入）。
-
-    所有插件的数据统一存放在 ``<data_dir>/plugin_context/data.json``，
-    文件结构为 ``{plugin_name: {key: value}}``。
-    """
+    """内置 JSON 文件上下文存储后端（按插件名隔离，原子写入）。"""
 
     id = BUILTIN_STORE_ID
-    # 单文件共享存储：读-改-写需串行，避免多线程/多插件并发写互相覆盖
-    _lock = threading.RLock()
-
-    def _read_namespace(self, plugin_name: str) -> Dict[str, Any]:
-        """读取某插件的命名空间数据（不存在返回空字典）。"""
-        with self._lock:
-            data = _read_json_file(_plugin_data_file())
-        namespace = data.get(plugin_name)
-        return namespace if isinstance(namespace, dict) else {}
-
-    def _write_namespace(self, plugin_name: str, namespace: Dict[str, Any]) -> bool:
-        """写回某插件的命名空间数据（保留其它插件的数据）。"""
-        with self._lock:
-            path = _plugin_data_file()
-            data = _read_json_file(path)
-            data[plugin_name] = namespace
-            return _write_json_file(path, data)
 
     def get(self, plugin_name: str, key: str, ctx: Dict[str, Any]) -> Any:
         """读取 key；不存在返回 None。"""
-        return self._read_namespace(plugin_name).get(key)
+        return _read_json_file(_plugin_data_file(plugin_name)).get(key)
 
     def set(
         self, plugin_name: str, key: str, value: Any, ctx: Dict[str, Any]
     ) -> bool:
         """写入 key（value 需可 JSON 序列化）。"""
-        with self._lock:
-            namespace = self._read_namespace(plugin_name)
-            namespace[key] = value
-            return self._write_namespace(plugin_name, namespace)
+        path = _plugin_data_file(plugin_name)
+        data = _read_json_file(path)
+        data[key] = value
+        if not _write_json_file(path, data):
+            return False
+        return True
 
     def delete(self, plugin_name: str, key: str, ctx: Dict[str, Any]) -> bool:
         """删除 key；key 不存在返回 False。"""
-        with self._lock:
-            namespace = self._read_namespace(plugin_name)
-            if key not in namespace:
-                return False
-            del namespace[key]
-            return self._write_namespace(plugin_name, namespace)
+        path = _plugin_data_file(plugin_name)
+        data = _read_json_file(path)
+        if key not in data:
+            return False
+        del data[key]
+        return _write_json_file(path, data)
 
     def list_keys(self, plugin_name: str, ctx: Dict[str, Any]) -> List[str]:
         """列出该插件的全部 key（升序）。"""
-        return sorted(self._read_namespace(plugin_name).keys())
+        return sorted(_read_json_file(_plugin_data_file(plugin_name)).keys())
 
 
 @dataclass
