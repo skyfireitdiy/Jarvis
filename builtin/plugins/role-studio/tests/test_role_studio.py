@@ -765,6 +765,38 @@ class TestPluginWorkflow:
         }
         assert orch["flow"][1]["depends_on"] == ["plan"]
         assert orch["default_on_error"] == "abort"
+        # 未设置 when 的阶段不输出 when 字段
+        assert "when" not in orch["flow"][0]
+    def test_workflow_when_passthrough(self, api, tmp_path):
+        """阶段 when 条件透传到编排 flow，并被 pipeline_runner DAG 接受。"""
+        from jarvis.jarvis_tools.pipeline_runner import PipelineRunnerTool
+        r = api.save_workflow(
+            {
+                "id": "wf_when",
+                "stages": [
+                    {"stage": "plan", "role": "planner", "task": "t", "output": "plan.json"},
+                    {
+                        "stage": "review",
+                        "role": "reviewer",
+                        "task": "t",
+                        "depends_on": ["plan"],
+                        "when": "  plan.status == 'completed' && plan.score >= 0.8  ",
+                    },
+                ],
+            }
+        )
+        assert r["success"] is True
+        wf = r["data"]["workflow"]
+        assert wf["stages"][1]["when"] == "plan.status == 'completed' && plan.score >= 0.8"
+        assert "when" not in wf["stages"][0]
+        orch = api._workflow_to_orchestration(wf)
+        assert orch["flow"][1]["when"] == "plan.status == 'completed' && plan.score >= 0.8"
+        dag = PipelineRunnerTool()._build_dag(
+            orch["flow"], {a["name"]: a for a in orch["agents"]}
+        )
+        assert dag["success"] is True
+        assert dag["nodes"][1]["when"] == "plan.status == 'completed' && plan.score >= 0.8"
+        assert dag["nodes"][0]["when"] is None
 
     def test_export_workflow_writes_yaml(self, api, tmp_path):
         self._save_wf(api)
@@ -1212,6 +1244,13 @@ class TestFrontendExtension:
         assert ".rs-dag-node.is-selected" in src
         # 不再使用旧的阶段表格作为主编辑区
         assert "阶段列表（DAG 节点）" not in src
+    def test_sidebar_view_stage_when_input(self):
+        """阶段表单支持条件分支 when 输入，并随草稿读写。"""
+        src = (_PLUGIN_DIR / "frontend" / "sidebar_view.js").read_text(encoding="utf-8")
+        assert "when: st.when || \"\"" in src
+        assert "when: String(stageDraft.when || \"\").trim()" in src
+        assert 'v-model="stageDraft.when"' in src
+        assert "条件（when，可选）" in src
 
     def test_plugin_list_exposes_sidebar_views(self):
         from jarvis.jarvis_agent.utils import list_plugins_info

@@ -308,6 +308,9 @@ def _normalize_workflow(payload: Dict[str, Any], wf_id: str) -> Dict[str, Any]:
                 "depends_on": _as_str_list(st.get("depends_on")),
                 "output": str(st.get("output") or "").strip(),
             }
+            when_expr = str(st.get("when") or "").strip()
+            if when_expr:
+                item["when"] = when_expr
             if st.get("working_dir"):
                 item["working_dir"] = str(st.get("working_dir")).strip()
             stages.append(item)
@@ -443,6 +446,8 @@ def _workflow_to_orchestration(wf: Dict[str, Any]) -> Dict[str, Any]:
             flow_item["depends_on"] = list(depends_on)
         if st.get("output"):
             flow_item["output"] = str(st.get("output"))
+        if st.get("when"):
+            flow_item["when"] = str(st.get("when"))
         flow.append(flow_item)
     return {
         "agents": agents,

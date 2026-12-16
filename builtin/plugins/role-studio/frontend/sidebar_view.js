@@ -463,6 +463,7 @@ function emptyStage() {
     task: "",
     depends_on: [],
     output: "",
+    when: "",
   };
 }
 // 工作流 DAG 布局（内联简化版，逻辑同宿主 dagLayout.js）。
@@ -711,6 +712,7 @@ export default {
         task: st.task || "",
         depends_on: (st.depends_on || []).slice(),
         output: st.output || "",
+        when: st.when || "",
       });
     }
     function resetStageDraft() {
@@ -1107,6 +1109,7 @@ export default {
         task: String(stageDraft.task || ""),
         depends_on: deps,
         output: String(stageDraft.output || "").trim(),
+        when: String(stageDraft.when || "").trim(),
       };
       if (editing) {
         const idx = wf.stages.findIndex((s) => String(s.stage) === String(editing));
@@ -1634,6 +1637,11 @@ export default {
             <div class="rs-form-row">
               <label>输出产物</label>
               <input v-model="stageDraft.output" placeholder="可选：产物路径（须唯一）" />
+            </div>
+            <div class="rs-form-row">
+              <label>条件（when，可选）</label>
+              <input v-model="stageDraft.when" placeholder="如 verify.status == 'completed' && verify.pass_rate >= 0.9" />
+              <span class="rs-hint">引用上游阶段名.字段（status_file 或产物 JSON），支持 == != >= <= > < 与 && || !；不满足则跳过本阶段及其下游</span>
             </div>
             <div class="rs-actions">
               <button v-if="selectedStage" class="rs-btn primary" @click="saveStageDraft">保存阶段修改</button>
