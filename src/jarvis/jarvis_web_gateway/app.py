@@ -7340,6 +7340,22 @@ def create_app(
             logger.debug("[PROXY NODE] 校验代理节点失败（忽略）: %s", exc)
         return configured
 
+    def _normalize_optional_text(value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+    def _normalize_filter_list(value: Any) -> Optional[str]:
+        """把工具/规则过滤参数规整为逗号分隔字符串（支持 list 或 str）。"""
+        if value is None:
+            return None
+        if isinstance(value, (list, tuple)):
+            items = [str(item).strip() for item in value if str(item).strip()]
+            return ",".join(items) or None
+        text = str(value).strip()
+        return text or None
+
     # HTTP API：创建 Agent（需要认证）
     @app.post("/api/agents", dependencies=[Depends(verify_token)])
     async def create_agent(
@@ -7375,6 +7391,11 @@ def create_app(
                     additional_args = None
             elif not isinstance(additional_args, dict):
                 additional_args = None
+            system_prompt = _normalize_optional_text(request_body.get("system_prompt"))
+            tool_allow = _normalize_filter_list(request_body.get("tool_allow"))
+            tool_deny = _normalize_filter_list(request_body.get("tool_deny"))
+            rule_allow = _normalize_filter_list(request_body.get("rule_allow"))
+            rule_deny = _normalize_filter_list(request_body.get("rule_deny"))
             worktree = bool(request_body.get("worktree", False))
             quick_mode = bool(request_body.get("quick_mode", False))
             restore_session = request_body.get("restore_session")
@@ -7497,6 +7518,11 @@ def create_app(
                         "proxy_node": proxy_node,
                         "owner_id": owner_id,
                         "access_acl": access_acl,
+                        "system_prompt": system_prompt,
+                        "tool_allow": tool_allow,
+                        "tool_deny": tool_deny,
+                        "rule_allow": rule_allow,
+                        "rule_deny": rule_deny,
                     },
                 )
                 payload = response.get("payload") or {}
@@ -7544,6 +7570,11 @@ def create_app(
                 proxy_node=proxy_node,
                 owner_id=owner_id,
                 access_acl=access_acl,
+                system_prompt=system_prompt,
+                tool_allow=tool_allow,
+                tool_deny=tool_deny,
+                rule_allow=rule_allow,
+                rule_deny=rule_deny,
             )
             node_runtime.agent_route_registry.register(
                 AgentRouteInfo(
@@ -9358,6 +9389,11 @@ def create_app(
         additional_args = action_params.get("additional_args")
         worktree = bool(action_params.get("worktree", False))
         owner_id = action_params.get("owner_id")
+        system_prompt = action_params.get("system_prompt")
+        tool_allow = action_params.get("tool_allow")
+        tool_deny = action_params.get("tool_deny")
+        rule_allow = action_params.get("rule_allow")
+        rule_deny = action_params.get("rule_deny")
 
         if not agent_type:
             raise ValueError("action.params.agent_type is required")
@@ -9377,6 +9413,11 @@ def create_app(
                 "additional_args": additional_args,
                 "worktree": worktree,
                 "owner_id": owner_id,
+                "system_prompt": system_prompt,
+                "tool_allow": tool_allow,
+                "tool_deny": tool_deny,
+                "rule_allow": rule_allow,
+                "rule_deny": rule_deny,
             },
         }
 
@@ -9396,6 +9437,11 @@ def create_app(
                 worktree=worktree,
                 proxy_node=proxy_node,
                 owner_id=owner_id,
+                system_prompt=system_prompt,
+                tool_allow=tool_allow,
+                tool_deny=tool_deny,
+                rule_allow=rule_allow,
+                rule_deny=rule_deny,
             )
 
         return _create_agent_callback, metadata

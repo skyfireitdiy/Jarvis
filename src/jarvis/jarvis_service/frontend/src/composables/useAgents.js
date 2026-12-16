@@ -169,6 +169,11 @@ export function useAgents({
   newAgentAccessAclInteract,
   newAgentRoleId,
   newAgentRoleName,
+  newAgentSystemPrompt,
+  newAgentToolAllow,
+  newAgentToolDeny,
+  newAgentRuleAllow,
+  newAgentRuleDeny,
   availableUserOptions,
   availableNodeOptions,
   userAccessibleNodes,
@@ -740,6 +745,13 @@ export function useAgents({
     // 角色（role-studio 插件）：预填角色 id 与显示名，创建时写入 additional_args={"role": id}
     newAgentRoleId.value = typeof prefill.role === 'string' ? prefill.role.trim() : ''
     newAgentRoleName.value = typeof prefill.roleName === 'string' ? prefill.roleName.trim() : ''
+    // 高级选项（显式覆盖角色档案/默认配置）：支持字符串或字符串数组预填
+    const prefillFilter = (v) => (Array.isArray(v) ? v.join(',') : (typeof v === 'string' ? v.trim() : ''))
+    newAgentSystemPrompt.value = typeof prefill.systemPrompt === 'string' ? prefill.systemPrompt : ''
+    newAgentToolAllow.value = prefillFilter(prefill.toolAllow)
+    newAgentToolDeny.value = prefillFilter(prefill.toolDeny)
+    newAgentRuleAllow.value = prefillFilter(prefill.ruleAllow)
+    newAgentRuleDeny.value = prefillFilter(prefill.ruleDeny)
     newAgentCreateError.value = ''
     resetDirectorySelectionState()
     showCreateAgentModal.value = true
@@ -1062,6 +1074,12 @@ export function useAgents({
       toolGroup = '',
       configFile = '',
       additionalArgs = '',
+      // 高级选项：显式覆盖角色档案/默认配置（空值不传）
+      systemPrompt = '',
+      toolAllow = '',
+      toolDeny = '',
+      ruleAllow = '',
+      ruleDeny = '',
     } = options
     // 默认代理节点：仅当调用方"未指定"（undefined/null）时才回填配置的 default_proxy_node；
     // 传空字符串 '' 表示调用方显式选择"无代理"，必须尊重，不得回填。
@@ -1111,6 +1129,11 @@ export function useAgents({
           tool_group: String(toolGroup || '').trim() || undefined,
           config_file: String(configFile || '').trim() || undefined,
           additional_args: String(additionalArgs || '').trim() || undefined,
+          system_prompt: String(systemPrompt || '').trim() || undefined,
+          tool_allow: String(toolAllow || '').trim() || undefined,
+          tool_deny: String(toolDeny || '').trim() || undefined,
+          rule_allow: String(ruleAllow || '').trim() || undefined,
+          rule_deny: String(ruleDeny || '').trim() || undefined,
         })
       })
       if (!response.ok) {
@@ -1176,6 +1199,12 @@ export function useAgents({
       accessAclInteract: newAgentAccessAclInteract.value,
       // 角色（role-studio 插件）：写入 additional_args={"role": id}，网关转成 --role <id>
       additionalArgs: newAgentRoleId.value ? JSON.stringify({ role: newAgentRoleId.value }) : '',
+      // 高级选项（显式参数优先于角色档案）
+      systemPrompt: newAgentSystemPrompt.value,
+      toolAllow: newAgentToolAllow.value,
+      toolDeny: newAgentToolDeny.value,
+      ruleAllow: newAgentRuleAllow.value,
+      ruleDeny: newAgentRuleDeny.value,
     })
     if (!result.ok) {
       // 工作目录冲突提示走弹窗内错误区，其余走 alert（保持原有表现）
@@ -1200,6 +1229,11 @@ export function useAgents({
     newAgentAccessAclInteract.value = []
     newAgentRoleId.value = ''
     newAgentRoleName.value = ''
+    newAgentSystemPrompt.value = ''
+    newAgentToolAllow.value = ''
+    newAgentToolDeny.value = ''
+    newAgentRuleAllow.value = ''
+    newAgentRuleDeny.value = ''
     // 重置为默认名称（根据当前选中的 agent 类型）
     newAgentName.value = generateAgentName(newAgentType.value)
     await afterAgentCreated(result.agent)
@@ -1629,6 +1663,12 @@ export function useAgents({
     // 复制 Agent 时不继承角色（角色是创建时的预设，避免无意中套用旧角色）
     newAgentRoleId.value = ''
     newAgentRoleName.value = ''
+    // 高级选项同样不继承（避免无意套用旧 Agent 的覆盖配置）
+    newAgentSystemPrompt.value = ''
+    newAgentToolAllow.value = ''
+    newAgentToolDeny.value = ''
+    newAgentRuleAllow.value = ''
+    newAgentRuleDeny.value = ''
     newCodeAgentWorktree.value = agent.agent_type === 'code_agent' ? Boolean(agent.worktree) : false
     newAgentQuickMode.value = Boolean(agent.quick_mode)
     newAgentRestoreSession.value = Boolean(agent.restore_session)

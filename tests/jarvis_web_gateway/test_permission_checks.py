@@ -253,3 +253,110 @@ def test_create_agent_parses_additional_args(
     body = resp.json()
     assert body["success"] is True, body
     assert mock_create.call_args.kwargs["additional_args"] == expected
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("你是评审助手", "你是评审助手"),
+        ("  带空白  ", "带空白"),
+        ("", None),
+        ("   ", None),
+        (None, None),
+    ],
+)
+def test_create_agent_normalizes_system_prompt(
+    perm_client_factory, monkeypatch, raw, expected
+):
+    """POST /api/agents 的 system_prompt 应去除首尾空白，空值不传。"""
+    monkeypatch.setenv("JARVIS_ADMIN_PASSWORD", "AdminStrongPass1!")
+    client, _, _ = perm_client_factory()
+    headers = _login(client, "admin", "AdminStrongPass1!")
+    fake_agent = {
+        "agent_id": "test-agent-prompt",
+        "status": "running",
+        "node_id": "local",
+        "working_dir": "/tmp",
+    }
+    payload = dict(_agent_payload())
+    payload["system_prompt"] = raw
+    with patch.object(
+        client.app.state.agent_manager, "create_agent", return_value=fake_agent
+    ) as mock_create:
+        resp = client.post("/api/agents", headers=headers, json=payload)
+    body = resp.json()
+    assert body["success"] is True, body
+    assert mock_create.call_args.kwargs["system_prompt"] == expected
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("a,b", "a,b"),
+        (" a , b ", "a , b"),
+        (["a", "b"], "a,b"),
+        ([" a ", "", "b"], "a,b"),
+        ([], None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_create_agent_normalizes_filter_lists(
+    perm_client_factory, monkeypatch, raw, expected
+):
+    """POST /api/agents 的 tool_allow/tool_deny/rule_allow/rule_deny 支持 list 或 str，规整为逗号串。"""
+    monkeypatch.setenv("JARVIS_ADMIN_PASSWORD", "AdminStrongPass1!")
+    client, _, _ = perm_client_factory()
+    headers = _login(client, "admin", "AdminStrongPass1!")
+    fake_agent = {
+        "agent_id": "test-agent-filter",
+        "status": "running",
+        "node_id": "local",
+        "working_dir": "/tmp",
+    }
+    payload = dict(_agent_payload())
+    payload["tool_allow"] = raw
+    payload["tool_deny"] = raw
+    payload["rule_allow"] = raw
+    payload["rule_deny"] = raw
+    with patch.object(
+        client.app.state.agent_manager, "create_agent", return_value=fake_agent
+    ) as mock_create:
+        resp = client.post("/api/agents", headers=headers, json=payload)
+    body = resp.json()
+    assert body["success"] is True, body
+    kwargs = mock_create.call_args.kwargs
+    assert kwargs["tool_allow"] == expected
+    assert kwargs["tool_deny"] == expected
+    assert kwargs["rule_allow"] == expected
+    assert kwargs["rule_deny"] == expected
+
+
+def test_create_agent_advanced_options_default_none(
+    perm_client_factory, monkeypatch
+):
+    """未传高级选项时，create_agent 收到 None（不覆盖角色/默认配置）。"""
+    monkeypatch.setenv("JARVIS_ADMIN_PASSWORD", "AdminStrongPass1!")
+    client, _, _ = perm_client_factory()
+    headers = _login(client, "admin", "AdminStrongPass1!")
+    fake_agent = {
+        "agent_id": "test-agent-none",
+        "status": "running",
+        "node_id": "local",
+        "working_dir": "/tmp",
+    }
+    with patch.object(
+        client.app.state.agent_manager, "create_agent", return_value=fake_agent
+    ) as mock_create:
+        resp = client.post("/api/agents", headers=headers, json=_agent_payload())
+    body = resp.json()
+    assert body["success"] is True, body
+    kwargs = mock_create.call_args.kwargs
+    for key in (
+        "system_prompt",
+        "tool_allow",
+        "tool_deny",
+        "rule_allow",
+        "rule_deny",
+    ):
+        assert kwargs[key] is None

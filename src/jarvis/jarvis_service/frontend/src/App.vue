@@ -648,6 +648,16 @@
       :accessAclInteract="newAgentAccessAclInteract"
       :role="newAgentRoleId"
       :roleName="newAgentRoleName"
+      :systemPrompt="newAgentSystemPrompt"
+      @update:systemPrompt="newAgentSystemPrompt = $event"
+      :toolAllow="newAgentToolAllow"
+      @update:toolAllow="newAgentToolAllow = $event"
+      :toolDeny="newAgentToolDeny"
+      @update:toolDeny="newAgentToolDeny = $event"
+      :ruleAllow="newAgentRuleAllow"
+      @update:ruleAllow="newAgentRuleAllow = $event"
+      :ruleDeny="newAgentRuleDeny"
+      @update:ruleDeny="newAgentRuleDeny = $event"
       :userOptions="availableUserOptions.filter(u => !u.is_admin && u.user_id !== auth.userInfo?.user_id)"
       :recentWorkDirs="recentWorkDirs"
       :currentNodeId="newAgentNodeId"
@@ -2312,7 +2322,8 @@ try {
 //   任务描述   taskDescription / task
 //   Agent 名称 agentName / name
 //   其余       nodeId / agentType / modelGroup / proxyNode / quickMode / restoreSession /
-//              noInteractionMode / worktree / accessAclRead / accessAclInteract
+//              noInteractionMode / worktree / accessAclRead / accessAclInteract /
+//              role / roleName / systemPrompt / toolAllow / toolDeny / ruleAllow / ruleDeny
 try {
   window.__jarvisOpenCreateAgentModal = (prefill = {}) => {
     return new Promise((resolve) => {
@@ -6671,6 +6682,11 @@ const newAgentAccessAclRead = ref([]) // 新 Agent ACL read用户ID数组
 const newAgentAccessAclInteract = ref([]) // 新 Agent ACL interact用户ID数组
 const newAgentRoleId = ref('') // 新 Agent 角色 id（role-studio 插件预填，创建时写入 additional_args）
 const newAgentRoleName = ref('') // 新 Agent 角色显示名（仅用于弹窗内提示）
+const newAgentSystemPrompt = ref('') // 新 Agent 系统提示词（高级选项，覆盖角色/默认）
+const newAgentToolAllow = ref('') // 新 Agent 工具白名单（逗号分隔，高级选项）
+const newAgentToolDeny = ref('') // 新 Agent 工具黑名单（逗号分隔，高级选项）
+const newAgentRuleAllow = ref('') // 新 Agent 规则白名单（逗号分隔，高级选项）
+const newAgentRuleDeny = ref('') // 新 Agent 规则黑名单（逗号分隔，高级选项）
 const availableUserOptions = ref([]) // 用户列表（用于ACL选择）
 // ACL用户列表：排除owner和admin用户（他们有完全控制权限，无需ACL授权）
 const filteredUserOptionsForAcl = computed(() => {
@@ -8542,6 +8558,11 @@ const {
   newAgentAccessAclInteract,
   newAgentRoleId,
   newAgentRoleName,
+  newAgentSystemPrompt,
+  newAgentToolAllow,
+  newAgentToolDeny,
+  newAgentRuleAllow,
+  newAgentRuleDeny,
   availableUserOptions,
   availableNodeOptions,
   userAccessibleNodes,

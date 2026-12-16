@@ -169,6 +169,57 @@
           </div>
         </div>
 
+        <!-- 高级选项（可选，默认折叠）：显式覆盖角色档案/默认配置 -->
+        <details class="create-agent-advanced">
+          <summary>高级选项（可选）</summary>
+          <div class="advanced-section">
+            <div class="advanced-field">
+              <label class="advanced-label">系统提示词（覆盖默认/角色）</label>
+              <textarea
+                :value="systemPrompt"
+                @input="$emit('update:systemPrompt', $event.target.value)"
+                class="form-control advanced-textarea"
+                rows="4"
+                placeholder="留空则使用默认或角色档案的提示词"></textarea>
+            </div>
+            <div class="advanced-field">
+              <label class="advanced-label">工具白名单（逗号分隔，留空不限制）</label>
+              <input
+                :value="toolAllow"
+                @input="$emit('update:toolAllow', $event.target.value)"
+                type="text"
+                class="form-control"
+                placeholder="例如：execute_script,read_file" />
+            </div>
+            <div class="advanced-field">
+              <label class="advanced-label">工具黑名单（逗号分隔）</label>
+              <input
+                :value="toolDeny"
+                @input="$emit('update:toolDeny', $event.target.value)"
+                type="text"
+                class="form-control"
+                placeholder="例如：execute_script" />
+            </div>
+            <div class="advanced-field">
+              <label class="advanced-label">规则白名单（逗号分隔，留空不限制）</label>
+              <input
+                :value="ruleAllow"
+                @input="$emit('update:ruleAllow', $event.target.value)"
+                type="text"
+                class="form-control"
+                placeholder="例如：code_style" />
+            </div>
+            <div class="advanced-field">
+              <label class="advanced-label">规则黑名单（逗号分隔）</label>
+              <input
+                :value="ruleDeny"
+                @input="$emit('update:ruleDeny', $event.target.value)"
+                type="text"
+                class="form-control"
+                placeholder="例如：legacy_rule" />
+            </div>
+          </div>
+        </details>
         <!-- 访问控制（可选，折叠在底部） -->
         <details class="create-agent-acl">
           <summary>访问控制（可选）</summary>
@@ -230,6 +281,11 @@ const props = defineProps({
   accessAclInteract: { type: Array, default: () => [] },
   role: { type: String, default: '' },
   roleName: { type: String, default: '' },
+  systemPrompt: { type: String, default: '' },
+  toolAllow: { type: String, default: '' },
+  toolDeny: { type: String, default: '' },
+  ruleAllow: { type: String, default: '' },
+  ruleDeny: { type: String, default: '' },
   userOptions: { type: Array, default: () => [] },
   recentWorkDirs: { type: Array, default: () => [] },
   currentNodeId: { type: String, default: '' },
@@ -251,6 +307,11 @@ const emit = defineEmits([
   'update:taskDescription',
   'update:accessAclRead',
   'update:accessAclInteract',
+  'update:systemPrompt',
+  'update:toolAllow',
+  'update:toolDeny',
+  'update:ruleAllow',
+  'update:ruleDeny',
   'cancel',
   'create',
   'selectDir'
@@ -605,6 +666,38 @@ onUnmounted(() => {
     0 0 18px color-mix(in srgb, var(--color-accent) 22%, transparent);
 }
 
+/* 高级选项折叠区 */
+.create-agent-modal .create-agent-advanced {
+  border-top: 1px solid var(--color-border-subtle);
+  padding-top: 12px;
+}
+.create-agent-modal .create-agent-advanced summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  user-select: none;
+}
+.create-agent-modal .create-agent-advanced .advanced-section {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.create-agent-modal .create-agent-advanced .advanced-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.create-agent-modal .create-agent-advanced .advanced-label {
+  font-size: 0.85em;
+  color: var(--color-text-secondary, #8ba3b8);
+  font-weight: 500;
+}
+.create-agent-modal .create-agent-advanced .advanced-textarea {
+  resize: vertical;
+  min-height: 80px;
+}
 /* 访问控制折叠区 */
 .create-agent-modal .create-agent-acl {
   border-top: 1px solid var(--color-border-subtle);

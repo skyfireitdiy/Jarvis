@@ -167,6 +167,57 @@ def filter_rule_names(
 ) -> List[str]:
     """按白黑名单过滤规则名列表（语义同 filter_tool_names）。"""
     return filter_tool_names(rule_names, rule_filter)
+def apply_system_prompt_to_agent(agent: Any, system_prompt: Optional[str]) -> bool:
+    """用显式 system_prompt 覆盖 Agent 默认值（空则不改动）。返回是否生效。"""
+    prompt = str(system_prompt or "").strip()
+    if not prompt:
+        return False
+    agent.system_prompt = prompt
+    try:
+        agent._setup_system_prompt()
+    except Exception:
+        pass
+    return True
+
+
+def apply_tool_filter_to_agent(
+    agent: Any, tool_filter: Optional[Dict[str, List[str]]]
+) -> bool:
+    """把显式工具白黑名单应用到 Agent（空过滤不改动）。返回是否生效。"""
+    if not isinstance(tool_filter, dict):
+        return False
+    block = _filter_block(tool_filter)
+    if not block["allow"] and not block["deny"]:
+        return False
+    _apply_tool_filter_to_agent(agent, block)
+    return True
+
+
+def apply_rule_filter_to_agent(
+    agent: Any, rule_filter: Optional[Dict[str, List[str]]]
+) -> bool:
+    """把显式规则白黑名单应用到 Agent（空过滤不改动）。返回是否生效。"""
+    if not isinstance(rule_filter, dict):
+        return False
+    block = _filter_block(rule_filter)
+    if not block["allow"] and not block["deny"]:
+        return False
+    _apply_rule_filter_to_agent(agent, block)
+    return True
+
+
+def apply_explicit_overrides_to_agent(
+    agent: Any,
+    system_prompt: Optional[str] = None,
+    tool_filter: Optional[Dict[str, List[str]]] = None,
+    rule_filter: Optional[Dict[str, List[str]]] = None,
+) -> None:
+    """应用显式传入的 system_prompt / 工具过滤 / 规则过滤（优先级高于角色档案）。"""
+    apply_system_prompt_to_agent(agent, system_prompt)
+    apply_tool_filter_to_agent(agent, tool_filter)
+    apply_rule_filter_to_agent(agent, rule_filter)
+
+
 def apply_role_to_agent(agent: Any, role_id: Optional[str]) -> Optional[Dict[str, Any]]:
     """把角色应用到已初始化的 Agent 上。
 
@@ -183,21 +234,11 @@ def apply_role_to_agent(agent: Any, role_id: Optional[str]) -> Optional[Dict[str
     if role is None:
         return None
     # 1) system_prompt
-    prompt = get_role_system_prompt(role)
-    if prompt:
-        agent.system_prompt = prompt
-        try:
-            agent._setup_system_prompt()
-        except Exception:
-            pass
+    apply_system_prompt_to_agent(agent, get_role_system_prompt(role))
     # 2) 工具白黑名单
-    tool_filter = get_role_tool_filter(role)
-    if tool_filter["allow"] or tool_filter["deny"]:
-        _apply_tool_filter_to_agent(agent, tool_filter)
+    apply_tool_filter_to_agent(agent, get_role_tool_filter(role))
     # 3) 规则白黑名单
-    rule_filter = get_role_rule_filter(role)
-    if rule_filter["allow"] or rule_filter["deny"]:
-        _apply_rule_filter_to_agent(agent, rule_filter)
+    apply_rule_filter_to_agent(agent, get_role_rule_filter(role))
     return role
 def _get_tool_registry(agent: Any) -> Any:
     """取 Agent 的 ToolRegistry（无则返回 None）。
@@ -271,5 +312,9 @@ __all__ = [
     "get_role_rule_filter",
     "filter_tool_names",
     "filter_rule_names",
+    "apply_system_prompt_to_agent",
+    "apply_tool_filter_to_agent",
+    "apply_rule_filter_to_agent",
+    "apply_explicit_overrides_to_agent",
     "apply_role_to_agent",
 ]

@@ -89,3 +89,45 @@ describe("CreateAgentModal 角色提示", () => {
     expect(wrapper.find(".create-agent-role-hint").exists()).toBe(false);
   });
 });
+describe("CreateAgentModal 高级选项", () => {
+  test("高级选项默认折叠", () => {
+    wrapper = mountModal();
+    const details = wrapper.find("details.create-agent-advanced");
+    expect(details.exists()).toBe(true);
+    expect(details.attributes("open")).toBeUndefined();
+    expect(details.find("summary").text()).toContain("高级选项");
+  });
+  test("输入系统提示词/工具与规则过滤时 emit update 事件", async () => {
+    wrapper = mountModal();
+    const textarea = wrapper.find(".create-agent-advanced .advanced-textarea");
+    await textarea.setValue("你是评审助手");
+    expect(wrapper.emitted("update:systemPrompt")?.at(-1)).toEqual(["你是评审助手"]);
+    const inputs = wrapper.findAll(".create-agent-advanced input.form-control");
+    // 顺序：toolAllow / toolDeny / ruleAllow / ruleDeny
+    expect(inputs.length).toBe(4);
+    const expected = [
+      ["update:toolAllow", "read_file,execute_script"],
+      ["update:toolDeny", "execute_script"],
+      ["update:ruleAllow", "code_style"],
+      ["update:ruleDeny", "legacy_rule"],
+    ];
+    for (let i = 0; i < expected.length; i += 1) {
+      await inputs[i].setValue(expected[i][1]);
+      expect(wrapper.emitted(expected[i][0])?.at(-1)).toEqual([expected[i][1]]);
+    }
+  });
+  test("高级选项输入框回显 props", () => {
+    wrapper = mountModal({
+      systemPrompt: "提示词",
+      toolAllow: "a,b",
+      toolDeny: "c",
+      ruleAllow: "r1",
+      ruleDeny: "r2",
+    });
+    expect(wrapper.find(".create-agent-advanced .advanced-textarea").element.value).toBe("提示词");
+    const values = wrapper
+      .findAll(".create-agent-advanced input.form-control")
+      .map((i) => i.element.value);
+    expect(values).toEqual(["a,b", "c", "r1", "r2"]);
+  });
+});

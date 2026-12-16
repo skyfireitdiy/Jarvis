@@ -909,6 +909,31 @@ def run_cli(
         "--role",
         help="角色 id（由「角色工坊」插件定义）：应用角色 system_prompt、工具与规则白黑名单",
     ),
+    system_prompt: Optional[str] = typer.Option(
+        None,
+        "--system-prompt",
+        help="覆盖 Agent 的 system_prompt（优先级高于 --role 中的 system_prompt）",
+    ),
+    tool_allow: Optional[str] = typer.Option(
+        None,
+        "--tool-allow",
+        help="工具白名单（逗号分隔，仅保留这些工具；优先级高于 --role 的工具过滤）",
+    ),
+    tool_deny: Optional[str] = typer.Option(
+        None,
+        "--tool-deny",
+        help="工具黑名单（逗号分隔，剔除这些工具；优先级高于 --role 的工具过滤）",
+    ),
+    rule_allow: Optional[str] = typer.Option(
+        None,
+        "--rule-allow",
+        help="规则白名单（逗号分隔，仅加载这些规则；优先级高于 --role 的规则过滤）",
+    ),
+    rule_deny: Optional[str] = typer.Option(
+        None,
+        "--rule-deny",
+        help="规则黑名单（逗号分隔，卸载这些规则；优先级高于 --role 的规则过滤）",
+    ),
     optimize_system_prompt: bool = typer.Option(
         False,
         "-o",
@@ -1755,6 +1780,11 @@ def run_cli(
             optimize_system_prompt=optimize_system_prompt,
             quick_mode=quick_mode,
             role_id=role,
+            system_prompt=system_prompt,
+            tool_allow=tool_allow,
+            tool_deny=tool_deny,
+            rule_allow=rule_allow,
+            rule_deny=rule_deny,
         )
 
         # 记录任务开始时间，用于 status 文件的 duration_sec 字段

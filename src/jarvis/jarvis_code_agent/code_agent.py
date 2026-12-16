@@ -94,12 +94,23 @@ class CodeAgent(Agent):
         optimize_system_prompt: bool = False,
         quick_mode: bool = False,
         role_id: Optional[str] = None,
+        system_prompt: Optional[str] = None,
+        tool_allow: Optional[str] = None,
+        tool_deny: Optional[str] = None,
+        rule_allow: Optional[str] = None,
+        rule_deny: Optional[str] = None,
         **kwargs: Any,
     ) -> None:
         # 存储极速模式标志
         self.quick_mode = quick_mode
         # 角色 id（由「角色工坊」插件定义），父类初始化后应用
         self.role_id = role_id
+        # 高级选项（显式覆盖角色/默认配置）：系统提示词、工具白黑名单、规则白黑名单
+        self.system_prompt_override = system_prompt
+        self.tool_allow = tool_allow
+        self.tool_deny = tool_deny
+        self.rule_allow = rule_allow
+        self.rule_deny = rule_deny
 
         # CodeAgent 基础属性初始化
         self._init_code_agent_base_attributes(
@@ -135,6 +146,30 @@ class CodeAgent(Agent):
             from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
 
             apply_role_to_agent(self, self.role_id)
+        # 应用高级选项（显式参数优先于角色档案）
+        self._apply_explicit_overrides()
+
+    def _apply_explicit_overrides(self) -> None:
+        """应用高级选项（system_prompt / 工具过滤 / 规则过滤），显式参数优先于角色档案。"""
+        has_override = bool(
+            str(self.system_prompt_override or "").strip()
+            or self.tool_allow
+            or self.tool_deny
+            or self.rule_allow
+            or self.rule_deny
+        )
+        if not has_override:
+            return
+        from jarvis.jarvis_agent.role_profiles import (
+            apply_explicit_overrides_to_agent,
+        )
+
+        apply_explicit_overrides_to_agent(
+            self,
+            system_prompt=self.system_prompt_override,
+            tool_filter={"allow": self.tool_allow, "deny": self.tool_deny},
+            rule_filter={"allow": self.rule_allow, "deny": self.rule_deny},
+        )
 
     def get_user_origin_input(self) -> Union[str, List[ContentBlock]]:
         """获取原始用户输入（CodeAgent重写）
@@ -1101,6 +1136,31 @@ def cli(
         "--role",
         help="角色 id（由「角色工坊」插件定义）：应用角色 system_prompt、工具与规则白黑名单",
     ),
+    system_prompt: Optional[str] = typer.Option(
+        None,
+        "--system-prompt",
+        help="覆盖 Agent 的 system_prompt（优先级高于 --role 中的 system_prompt）",
+    ),
+    tool_allow: Optional[str] = typer.Option(
+        None,
+        "--tool-allow",
+        help="工具白名单（逗号分隔，仅保留这些工具；优先级高于 --role 的工具过滤）",
+    ),
+    tool_deny: Optional[str] = typer.Option(
+        None,
+        "--tool-deny",
+        help="工具黑名单（逗号分隔，剔除这些工具；优先级高于 --role 的工具过滤）",
+    ),
+    rule_allow: Optional[str] = typer.Option(
+        None,
+        "--rule-allow",
+        help="规则白名单（逗号分隔，仅加载这些规则；优先级高于 --role 的规则过滤）",
+    ),
+    rule_deny: Optional[str] = typer.Option(
+        None,
+        "--rule-deny",
+        help="规则黑名单（逗号分隔，卸载这些规则；优先级高于 --role 的规则过滤）",
+    ),
     disable_review: bool = typer.Option(
         False,
         "--disable-review",
@@ -1691,6 +1751,11 @@ def cli(
                         optimize_system_prompt=optimize_system_prompt,
                         quick_mode=quick_mode or is_enable_quick_mode(),
                         role_id=role,
+                        system_prompt=system_prompt,
+                        tool_allow=tool_allow,
+                        tool_deny=tool_deny,
+                        rule_allow=rule_allow,
+                        rule_deny=rule_deny,
                     )
 
                     # 尝试恢复会话
@@ -1729,6 +1794,11 @@ def cli(
                         optimize_system_prompt=optimize_system_prompt,
                         quick_mode=quick_mode or is_enable_quick_mode(),
                         role_id=role,
+                        system_prompt=system_prompt,
+                        tool_allow=tool_allow,
+                        tool_deny=tool_deny,
+                        rule_allow=rule_allow,
+                        rule_deny=rule_deny,
                     )
 
                     # 检测与当前commit一致的历史会话（仅在交互模式且未指定restore_session时）

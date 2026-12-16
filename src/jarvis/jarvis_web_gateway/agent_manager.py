@@ -56,6 +56,11 @@ class AgentInfo:
         config_file: Optional[str] = None,
         task: Optional[str] = None,
         additional_args: Optional[Dict[str, Any]] = None,
+        system_prompt: Optional[str] = None,
+        tool_allow: Optional[str] = None,
+        tool_deny: Optional[str] = None,
+        rule_allow: Optional[str] = None,
+        rule_deny: Optional[str] = None,
     ) -> None:
         self.agent_id = agent_id
         self.agent_type = agent_type
@@ -78,6 +83,12 @@ class AgentInfo:
         self.config_file = config_file
         self.task = task
         self.additional_args = additional_args
+        # 高级选项（创建后透传给子进程 CLI 参数）
+        self.system_prompt = system_prompt
+        self.tool_allow = tool_allow
+        self.tool_deny = tool_deny
+        self.rule_allow = rule_allow
+        self.rule_deny = rule_deny
         self.created_at = datetime.now().isoformat()
         self._monitor_task: Optional[asyncio.Task] = None
 
@@ -104,6 +115,11 @@ class AgentInfo:
             "config_file": self.config_file,
             "task": self.task,
             "additional_args": self.additional_args,
+            "system_prompt": self.system_prompt,
+            "tool_allow": self.tool_allow,
+            "tool_deny": self.tool_deny,
+            "rule_allow": self.rule_allow,
+            "rule_deny": self.rule_deny,
             "created_at": self.created_at,
         }
 
@@ -179,6 +195,11 @@ class AgentManager:
         proxy_node: Optional[str] = None,
         owner_id: Optional[str] = None,
         access_acl: Optional[Dict[str, List[str]]] = None,
+        system_prompt: Optional[str] = None,
+        tool_allow: Optional[str] = None,
+        tool_deny: Optional[str] = None,
+        rule_allow: Optional[str] = None,
+        rule_deny: Optional[str] = None,
     ) -> Dict[str, Any]:
         """创建 Agent。
 
@@ -197,6 +218,9 @@ class AgentManager:
             restore_session: 是否启动时恢复会话
             no_interaction_mode: 是否启用无交互模式（启用时必须提供 task）
             owner_id: 创建者用户ID
+            system_prompt: 覆盖 Agent 的 system_prompt（高级选项）
+            tool_allow/tool_deny: 工具白/黑名单（逗号分隔，高级选项）
+            rule_allow/rule_deny: 规则白/黑名单（逗号分隔，高级选项）
 
         Returns:
             Agent 信息字典
@@ -258,6 +282,11 @@ class AgentManager:
             no_interaction_mode=no_interaction_mode,
             proxy_node=proxy_node,
             agent_id=agent_id,
+            system_prompt=system_prompt,
+            tool_allow=tool_allow,
+            tool_deny=tool_deny,
+            rule_allow=rule_allow,
+            rule_deny=rule_deny,
         )
 
         # 准备环境变量（包含认证 Token）
@@ -297,6 +326,11 @@ class AgentManager:
             config_file=config_file,
             task=task,
             additional_args=additional_args,
+            system_prompt=system_prompt,
+            tool_allow=tool_allow,
+            tool_deny=tool_deny,
+            rule_allow=rule_allow,
+            rule_deny=rule_deny,
         )
 
         # 保存到内存
@@ -352,6 +386,11 @@ class AgentManager:
         worktree: bool = False,
         proxy_node: Optional[str] = None,
         owner_id: Optional[str] = None,
+        system_prompt: Optional[str] = None,
+        tool_allow: Optional[str] = None,
+        tool_deny: Optional[str] = None,
+        rule_allow: Optional[str] = None,
+        rule_deny: Optional[str] = None,
     ) -> Dict[str, Any]:
         """在线程环境中安全地创建 Agent。"""
         if self._event_loop is None:
@@ -371,6 +410,11 @@ class AgentManager:
                 worktree=worktree,
                 proxy_node=proxy_node,
                 owner_id=owner_id,
+                system_prompt=system_prompt,
+                tool_allow=tool_allow,
+                tool_deny=tool_deny,
+                rule_allow=rule_allow,
+                rule_deny=rule_deny,
             ),
             self._event_loop,
         )
@@ -390,6 +434,11 @@ class AgentManager:
         worktree: bool = False,
         proxy_node: Optional[str] = None,
         owner_id: Optional[str] = None,
+        system_prompt: Optional[str] = None,
+        tool_allow: Optional[str] = None,
+        tool_deny: Optional[str] = None,
+        rule_allow: Optional[str] = None,
+        rule_deny: Optional[str] = None,
     ) -> Dict[str, Any]:
         """在事件循环上下文中创建 Agent。"""
         return self.create_agent(
@@ -405,6 +454,11 @@ class AgentManager:
             worktree=worktree,
             proxy_node=proxy_node,
             owner_id=owner_id,
+            system_prompt=system_prompt,
+            tool_allow=tool_allow,
+            tool_deny=tool_deny,
+            rule_allow=rule_allow,
+            rule_deny=rule_deny,
         )
 
     def stop_agent(self, agent_id: str) -> Dict[str, Any]:
@@ -831,6 +885,11 @@ class AgentManager:
         no_interaction_mode: bool = False,
         proxy_node: Optional[str] = None,
         agent_id: Optional[str] = None,
+        system_prompt: Optional[str] = None,
+        tool_allow: Optional[str] = None,
+        tool_deny: Optional[str] = None,
+        rule_allow: Optional[str] = None,
+        rule_deny: Optional[str] = None,
     ) -> List[str]:
         """构建 Agent 启动命令。
 
@@ -925,6 +984,18 @@ class AgentManager:
         # 添加代理节点参数（如果指定了）
         if proxy_node:
             cmd.extend(["--proxy-node", proxy_node])
+
+        # 添加高级选项（system_prompt / 工具白黑名单 / 规则白黑名单）
+        if system_prompt:
+            cmd.extend(["--system-prompt", str(system_prompt)])
+        for flag, value in (
+            ("--tool-allow", tool_allow),
+            ("--tool-deny", tool_deny),
+            ("--rule-allow", rule_allow),
+            ("--rule-deny", rule_deny),
+        ):
+            if value:
+                cmd.extend([flag, str(value)])
 
         # 添加额外参数
         if additional_args:

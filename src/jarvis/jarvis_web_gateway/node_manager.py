@@ -770,6 +770,11 @@ class NodeConnectionManager:
                 proxy_node=payload.get("proxy_node"),
                 owner_id=payload.get("owner_id"),
                 access_acl=payload.get("access_acl"),
+                system_prompt=payload.get("system_prompt"),
+                tool_allow=payload.get("tool_allow"),
+                tool_deny=payload.get("tool_deny"),
+                rule_allow=payload.get("rule_allow"),
+                rule_deny=payload.get("rule_deny"),
             )
             self._node_runtime.agent_route_registry.register(
                 AgentRouteInfo(

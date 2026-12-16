@@ -345,6 +345,54 @@ class TestApplyRoleToAgent:
         assert rm.load_calls == []
         assert agent.loaded_rule_names == set()
 
+    def test_apply_explicit_overrides_after_role(self, api):
+        """显式高级选项在角色之后应用，优先于角色档案。"""
+        from jarvis.jarvis_agent.role_profiles import (
+            apply_explicit_overrides_to_agent,
+            apply_role_to_agent,
+        )
+
+        self._save_role(
+            api,
+            system_prompt="角色提示词",
+            tools={"allow": ["read_code", "execute_script"]},
+            rules={"allow": ["builtin:a"]},
+        )
+        agent = _FakeAgent(
+            ["read_code", "execute_script", "write_file"], loaded_rules=["builtin:a"]
+        )
+        apply_role_to_agent(agent, "r1")
+        assert agent.system_prompt == "角色提示词"
+        assert set(agent.output_handler[0].tools) == {"read_code", "execute_script"}
+        assert agent.loaded_rule_names == {"builtin:a"}
+        apply_explicit_overrides_to_agent(
+            agent,
+            system_prompt="显式提示词",
+            tool_filter={"allow": ["write_file"], "deny": []},
+            rule_filter={"allow": ["builtin:b"], "deny": []},
+        )
+        assert agent.system_prompt == "显式提示词"
+        # execute_script 为必选工具始终保留
+        assert set(agent.output_handler[0].tools) == {"write_file", "execute_script"}
+        assert agent.loaded_rule_names == {"builtin:b"}
+    def test_apply_explicit_overrides_empty_is_noop(self):
+        from jarvis.jarvis_agent.role_profiles import (
+            apply_explicit_overrides_to_agent,
+        )
+
+        agent = _FakeAgent(["read_code"], loaded_rules=["builtin:a"])
+        apply_explicit_overrides_to_agent(
+            agent,
+            system_prompt="  ",
+            tool_filter={"allow": [], "deny": []},
+            rule_filter={"allow": [], "deny": []},
+        )
+        assert agent.system_prompt == "default prompt"
+        assert agent._setup_calls == 0
+        assert set(agent.output_handler[0].tools) == {"read_code"}
+        assert agent.rules_manager.loaded_rules == {"builtin:a"}
+        assert agent.rules_manager.unload_calls == []
+        assert agent.rules_manager.load_calls == []
     def test_agent_without_rules_manager_or_registry(self, api):
         from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
 
@@ -855,6 +903,39 @@ class TestRoleCliWiring:
         assert applied["agent"] is agent
         assert applied["role_id"] == "reviewer"
 
+    def test_agent_manager_explicit_overrides_after_role(self, monkeypatch):
+        from jarvis.jarvis_agent import agent_manager as am
+
+        calls = []
+
+        class FakeAgent:
+            def __init__(self, **kwargs):
+                pass
+
+        monkeypatch.setattr(am, "Agent", FakeAgent)
+        monkeypatch.setattr(
+            "jarvis.jarvis_agent.role_profiles.apply_role_to_agent",
+            lambda agent, role_id: calls.append(("role", role_id)),
+        )
+        monkeypatch.setattr(
+            "jarvis.jarvis_agent.role_profiles.apply_explicit_overrides_to_agent",
+            lambda agent, **kwargs: calls.append(("override", kwargs)),
+        )
+        mgr = am.AgentManager(
+            role_id="reviewer",
+            system_prompt="显式提示词",
+            tool_allow="read_code",
+            tool_deny="write_file",
+            rule_allow="builtin:a",
+            rule_deny="builtin:b",
+        )
+        mgr.initialize()
+        assert calls[0] == ("role", "reviewer")
+        assert calls[1][0] == "override"
+        kwargs = calls[1][1]
+        assert kwargs["system_prompt"] == "显式提示词"
+        assert kwargs["tool_filter"] == {"allow": "read_code", "deny": "write_file"}
+        assert kwargs["rule_filter"] == {"allow": "builtin:a", "deny": "builtin:b"}
     def test_agent_manager_initialize_without_role(self, monkeypatch):
         from jarvis.jarvis_agent import agent_manager as am
 
@@ -900,6 +981,51 @@ class TestRoleCliWiring:
         assert "--role" in cmd
         assert cmd[cmd.index("--role") + 1] == "reviewer"
 
+    def test_gateway_build_command_includes_advanced_options(self):
+        from jarvis.jarvis_web_gateway.agent_manager import AgentManager
+
+        mgr = AgentManager()
+        cmd = mgr._build_command(
+            agent_type="agent",
+            port=12345,
+            llm_group="default",
+            tool_group="",
+            config_file=None,
+            task=None,
+            additional_args={"role": "reviewer"},
+            system_prompt="你是评审助手",
+            tool_allow="read_code,execute_script",
+            tool_deny="write_file",
+            rule_allow="builtin:a",
+            rule_deny="builtin:b",
+        )
+        assert cmd[cmd.index("--system-prompt") + 1] == "你是评审助手"
+        assert cmd[cmd.index("--tool-allow") + 1] == "read_code,execute_script"
+        assert cmd[cmd.index("--tool-deny") + 1] == "write_file"
+        assert cmd[cmd.index("--rule-allow") + 1] == "builtin:a"
+        assert cmd[cmd.index("--rule-deny") + 1] == "builtin:b"
+        assert cmd[cmd.index("--role") + 1] == "reviewer"
+    def test_gateway_build_command_omits_empty_advanced_options(self):
+        from jarvis.jarvis_web_gateway.agent_manager import AgentManager
+
+        mgr = AgentManager()
+        cmd = mgr._build_command(
+            agent_type="agent",
+            port=12345,
+            llm_group="default",
+            tool_group="",
+            config_file=None,
+            task=None,
+            additional_args=None,
+        )
+        for flag in (
+            "--system-prompt",
+            "--tool-allow",
+            "--tool-deny",
+            "--rule-allow",
+            "--rule-deny",
+        ):
+            assert flag not in cmd
     def test_gateway_build_command_multiple_additional_args(self):
         from jarvis.jarvis_web_gateway.agent_manager import AgentManager
 

@@ -34,9 +34,20 @@ class AgentManager:
         optimize_system_prompt: bool = False,
         quick_mode: bool = False,
         role_id: Optional[str] = None,
+        system_prompt: Optional[str] = None,
+        tool_allow: Optional[str] = None,
+        tool_deny: Optional[str] = None,
+        rule_allow: Optional[str] = None,
+        rule_deny: Optional[str] = None,
     ):
         self.tool_group = tool_group
         self.role_id = role_id
+        # 高级选项（显式覆盖角色/默认配置）：系统提示词、工具白黑名单、规则白黑名单
+        self.system_prompt = system_prompt
+        self.tool_allow = tool_allow
+        self.tool_deny = tool_deny
+        self.rule_allow = rule_allow
+        self.rule_deny = rule_deny
         self.restore_session = restore_session
         self.use_methodology = use_methodology
         self.use_analysis = use_analysis
@@ -49,6 +60,39 @@ class AgentManager:
         self.rule_names = rule_names
         self.optimize_system_prompt = optimize_system_prompt
         self.quick_mode = quick_mode
+
+    def _has_explicit_overrides(self) -> bool:
+        """是否设置了任一高级选项（system_prompt / 工具过滤 / 规则过滤）。"""
+        return bool(
+            str(self.system_prompt or "").strip()
+            or self.tool_allow
+            or self.tool_deny
+            or self.rule_allow
+            or self.rule_deny
+        )
+
+    def _build_explicit_filters(self) -> tuple:
+        """把逗号分隔的白黑名单规整为 {allow, deny} 结构。"""
+        return (
+            {"allow": self.tool_allow, "deny": self.tool_deny},
+            {"allow": self.rule_allow, "deny": self.rule_deny},
+        )
+
+    def _apply_explicit_overrides(self, agent: Agent) -> None:
+        """应用高级选项（在角色应用之后执行，显式参数优先）。"""
+        if not self._has_explicit_overrides():
+            return
+        from jarvis.jarvis_agent.role_profiles import (
+            apply_explicit_overrides_to_agent,
+        )
+
+        tool_filter, rule_filter = self._build_explicit_filters()
+        apply_explicit_overrides_to_agent(
+            agent,
+            system_prompt=self.system_prompt,
+            tool_filter=tool_filter,
+            rule_filter=rule_filter,
+        )
 
     def _merge_rule_names(self, cli_rule_names: Optional[str]) -> Optional[str]:
         """合并配置文件默认规则和命令行规则
@@ -112,6 +156,8 @@ class AgentManager:
             from jarvis.jarvis_agent.role_profiles import apply_role_to_agent
 
             apply_role_to_agent(self.agent, self.role_id)
+        # 应用高级选项（显式参数优先于角色档案）
+        self._apply_explicit_overrides(self.agent)
 
         # 尝试恢复会话
         if self.restore_session:

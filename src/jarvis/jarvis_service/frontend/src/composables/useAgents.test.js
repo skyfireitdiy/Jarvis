@@ -130,6 +130,11 @@ function makeHarness(overrides = {}) {
   const newAgentAccessAclInteract = ref([])
   const newAgentRoleId = ref('')
   const newAgentRoleName = ref('')
+  const newAgentSystemPrompt = ref('')
+  const newAgentToolAllow = ref('')
+  const newAgentToolDeny = ref('')
+  const newAgentRuleAllow = ref('')
+  const newAgentRuleDeny = ref('')
   const availableUserOptions = ref([])
   const availableNodeOptions = ref([])
   const userAccessibleNodes = ref([])
@@ -285,6 +290,11 @@ function makeHarness(overrides = {}) {
     newAgentAccessAclInteract,
     newAgentRoleId,
     newAgentRoleName,
+    newAgentSystemPrompt,
+    newAgentToolAllow,
+    newAgentToolDeny,
+    newAgentRuleAllow,
+    newAgentRuleDeny,
     availableUserOptions,
     availableNodeOptions,
     userAccessibleNodes,
@@ -443,6 +453,11 @@ function makeHarness(overrides = {}) {
     newAgentAccessAclInteract,
     newAgentRoleId,
     newAgentRoleName,
+    newAgentSystemPrompt,
+    newAgentToolAllow,
+    newAgentToolDeny,
+    newAgentRuleAllow,
+    newAgentRuleDeny,
     availableUserOptions,
     availableNodeOptions,
     userAccessibleNodes,
@@ -1610,6 +1625,83 @@ describe('useAgents', () => {
     // 创建成功后重置角色预填，避免影响下一次创建
     expect(newAgentRoleId.value).toBe('')
     expect(newAgentRoleName.value).toBe('')
+  })
+  it('openCreateAgentModal：预填高级选项（支持字符串与数组）', async () => {
+    const h = makeHarness()
+    h.fetchWithAuth.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: [] }),
+    })
+    await h.api.openCreateAgentModal('', {
+      systemPrompt: '你是评审助手',
+      toolAllow: ['read_file', 'execute_script'],
+      toolDeny: 'execute_script',
+      ruleAllow: 'code_style',
+      ruleDeny: ['legacy_rule'],
+    })
+    expect(h.newAgentSystemPrompt.value).toBe('你是评审助手')
+    expect(h.newAgentToolAllow.value).toBe('read_file,execute_script')
+    expect(h.newAgentToolDeny.value).toBe('execute_script')
+    expect(h.newAgentRuleAllow.value).toBe('code_style')
+    expect(h.newAgentRuleDeny.value).toBe('legacy_rule')
+  })
+  it('openCreateAgentModal：未传高级选项时清空上一次预填', async () => {
+    const h = makeHarness()
+    h.fetchWithAuth.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: [] }),
+    })
+    await h.api.openCreateAgentModal('', { systemPrompt: 'x', toolAllow: 'a' })
+    await h.api.openCreateAgentModal('', { nodeId: 'master' })
+    expect(h.newAgentSystemPrompt.value).toBe('')
+    expect(h.newAgentToolAllow.value).toBe('')
+    expect(h.newAgentToolDeny.value).toBe('')
+    expect(h.newAgentRuleAllow.value).toBe('')
+    expect(h.newAgentRuleDeny.value).toBe('')
+  })
+  it('createAgent：高级选项透传为 body 字段并在成功后重置', async () => {
+    const h = makeHarness()
+    h.newAgentDir.value = '/tmp/work'
+    h.newAgentName.value = '高级Agent'
+    h.newAgentSystemPrompt.value = ' 你是评审助手 '
+    h.newAgentToolAllow.value = 'read_file,execute_script'
+    h.newAgentToolDeny.value = 'execute_script'
+    h.newAgentRuleAllow.value = 'code_style'
+    h.newAgentRuleDeny.value = 'legacy_rule'
+    h.fetchWithAuth.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: { agent_id: 'a3', name: '高级Agent', node_id: 'master' } }),
+    })
+    await h.api.createAgent()
+    const postCall = h.fetchWithAuth.mock.calls.find(([, opts]) => opts && opts.method === 'POST')
+    const body = JSON.parse(postCall[1].body)
+    expect(body.system_prompt).toBe('你是评审助手')
+    expect(body.tool_allow).toBe('read_file,execute_script')
+    expect(body.tool_deny).toBe('execute_script')
+    expect(body.rule_allow).toBe('code_style')
+    expect(body.rule_deny).toBe('legacy_rule')
+    expect(h.newAgentSystemPrompt.value).toBe('')
+    expect(h.newAgentToolAllow.value).toBe('')
+    expect(h.newAgentToolDeny.value).toBe('')
+    expect(h.newAgentRuleAllow.value).toBe('')
+    expect(h.newAgentRuleDeny.value).toBe('')
+  })
+  it('createAgent：高级选项为空时不传对应 body 字段', async () => {
+    const h = makeHarness()
+    h.newAgentDir.value = '/tmp/work'
+    h.newAgentName.value = '普通Agent'
+    h.fetchWithAuth.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: { agent_id: 'a4', name: '普通Agent', node_id: 'master' } }),
+    })
+    await h.api.createAgent()
+    const postCall = h.fetchWithAuth.mock.calls.find(([, opts]) => opts && opts.method === 'POST')
+    const body = JSON.parse(postCall[1].body)
+    expect(body.system_prompt).toBeUndefined()
+    expect(body.tool_allow).toBeUndefined()
+    expect(body.tool_deny).toBeUndefined()
+    expect(body.rule_allow).toBeUndefined()
+    expect(body.rule_deny).toBeUndefined()
   })
   it('createAgent：未预填 role 时不传 additional_args', async () => {
     const { api, fetchWithAuth, newAgentDir, newAgentName } = makeHarness()
