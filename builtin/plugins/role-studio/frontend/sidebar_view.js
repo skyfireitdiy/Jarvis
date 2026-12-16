@@ -321,6 +321,66 @@ const SIDEBAR_CSS = `
   flex: 1 1 140px;
   width: auto;
 }
+.role-studio-tab .rs-when-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px dashed var(--color-border-subtle, rgba(32, 200, 255, 0.15));
+  border-radius: var(--tile-radius-xs, 6px);
+}
+.role-studio-tab .rs-when-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.role-studio-tab .rs-when-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-accent, #20c8ff);
+}
+.role-studio-tab .rs-when-joiner {
+  padding: 3px 6px;
+  border: 1px solid var(--color-border, rgba(32, 200, 255, 0.25));
+  border-radius: 4px;
+  background: var(--color-bg-primary, #060911);
+  color: var(--color-text-primary, #d6e4f0);
+  font-size: 11px;
+}
+.role-studio-tab .rs-when-clause {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.role-studio-tab .rs-when-clause > input {
+  padding: 4px 6px;
+  border: 1px solid var(--color-border, rgba(32, 200, 255, 0.25));
+  border-radius: 4px;
+  background: var(--color-bg-primary, #060911);
+  color: var(--color-text-primary, #d6e4f0);
+  font-size: 12px;
+  min-width: 0;
+  outline: none;
+}
+.role-studio-tab .rs-when-ref { flex: 2 1 140px; }
+.role-studio-tab .rs-when-op { flex: 0 0 auto; }
+.role-studio-tab .rs-when-val { flex: 1 1 90px; }
+.role-studio-tab .rs-when-clause > select {
+  padding: 4px 6px;
+  border: 1px solid var(--color-border, rgba(32, 200, 255, 0.25));
+  border-radius: 4px;
+  background: var(--color-bg-primary, #060911);
+  color: var(--color-text-primary, #d6e4f0);
+  font-size: 12px;
+}
+.role-studio-tab .rs-when-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
 .role-studio-tab .rs-dag-wrap {
   width: 100%;
   overflow: auto;
@@ -553,6 +613,111 @@ function rsEdgePath(fromPos, toPos) {
   return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 }
 
+// 条件表达式（when）可视化构建器用的内联工具。
+// 插件 JS 经 Blob URL 加载，不能 import 宿主模块，故这里内联最小实现。
+const RS_WHEN_OPS = ["==", "!=", ">=", "<=", ">", "<"];
+const RS_WHEN_LITERAL_OPS = ["==", "!=", ">=", "<=", ">", "<", "contains"];
+// 把任意值格式化为表达式字面量：数字/布尔原样，其它加单引号（内部单引号转义）
+function rsWhenLiteral(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value === "boolean") return value ? "true" : "false";
+  const text = String(value == null ? "" : value).trim();
+  if (text === "true" || text === "false") return text;
+  if (/^-?\d+(\.\d+)?$/.test(text)) return text;
+  return "'" + text.replace(/'/g, "\\'") + "'";
+}
+// 把字面量文本还原为可编辑文本（去引号）
+function rsWhenUnquote(text) {
+  let t = String(text == null ? "" : text).trim();
+  if (t.length >= 2 && ((t[0] === "'" && t[t.length - 1] === "'") || (t[0] === '"' && t[t.length - 1] === '"'))) {
+    t = t.slice(1, -1).replace(/\\(['"])/g, "$1");
+  }
+  return t;
+}
+// 解析单个条件子句（如 "verify.pass_rate >= 0.9"）为可视化数据
+function rsParseClause(text) {
+  const raw = String(text || "").trim();
+  const clause = { raw, ref: "", field: "", op: "==", value: "" };
+  if (!raw) return clause;
+  const contains = /^contains\(\s*([A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)\s*,\s*(.+?)\s*\)$/.exec(raw);
+  if (contains) {
+    clause.ref = contains[1];
+    clause.op = "contains";
+    clause.value = rsWhenUnquote(contains[2]);
+    return clause;
+  }
+  for (const op of RS_WHEN_OPS) {
+    const idx = raw.indexOf(op);
+    if (idx > 0) {
+      const left = raw.slice(0, idx).trim();
+      const right = raw.slice(idx + op.length).trim();
+      if (/^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(left)) {
+        clause.ref = left;
+        clause.op = op;
+        clause.value = rsWhenUnquote(right);
+        return clause;
+      }
+    }
+  }
+  // 不是标准子句（如 !a.b、嵌套括号等）→ 原样保留，由用户编辑
+  return clause;
+}
+// 把可视化数据拼回单个条件子句
+function rsBuildClause(clause) {
+  const ref = String((clause && clause.ref) || "").trim();
+  if (!ref) return "";
+  const op = (clause && clause.op) || "==";
+  const value = (clause && clause.value) || "";
+  if (op === "contains") return `contains(${ref}, ${rsWhenLiteral(value)})`;
+  return `${ref} ${op} ${rsWhenLiteral(value)}`;
+}
+// 把 when 表达式拆为顶层子句（按 && 或 || 分割，忽略引号/括号内）
+function rsSplitClauses(expr) {
+  const text = String(expr || "").trim();
+  if (!text) return [];
+  const parts = [];
+  let depth = 0;
+  let quote = "";
+  let cur = "";
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = "";
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "(") {
+      depth += 1;
+      cur += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === ")") {
+      depth -= 1;
+      cur += ch;
+      i += 1;
+      continue;
+    }
+    if (depth === 0 && (text.startsWith("&&", i) || text.startsWith("||", i))) {
+      parts.push(cur.trim());
+      cur = "";
+      i += 2;
+      continue;
+    }
+    cur += ch;
+    i += 1;
+  }
+  parts.push(cur.trim());
+  return parts.filter(Boolean);
+}
 // 把逗号分隔/数组文本规整为去重字符串数组
 function toList(value) {
   if (Array.isArray(value)) {
@@ -671,6 +836,52 @@ export default {
     const editingWorkflow = ref(null);
     const isNewWorkflow = ref(false);
     const stageDraft = reactive(emptyStage());
+    // 条件（when）可视化构建器：把 when 拆成子句列表（字段/运算符/值），
+    // 修改任一子句即拼回 stageDraft.when；用户也可直接手写 when 表达式。
+    const whenBuilder = reactive({ clauses: [], joiner: "&&" });
+    // 常用条件模板（一键填入）
+    const whenTemplates = [
+      { label: "上游成功 (status == completed)", value: "{stage}.status == 'completed'" },
+      { label: "上游失败 (status == failed)", value: "{stage}.status == 'failed'" },
+      { label: "字段为 true", value: "{stage}.ok == true" },
+      { label: "字段包含文本", value: "contains({stage}.output, '关键词')" },
+    ];
+    function syncWhenBuilderFromText(expr) {
+      const text = String(expr || "").trim();
+      // 检测顶层连接符（默认 &&；若全是 || 则用 ||）
+      let joiner = "&&";
+      if (text && !text.includes("&&") && text.includes("||")) joiner = "||";
+      whenBuilder.joiner = joiner;
+      whenBuilder.clauses = rsSplitClauses(text).map((part) => rsParseClause(part));
+    }
+    function syncWhenTextFromBuilder() {
+      const parts = whenBuilder.clauses.map((c) => rsBuildClause(c)).filter(Boolean);
+      const text = parts.join(whenBuilder.joiner === "||" ? " || " : " && ");
+      stageDraft.when = text;
+    }
+    function addWhenClause() {
+      whenBuilder.clauses.push({ raw: "", ref: "", field: "", op: "==", value: "" });
+    }
+    function removeWhenClause(index) {
+      whenBuilder.clauses.splice(index, 1);
+      syncWhenTextFromBuilder();
+    }
+    function onWhenClauseChange() {
+      syncWhenTextFromBuilder();
+    }
+    function onWhenJoinerChange() {
+      syncWhenTextFromBuilder();
+    }
+    function applyWhenTemplate(tpl) {
+      // 模板里的 {stage} 用第一个可选阶段（或已选依赖）替换
+      const deps = toList(stageDraft.depends_on);
+      const fallback = deps[0] || stageNameOptions.value[0] || "stage";
+      stageDraft.when = String(tpl.value || "").replace("{stage}", fallback);
+      syncWhenBuilderFromText(stageDraft.when);
+    }
+    function onWhenTextInput() {
+      syncWhenBuilderFromText(stageDraft.when);
+    }
     // 图形化画布：当前选中的阶段（null 表示新增模式）
     const selectedStage = ref(null);
     const stageLayout = computed(() => {
@@ -714,10 +925,12 @@ export default {
         output: st.output || "",
         when: st.when || "",
       });
+      syncWhenBuilderFromText(stageDraft.when);
     }
     function resetStageDraft() {
       selectedStage.value = null;
       Object.assign(stageDraft, emptyStage());
+      syncWhenBuilderFromText("");
     }
     // 画布拖拽连线：dragFrom 记录被拖拽的源阶段
     const dragFrom = ref(null);
@@ -1290,6 +1503,14 @@ export default {
       editingWorkflow,
       isNewWorkflow,
       stageDraft,
+      whenBuilder,
+      whenTemplates,
+      addWhenClause,
+      removeWhenClause,
+      onWhenClauseChange,
+      onWhenJoinerChange,
+      applyWhenTemplate,
+      onWhenTextInput,
       selectedStage,
       stageLayout,
       RS_DAG_NODE_W: RS_DAG_LAYOUT.NODE_W,
@@ -1640,8 +1861,31 @@ export default {
             </div>
             <div class="rs-form-row">
               <label>条件（when，可选）</label>
-              <input v-model="stageDraft.when" placeholder="如 verify.status == 'completed' && verify.pass_rate >= 0.9" />
+              <input v-model="stageDraft.when" @input="onWhenTextInput" placeholder="如 verify.status == 'completed' && verify.pass_rate >= 0.9" />
               <span class="rs-hint">引用上游阶段名.字段（status_file 或产物 JSON），支持 == != >= <= > < 与 && || !；不满足则跳过本阶段及其下游</span>
+            </div>
+            <div class="rs-when-builder">
+              <div class="rs-when-head">
+                <span class="rs-when-title">可视化条件（不懂表达式就用这里）</span>
+                <select class="rs-when-joiner" :value="whenBuilder.joiner" @change="whenBuilder.joiner = $event.target.value; onWhenJoinerChange()">
+                  <option value="&&">满足全部（且）</option>
+                  <option value="||">满足任一（或）</option>
+                </select>
+              </div>
+              <div v-for="(c, i) in whenBuilder.clauses" :key="'wc-' + i" class="rs-when-clause">
+                <input class="rs-when-ref" v-model="c.ref" @input="onWhenClauseChange" placeholder="上游阶段.字段，如 verify.status" />
+                <select class="rs-when-op" v-model="c.op" @change="onWhenClauseChange">
+                  <option v-for="op in ['==','!=','>=','<=','>','<','contains']" :key="op" :value="op">{{ op }}</option>
+                </select>
+                <input class="rs-when-val" v-model="c.value" @input="onWhenClauseChange" placeholder="值，如 completed 或 0.9" />
+                <button class="rs-btn sm icon" title="删除条件" aria-label="删除条件" @click="removeWhenClause(i)">×</button>
+              </div>
+              <div class="rs-when-actions">
+                <button class="rs-btn sm" @click="addWhenClause">+ 添加条件</button>
+                <span class="rs-hint">常用模板：</span>
+                <button v-for="(t, ti) in whenTemplates" :key="'wt-' + ti" class="rs-btn sm" @click="applyWhenTemplate(t)">{{ t.label }}</button>
+              </div>
+              <span class="rs-hint">字段来源：上游阶段的 status_file 或产物 JSON 中的字段（如 status、output）；可在该阶段任务里要求 Agent 输出对应字段。</span>
             </div>
             <div class="rs-actions">
               <button v-if="selectedStage" class="rs-btn primary" @click="saveStageDraft">保存阶段修改</button>

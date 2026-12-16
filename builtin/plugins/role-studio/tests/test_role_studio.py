@@ -1252,6 +1252,31 @@ class TestFrontendExtension:
         assert 'v-model="stageDraft.when"' in src
         assert "条件（when，可选）" in src
 
+    def test_sidebar_view_when_builder(self):
+        """条件 when 提供可视化构建器：子句拆分/拼回、模板、UI 与同步。"""
+        src = (_PLUGIN_DIR / "frontend" / "sidebar_view.js").read_text(encoding="utf-8")
+        # 内联解析/拼回工具
+        assert "function rsWhenLiteral(" in src
+        assert "function rsParseClause(" in src
+        assert "function rsBuildClause(" in src
+        assert "function rsSplitClauses(" in src
+        # 构建器状态与同步
+        assert "const whenBuilder = reactive(" in src
+        assert "function syncWhenBuilderFromText(" in src
+        assert "function syncWhenTextFromBuilder(" in src
+        assert "function applyWhenTemplate(" in src
+        # UI：子句编辑行 + 模板按钮
+        assert 'class="rs-when-builder"' in src
+        assert 'class="rs-when-clause"' in src
+        assert "可视化条件" in src
+        assert "添加条件" in src
+        assert "常用模板" in src
+        # 手写表达式与构建器双向同步
+        assert '@input="onWhenTextInput"' in src
+        assert "onWhenClauseChange" in src
+        # 样式作用域包裹
+        assert ".role-studio-tab .rs-when-builder" in src
+
     def test_plugin_list_exposes_sidebar_views(self):
         from jarvis.jarvis_agent.utils import list_plugins_info
 
