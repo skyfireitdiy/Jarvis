@@ -215,8 +215,9 @@ export function useAgents({
   const dirDialogContext = ref('create-agent')
   // 查看工具
   const showToolsModal = ref(false)
-  const toolsContent = ref({ all_tools: [], allowed_tools: null })
+  const toolsContent = ref({ all_tools: [], allowed_tools: null, dont_use: [], tool_group: '' })
   const toolsLoading = ref(false)
+  const toolsDontUseSaving = ref(false)
   // Agent ACL编辑
   const showEditAccessModal = ref(false)
   const editingAccessAgent = ref(null)
@@ -1985,7 +1986,7 @@ export function useAgents({
 
       if (!response.ok) {
         console.warn(`[TOOLS] Failed to fetch tools for agent ${agent.agent_id}:`, response.status)
-        toolsContent.value = { all_tools: [], allowed_tools: null }
+        toolsContent.value = { all_tools: [], allowed_tools: null, dont_use: [], tool_group: '' }
         return
       }
 
@@ -2007,11 +2008,13 @@ export function useAgents({
 
       toolsContent.value = {
         all_tools: allTools,
-        allowed_tools: allowedTools
+        allowed_tools: allowedTools,
+        dont_use: Array.isArray(result.dont_use) ? result.dont_use : [],
+        tool_group: result.tool_group || ''
       }
     } catch (error) {
       console.error('[TOOLS] Error fetching tools:', error)
-      toolsContent.value = { all_tools: [], allowed_tools: null }
+      toolsContent.value = { all_tools: [], allowed_tools: null, dont_use: [], tool_group: '' }
     } finally {
       toolsLoading.value = false
     }
@@ -2019,6 +2022,46 @@ export function useAgents({
 
 
 
+  // 保存工具黑名单（dont_use）：勾选后写入当前 tool_group 并持久化
+  async function saveToolsDontUse(agent, dontUseList) {
+    if (!agent || !agent.agent_id) {
+      console.warn('[TOOLS] Invalid agent for dont_use save:', agent)
+      return false
+    }
+    toolsDontUseSaving.value = true
+    try {
+      const { host, port } = getGatewayAddress()
+      const targetNodeId = String(agent?.node_id || '').trim() || String(getCurrentAgentNodeId() || 'master').trim() || 'master'
+      const response = await fetchWithAuth(
+        buildNodeHttpUrl(host, port, targetNodeId, `agent/${agent.agent_id}/tools/dont_use`),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dont_use: Array.isArray(dontUseList) ? dontUseList : [] })
+        }
+      )
+      const result = await response.json().catch(() => ({}))
+      if (!response.ok || result.success === false) {
+        const msg = result.error || `保存工具黑名单失败 (${response.status})`
+        console.warn('[TOOLS] saveToolsDontUse failed:', msg)
+        showToast(msg, 'error')
+        return false
+      }
+      toolsContent.value = {
+        ...toolsContent.value,
+        dont_use: Array.isArray(result.dont_use) ? result.dont_use : (Array.isArray(dontUseList) ? dontUseList : []),
+        tool_group: result.tool_group || toolsContent.value.tool_group || ''
+      }
+      showToast('工具黑名单已保存', 'success')
+      return true
+    } catch (error) {
+      console.error('[TOOLS] Error saving dont_use:', error)
+      showToast('保存工具黑名单失败', 'error')
+      return false
+    } finally {
+      toolsDontUseSaving.value = false
+    }
+  }
   // 重命名 Agent
   function renameAgent(agent) {
     renamingAgent.value = agent
@@ -2798,6 +2841,7 @@ export function useAgents({
     showToolsModal,
     toolsContent,
     toolsLoading,
+    toolsDontUseSaving,
     showEditAccessModal,
     editingAccessAgent,
     editAccessRead,
@@ -2868,6 +2912,7 @@ export function useAgents({
     enterQuietMode,
     enterAutoCompleteMode,
     viewTools,
+    saveToolsDontUse,
     renameAgent,
     confirmRename,
     editAgentAccess,

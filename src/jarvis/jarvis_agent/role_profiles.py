@@ -36,6 +36,21 @@ ROLE_STUDIO_PLUGIN = "role-studio"
 _ROLE_KEY_PREFIX = "role:"
 # 角色 id 允许的字符（与插件 api.py 校验保持一致）
 _ROLE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+# 内置默认角色 id：始终存在、不可删除，等价于「不指定角色」的默认 Agent 配置
+DEFAULT_ROLE_ID = "default"
+
+
+def build_default_role() -> Dict[str, Any]:
+    """构造内置默认角色（无任何过滤，即默认 Agent 配置）。"""
+    return {
+        "id": DEFAULT_ROLE_ID,
+        "name": "默认角色",
+        "description": "内置默认角色（不可删除）：使用默认 Agent 配置，不做任何过滤",
+        "system_prompt": "",
+        "tools": {"allow": [], "deny": []},
+        "rules": {"allow": [], "deny": []},
+        "builtin": True,
+    }
 def validate_role_id(role_id: str) -> Optional[str]:
     """校验角色 id；合法返回 None，非法返回错误信息。"""
     rid = str(role_id or "").strip()
@@ -55,11 +70,13 @@ def load_role(role_id: str) -> Optional[Dict[str, Any]]:
         from jarvis.jarvis_agent.plugin_context import get_plugin_data
         data = get_plugin_data(ROLE_STUDIO_PLUGIN, _role_key(rid))
     except Exception:
-        return None
+        data = None
     if not isinstance(data, dict):
-        return None
+        return build_default_role() if rid == DEFAULT_ROLE_ID else None
     role = dict(data)
     role.setdefault("id", rid)
+    if rid == DEFAULT_ROLE_ID:
+        role["builtin"] = True
     return role
 def list_roles() -> List[Dict[str, Any]]:
     """列出全部角色（按 id 排序）。"""
@@ -82,6 +99,11 @@ def list_roles() -> List[Dict[str, Any]]:
             role = dict(data)
             role.setdefault("id", rid)
             roles.append(role)
+    if not any(str(r.get("id", "")) == DEFAULT_ROLE_ID for r in roles):
+        roles.append(build_default_role())
+    for role in roles:
+        if str(role.get("id", "")) == DEFAULT_ROLE_ID:
+            role["builtin"] = True
     roles.sort(key=lambda r: str(r.get("id", "")))
     return roles
 def _as_str_list(value: Any) -> List[str]:
@@ -239,6 +261,8 @@ def _apply_rule_filter_to_agent(agent: Any, rule_filter: Dict[str, List[str]]) -
         pass
 __all__ = [
     "ROLE_STUDIO_PLUGIN",
+    "DEFAULT_ROLE_ID",
+    "build_default_role",
     "validate_role_id",
     "load_role",
     "list_roles",

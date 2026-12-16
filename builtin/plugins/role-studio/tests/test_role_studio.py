@@ -97,7 +97,7 @@ class TestRoleProfilesStorage:
         assert role["system_prompt"] == "你是严格的代码审查员"
         assert role["tools"] == {"allow": ["read_code"], "deny": ["search_web"]}
         assert role["rules"] == {"allow": ["orchestrator"], "deny": []}
-        assert [x["id"] for x in list_roles()] == ["reviewer"]
+        assert [x["id"] for x in list_roles()] == ["default", "reviewer"]
 
     def test_list_roles_sorted(self, api):
         from jarvis.jarvis_agent.role_profiles import list_roles
@@ -105,14 +105,23 @@ class TestRoleProfilesStorage:
         api.save_role({"id": "zeta"})
         api.save_role({"id": "alpha"})
         api.save_role({"id": "mid"})
-        assert [r["id"] for r in list_roles()] == ["alpha", "mid", "zeta"]
+        assert [r["id"] for r in list_roles()] == ["alpha", "default", "mid", "zeta"]
 
     def test_list_roles_ignores_non_role_keys(self, api):
         from jarvis.jarvis_agent.role_profiles import list_roles
 
         api.save_role({"id": "a"})
         api.save_workflow({"id": "wf1", "stages": []})
-        assert [r["id"] for r in list_roles()] == ["a"]
+        assert [r["id"] for r in list_roles()] == ["a", "default"]
+    def test_default_role_always_present_and_loadable(self):
+        from jarvis.jarvis_agent.role_profiles import DEFAULT_ROLE_ID, list_roles, load_role
+        roles = list_roles()
+        assert [r["id"] for r in roles] == [DEFAULT_ROLE_ID]
+        assert roles[0]["builtin"] is True
+        role = load_role(DEFAULT_ROLE_ID)
+        assert role is not None and role["builtin"] is True
+        assert role["tools"] == {"allow": [], "deny": []}
+        assert role["rules"] == {"allow": [], "deny": []}
 
 
 # ---------------------------------------------------------------------------
@@ -502,7 +511,7 @@ class TestPluginRoleCrud:
         api.save_role({"id": "r1", "name": "old"})
         api.save_role({"id": "r1", "name": "new"})
         assert api.get_role("r1")["data"]["role"]["name"] == "new"
-        assert len(api.list_roles()["data"]["roles"]) == 1
+        assert [r["id"] for r in api.list_roles()["data"]["roles"]] == ["r1", "default"]
 
     def test_get_role_missing_and_invalid(self, api):
         assert api.get_role("missing")["success"] is False
@@ -518,7 +527,31 @@ class TestPluginRoleCrud:
         api.save_role({"id": "b"})
         api.save_role({"id": "a"})
         roles = api.list_roles()["data"]["roles"]
-        assert [r["id"] for r in roles] == ["a", "b"]
+        assert [r["id"] for r in roles] == ["a", "b", "default"]
+        assert roles[-1]["builtin"] is True
+    def test_default_role_builtin_and_undeletable(self, api):
+        roles = api.list_roles()["data"]["roles"]
+        assert [r["id"] for r in roles] == ["default"]
+        assert roles[0]["builtin"] is True
+        assert api.get_role("default")["data"]["role"]["builtin"] is True
+        r = api.delete_role("default")
+        assert r["success"] is False
+        assert "不可删除" in r["error"]
+        assert api.get_role("default")["success"] is True
+        assert api.list_roles()["data"]["roles"][0]["id"] == "default"
+    def test_default_role_can_create_agent(self, api, monkeypatch):
+        captured = {}
+        class FakeGW:
+            def _create_agent(self, **kwargs):
+                captured.update(kwargs)
+                return {"success": True, "stdout": json.dumps({"agent_id": "a1"}), "stderr": ""}
+        monkeypatch.setattr(
+            "jarvis.jarvis_tools.gateway_manager.GatewayManagerTool",
+            lambda: FakeGW(),
+        )
+        r = api.create_agent_from_role(role_id="default", working_dir="/tmp")
+        assert r["success"] is True
+        assert captured["additional_args"] == {"role": "default"}
 
 
 # ---------------------------------------------------------------------------
@@ -915,8 +948,29 @@ class TestFrontendExtension:
             ".rs-stage-form",
             ".rs-actions",
             ".rs-empty",
+            ".rs-quick-filter",
         ):
             assert cls in src, f"缺少样式规则: {cls}"
+
+    def test_sidebar_view_role_filter_quick_filter(self):
+        """工具/规则的白名单与黑名单均为勾选网格，且各自支持快速过滤。"""
+        src = (_PLUGIN_DIR / "frontend" / "sidebar_view.js").read_text(encoding="utf-8")
+        assert "function toggleDeny" in src
+        assert "toggleDeny," in src  # setup 返回导出，模板才能调用
+        for name in ("toolAllowFilter", "toolDenyFilter", "ruleAllowFilter", "ruleDenyFilter"):
+            assert f'v-model="{name}"' in src, f"缺少快速过滤绑定: {name}"
+        for field in ("allow", "deny"):
+            for coll in ("availableTools", "availableRules"):
+                assert f"filterCandidates({coll}, editingRole." in src
+                assert f"'{field}')" in src
+        assert "denyText" not in src, "黑名单已改为勾选网格，不应残留逗号分隔文本框"
+    def test_sidebar_view_default_role_not_deletable(self):
+        """内置默认角色：删除按钮禁用，且删除逻辑拦截。"""
+        src = (_PLUGIN_DIR / "frontend" / "sidebar_view.js").read_text(encoding="utf-8")
+        assert "function isBuiltinRole" in src
+        assert "isBuiltinRole," in src
+        assert ":disabled=\"isBuiltinRole(role)\"" in src
+        assert "内置默认角色不可删除" in src
 
     def test_plugin_list_exposes_sidebar_views(self):
         from jarvis.jarvis_agent.utils import list_plugins_info

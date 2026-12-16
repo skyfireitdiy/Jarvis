@@ -142,6 +142,7 @@ function makeHarness(overrides = {}) {
   const showRulesModal = ref(false)
   const rulesContent = ref([])
   const rulesLoadedContent = ref('')
+  const toolsDontUseSaving = ref(false)
   const selectedTerminalNodeId = ref('')
   const chatName = ref('')
   const saveToHistory = vi.fn()
@@ -294,6 +295,7 @@ function makeHarness(overrides = {}) {
     showRulesModal,
     rulesContent,
     rulesLoadedContent,
+    toolsDontUseSaving,
     selectedTerminalNodeId,
     chatName,
     saveToHistory,
@@ -449,6 +451,7 @@ function makeHarness(overrides = {}) {
     showRulesModal,
     rulesContent,
     rulesLoadedContent,
+    toolsDontUseSaving,
     selectedTerminalNodeId,
     chatName,
     saveToHistory,
@@ -487,7 +490,7 @@ describe('useAgents', () => {
     const { api } = makeHarness()
     expect(api.dirDialogContext.value).toBe('create-agent')
     expect(api.showToolsModal.value).toBe(false)
-    expect(api.toolsContent.value).toEqual({ all_tools: [], allowed_tools: null })
+    expect(api.toolsContent.value).toEqual({ all_tools: [], allowed_tools: null, dont_use: [], tool_group: '' })
     expect(api.toolsLoading.value).toBe(false)
     expect(api.showEditAccessModal.value).toBe(false)
     expect(api.editingAccessAgent.value).toBe(null)

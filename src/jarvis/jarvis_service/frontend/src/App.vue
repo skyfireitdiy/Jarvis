@@ -1049,8 +1049,19 @@
           <button class="icon-btn" @click="showRulesModal = false" title="关闭">✕</button>
         </div>
         <div class="diff-modal-content">
+          <div class="rules-filter-bar">
+            <input
+              v-model="rulesFilterText"
+              class="rules-filter-input"
+              type="text"
+              placeholder="筛选规则（名称 / 路径 / 预览）..."
+              autocomplete="off"
+            />
+            <span v-if="rulesFilterText" class="rules-filter-count">{{ filteredRulesContent.length }} / {{ rulesContent.length }}</span>
+          </div>
           <div v-if="rulesLoading" class="diff-loading">加载中...</div>
           <div v-else-if="rulesContent.length === 0" class="diff-empty">暂无规则</div>
+          <div v-else-if="filteredRulesContent.length === 0" class="diff-empty">无匹配规则</div>
           <table v-else class="rules-table">
             <thead>
               <tr>
@@ -1061,7 +1072,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="rule in rulesContent" :key="rule.name" :title="rule.preview">
+              <tr v-for="rule in filteredRulesContent" :key="rule.name" :title="rule.preview">
                 <td>{{ rule.name }}</td>
                 <td>
                   <span :class="rule.is_loaded ? 'rule-loaded' : 'rule-not-loaded'">
@@ -1090,6 +1101,16 @@
           <button class="icon-btn" @click="showToolsModal = false" title="关闭">✕</button>
         </div>
         <div class="diff-modal-content">
+          <div class="rules-filter-bar">
+            <input
+              v-model="toolsFilterText"
+              class="rules-filter-input"
+              type="text"
+              placeholder="筛选工具（名称 / 描述）..."
+              autocomplete="off"
+            />
+            <span v-if="toolsFilterText" class="rules-filter-count">{{ filteredAllTools.length }} / {{ toolsContent.all_tools.length }}</span>
+          </div>
           <div v-if="toolsLoading" class="diff-loading">加载中...</div>
           <div v-else>
             <h4 class="tools-section-title">允许使用的工具</h4>
@@ -1108,17 +1129,37 @@
             </table>
             <div v-else class="diff-empty">无允许的工具</div>
 
-            <h4 class="tools-section-title">全量工具 ({{ toolsContent.all_tools.length }})</h4>
+            <h4 class="tools-section-title">
+              全量工具 ({{ toolsContent.all_tools.length }})
+              <span v-if="toolsContent.tool_group" class="tools-group-badge">工具组: {{ toolsContent.tool_group }}</span>
+            </h4>
+            <div v-if="!toolsContent.tool_group" class="tools-dontuse-hint">未配置 tool_group，无法保存黑名单（请在配置中设置 tool_group）</div>
+            <div v-else class="tools-dontuse-bar">
+              <span class="tools-dontuse-count">黑名单已选 {{ toolsDontUseDraft.length }} 项</span>
+              <button class="tools-dontuse-save" :disabled="toolsDontUseSaving" @click="saveToolsDontUseFromModal">
+                {{ toolsDontUseSaving ? '保存中...' : '保存黑名单' }}
+              </button>
+            </div>
             <div v-if="toolsContent.all_tools.length === 0" class="diff-empty">暂无工具</div>
+            <div v-else-if="filteredAllTools.length === 0" class="diff-empty">无匹配工具</div>
             <table v-else class="rules-table">
               <thead>
                 <tr>
+                  <th class="tools-dontuse-col">黑名单</th>
                   <th>工具名称</th>
                   <th>描述</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="tool in toolsContent.all_tools" :key="tool.name" :title="tool.description">
+                <tr v-for="tool in filteredAllTools" :key="tool.name" :title="tool.description">
+                  <td class="tools-dontuse-col">
+                    <input
+                      type="checkbox"
+                      :checked="toolsDontUseDraft.includes(tool.name)"
+                      :disabled="!toolsContent.tool_group"
+                      @change="toggleToolsDontUse(tool.name, $event.target.checked)"
+                    />
+                  </td>
                   <td>{{ tool.name }}</td>
                   <td class="rule-preview">{{ tool.description }}</td>
                 </tr>
@@ -3073,6 +3114,9 @@ const showRulesModal = ref(false)     // 显示rules浮动窗口
 const rulesContent = ref([])          // rules内容（规则列表）
 const rulesLoading = ref(false)       // 加载状态
 const rulesLoadedContent = ref('')    // 已加载规则的具体内容
+const rulesFilterText = ref('')       // 规则弹窗筛选关键词
+const toolsFilterText = ref('')       // 工具弹窗筛选关键词
+const toolsDontUseDraft = ref([])     // 工具黑名单勾选草稿（工具名列表）
 
 // 窗口z-index常量
 const BASE_Z_INDEX = 1000
@@ -5744,6 +5788,43 @@ function getCurrentAgentOrNull() {
   }
   return currentAgent.value || null
 }
+// ===== 规则/工具弹窗筛选 + 工具黑名单勾选 =====
+const filteredRulesContent = computed(() => {
+  const kw = (rulesFilterText.value || '').trim().toLowerCase()
+  const list = rulesContent.value || []
+  if (!kw) return list
+  return list.filter((rule) => {
+    const hay = [rule.name, rule.file_path, rule.preview].filter(Boolean).join(' ').toLowerCase()
+    return hay.includes(kw)
+  })
+})
+const filteredAllTools = computed(() => {
+  const kw = (toolsFilterText.value || '').trim().toLowerCase()
+  const list = (toolsContent.value && toolsContent.value.all_tools) || []
+  if (!kw) return list
+  return list.filter((tool) => {
+    const hay = [tool.name, tool.description].filter(Boolean).join(' ').toLowerCase()
+    return hay.includes(kw)
+  })
+})
+function toggleToolsDontUse(name, checked) {
+  const set = new Set(toolsDontUseDraft.value || [])
+  if (checked) set.add(name)
+  else set.delete(name)
+  toolsDontUseDraft.value = Array.from(set)
+}
+async function saveToolsDontUseFromModal() {
+  const agent = getCurrentAgentOrNull()
+  if (!agent) {
+    showToast('没有可操作的 Agent', 'error')
+    return
+  }
+  await saveToolsDontUse(agent, toolsDontUseDraft.value)
+}
+// 切换 Agent 或重新拉取工具后同步草稿
+watch(() => toolsContent.value?.dont_use, (val) => {
+  toolsDontUseDraft.value = Array.isArray(val) ? [...val] : []
+})
 // 切换当前 Agent 面板的自动滚动
 function toggleCurrentAutoScroll() {
   const panel = getCurrentPanel()
@@ -8252,6 +8333,7 @@ const {
   showToolsModal,
   toolsContent,
   toolsLoading,
+  toolsDontUseSaving,
   showEditAccessModal,
   editingAccessAgent,
   editAccessRead,
@@ -8321,6 +8403,7 @@ const {
   enterQuietMode,
   enterAutoCompleteMode,
   viewTools,
+  saveToolsDontUse,
   renameAgent,
   confirmRename,
   editAgentAccess,

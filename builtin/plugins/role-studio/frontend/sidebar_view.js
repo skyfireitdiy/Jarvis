@@ -104,6 +104,18 @@ const SIDEBAR_CSS = `
   border-color: var(--color-error, #ff3c48);
   color: var(--color-error, #ff3c48);
 }
+.role-studio-tab .rs-btn.icon {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+}
+.role-studio-tab .rs-btn.icon svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
 .role-studio-tab .rs-hint {
   font-size: 11px;
   color: var(--color-text-secondary, #8ba3b8);
@@ -236,6 +248,23 @@ const SIDEBAR_CSS = `
   color: var(--color-text-secondary, #8ba3b8);
   line-height: 1.4;
 }
+.role-studio-tab .rs-quick-filter {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border, rgba(32, 200, 255, 0.25));
+  border-radius: 4px;
+  background: var(--color-bg-primary, #060911);
+  color: var(--color-text-primary, #d6e4f0);
+  font-size: 12px;
+  font-family: inherit;
+  line-height: 1.5;
+  outline: none;
+  transition: border-color 0.15s;
+}
+.role-studio-tab .rs-quick-filter:focus {
+  border-color: var(--color-border-active, #20c8ff);
+}
 .role-studio-tab .rs-check-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
@@ -345,8 +374,8 @@ function emptyRole() {
     name: "",
     description: "",
     system_prompt: "",
-    tools: { ...emptyFilter(), denyText: "" },
-    rules: { ...emptyFilter(), denyText: "" },
+    tools: emptyFilter(),
+    rules: emptyFilter(),
   };
 }
 
@@ -468,6 +497,11 @@ export default {
     const availableRules = ref([]);
     const editingRole = ref(null); // 表单对象（null 表示不显示表单）
     const isNewRole = ref(false);
+    // 工具/规则白黑名单候选的快速过滤关键词
+    const toolAllowFilter = ref("");
+    const toolDenyFilter = ref("");
+    const ruleAllowFilter = ref("");
+    const ruleDenyFilter = ref("");
 
     // 从角色创建 Agent
     const createAgentRole = ref(null);
@@ -513,9 +547,17 @@ export default {
       }
     }
 
+    function resetQuickFilters() {
+      toolAllowFilter.value = "";
+      toolDenyFilter.value = "";
+      ruleAllowFilter.value = "";
+      ruleDenyFilter.value = "";
+    }
+
     function openNewRole() {
       editingRole.value = emptyRole();
       isNewRole.value = true;
+      resetQuickFilters();
     }
 
     function openEditRole(role) {
@@ -528,20 +570,20 @@ export default {
         tools: {
           allow: toList(copy.tools && copy.tools.allow),
           deny: toList(copy.tools && copy.tools.deny),
-          denyText: toList(copy.tools && copy.tools.deny).join(", "),
         },
         rules: {
           allow: toList(copy.rules && copy.rules.allow),
           deny: toList(copy.rules && copy.rules.deny),
-          denyText: toList(copy.rules && copy.rules.deny).join(", "),
         },
       };
       isNewRole.value = false;
+      resetQuickFilters();
     }
 
     function closeRoleForm() {
       editingRole.value = null;
       isNewRole.value = false;
+      resetQuickFilters();
     }
 
     async function saveRole() {
@@ -551,7 +593,6 @@ export default {
         toast("角色 id 不能为空", "error");
         return;
       }
-      // 去掉仅用于界面输入的 denyText 字段，避免写进角色数据
       const payload = {
         ...form,
         tools: { allow: form.tools.allow, deny: form.tools.deny },
@@ -567,7 +608,15 @@ export default {
       }
     }
 
+    function isBuiltinRole(role) {
+      return !!(role && (role.builtin || role.id === "default"));
+    }
+
     async function deleteRole(role) {
+      if (isBuiltinRole(role)) {
+        toast("内置默认角色不可删除", "error");
+        return;
+      }
       const ok = await confirmAction(`确认删除角色「${role.name || role.id}」？`);
       if (!ok) return;
       try {
@@ -591,17 +640,29 @@ export default {
       return Promise.resolve(window.confirm(message));
     }
 
-    // 工具/规则候选勾选：把候选名列表转成 {name, checked} 视图，勾选结果写回 allow
-    function filterCandidates(names, filter) {
-      const allow = new Set((filter && filter.allow) || []);
-      return names.map((name) => ({ name, checked: allow.has(name) }));
+    // 工具/规则候选勾选：把候选名列表转成 {name, checked} 视图，勾选结果写回 allow/deny。
+    // keyword 为快速过滤关键词（名称子串匹配，大小写不敏感）。
+    function filterCandidates(names, filter, keyword = "", field = "allow") {
+      const picked = new Set((filter && filter[field]) || []);
+      const kw = String(keyword || "").trim().toLowerCase();
+      return names
+        .filter((name) => !kw || String(name || "").toLowerCase().includes(kw))
+        .map((name) => ({ name, checked: picked.has(name) }));
+    }
+
+    function togglePick(filter, field, name, checked) {
+      const picked = new Set((filter && filter[field]) || []);
+      if (checked) picked.add(name);
+      else picked.delete(name);
+      filter[field] = Array.from(picked);
     }
 
     function toggleAllow(filter, name, checked) {
-      const allow = new Set((filter && filter.allow) || []);
-      if (checked) allow.add(name);
-      else allow.delete(name);
-      filter.allow = Array.from(allow);
+      togglePick(filter, "allow", name, checked);
+    }
+
+    function toggleDeny(filter, name, checked) {
+      togglePick(filter, "deny", name, checked);
     }
 
     // ---------------- 从角色创建 Agent ----------------
@@ -858,6 +919,7 @@ export default {
       closeRoleForm,
       saveRole,
       deleteRole,
+      isBuiltinRole,
       openCreateAgent,
       closeCreateAgent,
       pickWorkingDir,
@@ -873,6 +935,11 @@ export default {
       runWorkflow,
       filterCandidates,
       toggleAllow,
+      toggleDeny,
+      toolAllowFilter,
+      toolDenyFilter,
+      ruleAllowFilter,
+      ruleDenyFilter,
       toList,
       roleLabel,
     };
@@ -903,9 +970,9 @@ export default {
               <td>{{ summarizeFilter(role.tools) }}</td>
               <td>{{ summarizeFilter(role.rules) }}</td>
               <td class="rs-actions">
-                <button class="rs-btn sm" @click="openEditRole(role)">编辑</button>
-                <button class="rs-btn sm" @click="openCreateAgent(role)">创建 Agent</button>
-                <button class="rs-btn sm danger" @click="deleteRole(role)">删除</button>
+                <button class="rs-btn sm icon" title="编辑" aria-label="编辑" @click="openEditRole(role)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+                <button class="rs-btn sm icon" title="创建 Agent" aria-label="创建 Agent" @click="openCreateAgent(role)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg></button>
+                <button class="rs-btn sm icon danger" :disabled="isBuiltinRole(role)" :title="isBuiltinRole(role) ? '内置默认角色不可删除' : '删除'" aria-label="删除" @click="deleteRole(role)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg></button>
               </td>
             </tr>
             <tr v-if="roles.length === 0">
@@ -936,32 +1003,52 @@ export default {
 
           <div class="rs-filter-block">
             <div class="rs-filter-title">工具白名单（勾选即只保留；不勾选则全部可用）</div>
+            <input v-model="toolAllowFilter" class="rs-quick-filter" placeholder="快速过滤工具..." autocomplete="off" />
             <div class="rs-check-grid">
-              <label v-for="c in filterCandidates(availableTools, editingRole.tools)" :key="'t-allow-' + c.name" class="rs-check">
+              <label v-for="c in filterCandidates(availableTools, editingRole.tools, toolAllowFilter, 'allow')" :key="'t-allow-' + c.name" class="rs-check">
                 <input type="checkbox" :checked="c.checked" @change="toggleAllow(editingRole.tools, c.name, $event.target.checked)" />
                 <span>{{ c.name }}</span>
               </label>
               <span v-if="availableTools.length === 0" class="rs-hint">无可用工具</span>
+              <span v-else-if="filterCandidates(availableTools, editingRole.tools, toolAllowFilter, 'allow').length === 0" class="rs-hint">无匹配工具</span>
             </div>
           </div>
           <div class="rs-filter-block">
-            <div class="rs-filter-title">工具黑名单（逗号分隔工具名，从结果中剔除）</div>
-            <input v-model="editingRole.tools.denyText" placeholder="如: execute_script, search_web" @input="editingRole.tools.deny = toList($event.target.value)" />
+            <div class="rs-filter-title">工具黑名单（勾选即从结果中剔除）</div>
+            <input v-model="toolDenyFilter" class="rs-quick-filter" placeholder="快速过滤工具..." autocomplete="off" />
+            <div class="rs-check-grid">
+              <label v-for="c in filterCandidates(availableTools, editingRole.tools, toolDenyFilter, 'deny')" :key="'t-deny-' + c.name" class="rs-check">
+                <input type="checkbox" :checked="c.checked" @change="toggleDeny(editingRole.tools, c.name, $event.target.checked)" />
+                <span>{{ c.name }}</span>
+              </label>
+              <span v-if="availableTools.length === 0" class="rs-hint">无可用工具</span>
+              <span v-else-if="filterCandidates(availableTools, editingRole.tools, toolDenyFilter, 'deny').length === 0" class="rs-hint">无匹配工具</span>
+            </div>
           </div>
 
           <div class="rs-filter-block">
             <div class="rs-filter-title">规则白名单（勾选即只加载；不勾选则按默认）</div>
+            <input v-model="ruleAllowFilter" class="rs-quick-filter" placeholder="快速过滤规则..." autocomplete="off" />
             <div class="rs-check-grid">
-              <label v-for="c in filterCandidates(availableRules, editingRole.rules)" :key="'r-allow-' + c.name" class="rs-check">
+              <label v-for="c in filterCandidates(availableRules, editingRole.rules, ruleAllowFilter, 'allow')" :key="'r-allow-' + c.name" class="rs-check">
                 <input type="checkbox" :checked="c.checked" @change="toggleAllow(editingRole.rules, c.name, $event.target.checked)" />
                 <span>{{ c.name }}</span>
               </label>
               <span v-if="availableRules.length === 0" class="rs-hint">无可用规则</span>
+              <span v-else-if="filterCandidates(availableRules, editingRole.rules, ruleAllowFilter, 'allow').length === 0" class="rs-hint">无匹配规则</span>
             </div>
           </div>
           <div class="rs-filter-block">
-            <div class="rs-filter-title">规则黑名单（逗号分隔规则名，从结果中剔除）</div>
-            <input v-model="editingRole.rules.denyText" placeholder="如: orchestrator" @input="editingRole.rules.deny = toList($event.target.value)" />
+            <div class="rs-filter-title">规则黑名单（勾选即从结果中剔除）</div>
+            <input v-model="ruleDenyFilter" class="rs-quick-filter" placeholder="快速过滤规则..." autocomplete="off" />
+            <div class="rs-check-grid">
+              <label v-for="c in filterCandidates(availableRules, editingRole.rules, ruleDenyFilter, 'deny')" :key="'r-deny-' + c.name" class="rs-check">
+                <input type="checkbox" :checked="c.checked" @change="toggleDeny(editingRole.rules, c.name, $event.target.checked)" />
+                <span>{{ c.name }}</span>
+              </label>
+              <span v-if="availableRules.length === 0" class="rs-hint">无可用规则</span>
+              <span v-else-if="filterCandidates(availableRules, editingRole.rules, ruleDenyFilter, 'deny').length === 0" class="rs-hint">无匹配规则</span>
+            </div>
           </div>
 
           <div class="rs-actions">
@@ -1028,10 +1115,10 @@ export default {
               <td>{{ (wf.stages || []).length }}</td>
               <td>{{ wf.working_dir || '.' }}</td>
               <td class="rs-actions">
-                <button class="rs-btn sm" @click="openEditWorkflow(wf)">编辑</button>
-                <button class="rs-btn sm" @click="exportWorkflowForUser(wf)">导出</button>
-                <button class="rs-btn sm" @click="runWorkflow(wf)">运行</button>
-                <button class="rs-btn sm danger" @click="deleteWorkflow(wf)">删除</button>
+                <button class="rs-btn sm icon" title="编辑" aria-label="编辑" @click="openEditWorkflow(wf)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+                <button class="rs-btn sm icon" title="导出" aria-label="导出" @click="exportWorkflowForUser(wf)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg></button>
+                <button class="rs-btn sm icon" title="运行" aria-label="运行" @click="runWorkflow(wf)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg></button>
+                <button class="rs-btn sm icon danger" title="删除" aria-label="删除" @click="deleteWorkflow(wf)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg></button>
               </td>
             </tr>
             <tr v-if="workflows.length === 0">
@@ -1099,7 +1186,7 @@ export default {
               <label>角色</label>
               <select v-model="stageDraft.role">
                 <option value="">（默认）</option>
-                <option v-for="r in roles" :key="r.id" :value="r.id">{{ r.name || r.id }}</option>
+                <option v-for="r in roles" :key="r.id" :value="r.id">{{ r.name || r.id }}{{ r.builtin ? '（内置，不可删除）' : '' }}</option>
               </select>
             </div>
             <div class="rs-form-row">

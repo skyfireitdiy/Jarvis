@@ -123,9 +123,29 @@ def _list_by_prefix(prefix: str) -> List[Dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
+def _default_role() -> Dict[str, Any]:
+    """内置默认角色（始终存在、不可删除，等价于默认 Agent 配置）。"""
+    from jarvis.jarvis_agent.role_profiles import build_default_role
+
+    return build_default_role()
+
+
+def _is_default_role(role_id: str) -> bool:
+    from jarvis.jarvis_agent.role_profiles import DEFAULT_ROLE_ID
+
+    return str(role_id or "").strip() == DEFAULT_ROLE_ID
+
+
 def list_roles() -> Dict[str, Any]:
-    """列出全部角色。"""
-    return {"success": True, "data": {"roles": _list_by_prefix(ROLE_KEY_PREFIX)}}
+    """列出全部角色（始终包含内置默认角色）。"""
+    roles = _list_by_prefix(ROLE_KEY_PREFIX)
+    for role in roles:
+        if _is_default_role(str(role.get("id", ""))):
+            role["builtin"] = True
+            break
+    else:
+        roles.append(_default_role())
+    return {"success": True, "data": {"roles": roles}}
 
 
 def get_role(role_id: str = "") -> Dict[str, Any]:
@@ -135,9 +155,13 @@ def get_role(role_id: str = "") -> Dict[str, Any]:
         return {"success": False, "error": err}
     data = _get_data(f"{ROLE_KEY_PREFIX}{role_id}")
     if not isinstance(data, dict):
+        if _is_default_role(role_id):
+            return {"success": True, "data": {"role": _default_role()}}
         return {"success": False, "error": f"角色不存在: {role_id}"}
     role = dict(data)
     role.setdefault("id", role_id)
+    if _is_default_role(role_id):
+        role["builtin"] = True
     return {"success": True, "data": {"role": role}}
 
 
@@ -161,10 +185,12 @@ def save_role(role: Optional[Dict[str, Any]] = None, **kwargs: Any) -> Dict[str,
 
 
 def delete_role(role_id: str = "") -> Dict[str, Any]:
-    """删除角色。"""
+    """删除角色（内置默认角色不可删除）。"""
     err = _validate_id(role_id, "角色 id")
     if err:
         return {"success": False, "error": err}
+    if _is_default_role(role_id):
+        return {"success": False, "error": "内置默认角色不可删除"}
     if not isinstance(_get_data(f"{ROLE_KEY_PREFIX}{role_id}"), dict):
         return {"success": False, "error": f"角色不存在: {role_id}"}
     ok = _delete_data(f"{ROLE_KEY_PREFIX}{role_id}")
@@ -207,7 +233,9 @@ def create_agent_from_role(
         return {"success": False, "error": err}
     role = _get_data(f"{ROLE_KEY_PREFIX}{role_id}")
     if not isinstance(role, dict):
-        return {"success": False, "error": f"角色不存在: {role_id}"}
+        if not _is_default_role(role_id):
+            return {"success": False, "error": f"角色不存在: {role_id}"}
+        role = _default_role()
     if agent_type not in ("agent", "code_agent"):
         return {"success": False, "error": f"不支持的 agent_type: {agent_type}"}
     if not working_dir:

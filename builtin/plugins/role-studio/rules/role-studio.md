@@ -13,6 +13,7 @@ license: MIT
   `pipeline_runner` 运行（复用网关 `/api/run-orchestration` 与事件总线）。
 角色数据通过 `plugin_context` 持久化在插件命名空间 `role-studio` 下
 （key 为 `role:<id>`），工作流数据 key 为 `workflow:<id>`。
+内置默认角色 `default`（`builtin: true`）始终存在且不可删除，等价于默认 Agent 配置。
 ## 角色数据结构
 ```json
 {
@@ -52,7 +53,8 @@ license: MIT
 ## 你必须执行的操作
 ### 1. 管理角色（管理页「角色工坊」Tab）
 - 角色列表 → 新建/编辑：填 `id`、`name`、`description`、`system_prompt`，
-  勾选工具白名单、填写工具黑名单（逗号分隔），勾选规则白名单、填写规则黑名单。
+  工具白名单/黑名单、规则白名单/黑名单均以勾选网格选择，每个列表上方有快速
+  过滤框（按名称子串过滤）。
 - 保存后数据写入 `plugin_context`（`<data_dir>/plugin_context/role-studio/data.json`）。
 ### 2. 从角色创建 Agent
 - 管理页角色行点「创建 Agent」：选 agent 类型（`agent`=jvs / `code_agent`=jca）、

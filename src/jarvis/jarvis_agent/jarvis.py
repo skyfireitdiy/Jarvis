@@ -1483,6 +1483,17 @@ def run_cli(
                 from jarvis.jarvis_web_gateway.common_endpoints import get_tools_info
 
                 return get_tools_info()
+            @custom_app.post("/tools/dont_use")
+            async def set_tools_dont_use_api(request: Request) -> dict:
+                """设置工具黑名单（dont_use）。"""
+                from jarvis.jarvis_web_gateway.common_endpoints import set_tools_dont_use
+
+                try:
+                    body = await request.json()
+                except Exception:
+                    body = {}
+                dont_use = body.get("dont_use", []) if isinstance(body, dict) else []
+                return set_tools_dont_use(dont_use)
 
             @custom_app.get("/sessions")
             async def list_sessions():

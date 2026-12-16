@@ -336,6 +336,81 @@
   margin-top: 0;
 }
 
+/* 规则/工具弹窗筛选栏 */
+.rules-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.rules-filter-input {
+  flex: 1;
+  padding: 6px 10px;
+  border-radius: var(--tile-radius-xs);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-tertiary);
+  color: #e6edf3;
+  font-size: 13px;
+  outline: none;
+}
+.rules-filter-input:focus {
+  border-color: #4a9eff;
+}
+.rules-filter-count {
+  font-size: 12px;
+  color: #8ba3b8;
+  white-space: nowrap;
+}
+/* 工具黑名单勾选 */
+.tools-group-badge {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: #8ba3b8;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.tools-dontuse-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  margin-bottom: 6px;
+}
+.tools-dontuse-count {
+  font-size: 12px;
+  color: #8ba3b8;
+}
+.tools-dontuse-save {
+  padding: 4px 12px;
+  border-radius: var(--tile-radius-xs);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-secondary);
+  color: #e6edf3;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tools-dontuse-save:hover:not(:disabled) {
+  background: var(--color-bg-tertiary);
+}
+.tools-dontuse-save:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.tools-dontuse-hint {
+  padding: 6px 12px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #d29922;
+}
+.tools-dontuse-col {
+  width: 60px;
+  text-align: center;
+}
+.tools-dontuse-col input[type="checkbox"] {
+  cursor: pointer;
+}
 /* ========== Rules 浮动窗口样式结束 ========== */
 
 /* ========== Markdown 预览浮动窗口样式 ========== */

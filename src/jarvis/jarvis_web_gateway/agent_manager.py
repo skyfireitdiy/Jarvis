@@ -887,6 +887,9 @@ class AgentManager:
         # 添加 LLM 模型组参数
         if llm_group and llm_group != "default":
             cmd.extend(["-g", llm_group])
+        # 添加工具组参数
+        if tool_group and tool_group != "default":
+            cmd.extend(["-G", tool_group])
 
         if config_file:
             cmd.extend(["--config-file", config_file])

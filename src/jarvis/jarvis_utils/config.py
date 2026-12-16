@@ -2734,3 +2734,167 @@ def get_submit_keys() -> List[str]:
         return [key.strip() for key in value.split(",") if key.strip()]
     # 默认值
     return ["c-j", "c-]", "c-d"]
+
+
+# ==============================================================================
+# 工具黑名单（dont_use）持久化
+# ==============================================================================
+def _resolve_tool_config_file() -> str:
+    """解析要写回的工具配置文件路径。
+
+    优先使用显式指定的配置文件（g_config_file），否则使用用户全局配置
+    ~/.jarvis/config.yaml。
+    """
+    try:
+        from jarvis.jarvis_utils import utils as _utils
+
+        explicit = getattr(_utils, "g_config_file", None)
+        if explicit:
+            return str(explicit)
+    except Exception:
+        pass
+    return os.path.join(os.path.expanduser("~"), ".jarvis", "config.yaml")
+
+
+def _write_config_updates(config_path: str, updates: Dict[str, Any]) -> bool:
+    """把 updates 合并写回指定 config.yaml（保留注释头 + .bak 备份）。"""
+    import shutil
+    from pathlib import Path
+
+    import yaml  # type: ignore[import-untyped]
+
+    try:
+        config_dir = os.path.dirname(config_path)
+        if config_dir:
+            os.makedirs(config_dir, exist_ok=True)
+        header_comments = ""
+        existing: Dict[str, Any] = {}
+        if os.path.exists(config_path):
+            with open(config_path, "r", encoding="utf-8") as f:
+                raw = f.read()
+            lines = raw.split("\n")
+            comment_lines = []
+            for line in lines:
+                stripped = line.strip()
+                if stripped.startswith("#") or stripped == "":
+                    comment_lines.append(line)
+                else:
+                    break
+            if comment_lines:
+                header_comments = "\n".join(comment_lines) + "\n"
+            try:
+                parsed = yaml.safe_load(raw)
+                if isinstance(parsed, dict):
+                    existing = parsed
+            except Exception:
+                existing = {}
+        existing.update(updates)
+        if os.path.exists(config_path):
+            backup_path = Path(config_path).with_suffix(".yaml.bak")
+            shutil.copy(config_path, str(backup_path))
+        content = header_comments + yaml.safe_dump(
+            existing, allow_unicode=True, default_flow_style=False, sort_keys=False
+        )
+        with open(config_path, "w", encoding="utf-8") as f:
+            f.write(content)
+        return True
+    except Exception as e:
+        try:
+            from jarvis.jarvis_utils.output import PrettyOutput
+
+            PrettyOutput.auto_print(f"❌ 写回工具配置失败: {e}")
+        except Exception:
+            pass
+        return False
+
+
+def _current_tool_group_name() -> str:
+    """当前生效的工具组名（空字符串表示未配置）。"""
+    name = GLOBAL_CONFIG_DATA.get("tool_group") or ""
+    return str(name).strip()
+
+
+def _get_tool_group_entry(
+    tool_groups: Any, group_name: str
+) -> Dict[str, Any]:
+    """在 tool_groups 列表中查找指定组，返回其配置字典（不存在返回空 dict）。"""
+    if not group_name or not isinstance(tool_groups, list):
+        return {}
+    for item in tool_groups:
+        if isinstance(item, dict) and group_name in item:
+            cfg = item[group_name]
+            if isinstance(cfg, dict):
+                return cfg
+    return {}
+
+
+def get_tool_dont_use_config() -> Dict[str, Any]:
+    """获取当前工具黑名单配置（供前端展示/勾选）。
+
+    返回:
+        {"tool_group": 组名, "dont_use": [...], "use": [...]}
+    """
+    group_name = _current_tool_group_name()
+    resolved = _get_resolved_tool_config()
+    return {
+        "tool_group": group_name,
+        "dont_use": list(resolved.get("dont_use", []) or []),
+        "use": list(resolved.get("use", []) or []),
+    }
+
+
+def set_tool_dont_use_list(dont_use: List[str]) -> Dict[str, Any]:
+    """设置当前工具组的黑名单（dont_use），并持久化到配置文件 + 同步内存。
+
+    Args:
+        dont_use: 要禁用的工具名列表
+
+    Returns:
+        {"success": bool, "tool_group": str, "dont_use": [...], "error": str}
+    """
+    group_name = _current_tool_group_name()
+    if not group_name:
+        return {
+            "success": False,
+            "tool_group": "",
+            "dont_use": [],
+            "error": "未配置 tool_group，无法写入黑名单（请先在配置中设置 tool_group）",
+        }
+    # 规范化：去重、去空白、保序
+    cleaned: List[str] = []
+    for name in dont_use or []:
+        s = str(name).strip()
+        if s and s not in cleaned:
+            cleaned.append(s)
+    # 更新内存中的 tool_groups
+    tool_groups = GLOBAL_CONFIG_DATA.get("tool_groups", [])
+    if not isinstance(tool_groups, list):
+        tool_groups = []
+    new_groups: List[Any] = []
+    found = False
+    for item in tool_groups:
+        if isinstance(item, dict) and group_name in item:
+            cfg = item[group_name]
+            if not isinstance(cfg, dict):
+                cfg = {}
+            cfg = dict(cfg)
+            cfg["dont_use"] = cleaned
+            cfg.setdefault("use", [])
+            new_item = dict(item)
+            new_item[group_name] = cfg
+            new_groups.append(new_item)
+            found = True
+        else:
+            new_groups.append(item)
+    if not found:
+        new_groups.append({group_name: {"use": [], "dont_use": cleaned}})
+    set_config("tool_groups", new_groups)
+    # 持久化到配置文件
+    config_path = _resolve_tool_config_file()
+    ok = _write_config_updates(config_path, {"tool_groups": new_groups})
+    return {
+        "success": ok,
+        "tool_group": group_name,
+        "dont_use": cleaned,
+        "error": "" if ok else f"写入配置文件失败: {config_path}",
+    }

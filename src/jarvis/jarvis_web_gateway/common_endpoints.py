@@ -67,10 +67,47 @@ def get_tools_info() -> Dict[str, Any]:
                 if tool_registry:
                     all_tools = tool_registry.get_all_tools()
                     allowed_tools = getattr(root_agent, "use_tools", None)
+                    from jarvis.jarvis_utils.config import (
+                        get_tool_dont_use_config,
+                    )
+                    dont_use_cfg = get_tool_dont_use_config()
                     return {
                         "all_tools": all_tools,
                         "allowed_tools": allowed_tools,
+                        "dont_use": dont_use_cfg.get("dont_use", []),
+                        "tool_group": dont_use_cfg.get("tool_group", ""),
                     }
-        return {"all_tools": [], "allowed_tools": None}
+        return {"all_tools": [], "allowed_tools": None, "dont_use": [], "tool_group": ""}
     except Exception as e:
-        return {"all_tools": [], "allowed_tools": None, "error": str(e)}
+        return {
+            "all_tools": [],
+            "allowed_tools": None,
+            "dont_use": [],
+            "tool_group": "",
+            "error": str(e),
+        }
+
+
+def set_tools_dont_use(dont_use: Any) -> Dict[str, Any]:
+    """设置当前工具组的工具黑名单（dont_use）。
+
+    参数:
+        dont_use: 要禁用的工具名列表
+    返回:
+        Dict[str, Any]: {"success": bool, "tool_group": str, "dont_use": [...], "error": str}
+    """
+    try:
+        from jarvis.jarvis_utils.config import set_tool_dont_use_list
+
+        if isinstance(dont_use, str):
+            dont_use = [x.strip() for x in dont_use.split(",") if x.strip()]
+        if not isinstance(dont_use, list):
+            return {
+                "success": False,
+                "tool_group": "",
+                "dont_use": [],
+                "error": "dont_use 必须是工具名列表",
+            }
+        return set_tool_dont_use_list([str(x) for x in dont_use])
+    except Exception as e:
+        return {"success": False, "tool_group": "", "dont_use": [], "error": str(e)}
