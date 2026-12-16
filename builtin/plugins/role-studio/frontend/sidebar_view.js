@@ -464,6 +464,10 @@ const SIDEBAR_CSS = `
   fill: var(--color-text-secondary, #8b9cb3);
   font-size: 10px;
 }
+.role-studio-tab .rs-dag-node-loop {
+  fill: #b98cff;
+  font-size: 12px;
+}
 .role-studio-tab .rs-dag-node-del {
   cursor: pointer;
 }
@@ -485,6 +489,65 @@ const SIDEBAR_CSS = `
 .role-studio-tab .rs-panel > .rs-actions {
   padding-top: 4px;
   justify-content: flex-end;
+}
+.role-studio-tab .rs-loop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.role-studio-tab .rs-loop-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px dashed var(--color-border, rgba(32, 200, 255, 0.25));
+  border-radius: var(--tile-radius-xs, 6px);
+  background: var(--color-bg-tertiary, rgba(18, 30, 50, 0.65));
+}
+.role-studio-tab .rs-loop-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.role-studio-tab .rs-loop-card-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-accent, #20c8ff);
+}
+.role-studio-tab .rs-loop-card-meta {
+  font-size: 11px;
+  color: var(--color-text-secondary, #8ba3b8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.role-studio-tab .rs-loop-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border, rgba(32, 200, 255, 0.25));
+  border-radius: var(--tile-radius-xs, 6px);
+  background: var(--color-bg-tertiary, rgba(18, 30, 50, 0.65));
+}
+.role-studio-tab .rs-loop-form .rs-form-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.role-studio-tab .rs-loop-form .rs-form-row > label {
+  flex: 0 0 auto;
+  min-width: 60px;
+}
+.role-studio-tab .rs-loop-form .rs-form-row > input,
+.role-studio-tab .rs-loop-form .rs-form-row > select {
+  flex: 1 1 140px;
+  width: auto;
 }
 `;
 function ensureSidebarStyle() {
@@ -547,6 +610,16 @@ function emptyWorkflow() {
     working_dir: ".",
     default_on_error: "abort",
     stages: [],
+    loops: [],
+  };
+}
+// 新建循环表单的默认值
+function emptyLoop() {
+  return {
+    loop: "",
+    body: [],
+    until: "",
+    max_iterations: 5,
   };
 }
 
@@ -871,6 +944,126 @@ export default {
     const editingWorkflow = ref(null);
     const isNewWorkflow = ref(false);
     const stageDraft = reactive(emptyStage());
+    // 运行时循环（loop）：body 子图整段重跑直到 until 满足或达 max_iterations。
+    // 循环定义存 wf.loops，导出编排时转成 pipeline_runner 的 loop 项。
+    const loopDraft = reactive(emptyLoop());
+    const editingLoop = ref(null); // 正在编辑的 loop 名（null 表示新增）
+    const showLoopForm = ref(false);
+    function openLoopForm() {
+      editingLoop.value = null;
+      Object.assign(loopDraft, emptyLoop());
+      showLoopForm.value = true;
+    }
+    function closeLoopForm() {
+      editingLoop.value = null;
+      showLoopForm.value = false;
+      Object.assign(loopDraft, emptyLoop());
+    }
+    function selectLoop(name) {
+      const wf = editingWorkflow.value;
+      if (!wf) return;
+      const lp = (wf.loops || []).find((l) => String(l.loop) === String(name));
+      if (!lp) return;
+      editingLoop.value = String(lp.loop);
+      showLoopForm.value = true;
+      Object.assign(loopDraft, {
+        loop: String(lp.loop),
+        body: (lp.body || []).slice(),
+        until: lp.until || "",
+        max_iterations: Number(lp.max_iterations) || 5,
+      });
+    }
+    function toggleLoopBody(name) {
+      const list = (loopDraft.body || []).slice();
+      const idx = list.indexOf(name);
+      if (idx >= 0) list.splice(idx, 1);
+      else list.push(name);
+      loopDraft.body = list;
+    }
+    function saveLoopDraft() {
+      const wf = editingWorkflow.value;
+      if (!wf) return;
+      const name = String(loopDraft.loop || "").trim();
+      if (!name) {
+        toast("循环名不能为空", "error");
+        return;
+      }
+      const editing = editingLoop.value;
+      const loops = wf.loops || [];
+      if (loops.some((l) => String(l.loop) === name && String(l.loop) !== String(editing))) {
+        toast(`循环名已存在: ${name}`, "error");
+        return;
+      }
+      const stageNames = (wf.stages || []).map((s) => String(s.stage));
+      if (stageNames.includes(name)) {
+        toast(`循环名与阶段名冲突: ${name}`, "error");
+        return;
+      }
+      const body = (loopDraft.body || []).map(String).filter(Boolean);
+      if (!body.length) {
+        toast("循环体至少选择一个阶段", "error");
+        return;
+      }
+      const missing = body.filter((b) => !stageNames.includes(b));
+      if (missing.length) {
+        toast(`循环体阶段不存在: ${missing.join(", ")}`, "error");
+        return;
+      }
+      // 同一阶段只能属于一个循环
+      const conflict = loops.find(
+        (l) =>
+          String(l.loop) !== String(editing) &&
+          (l.body || []).some((b) => body.includes(String(b)))
+      );
+      if (conflict) {
+        toast(`阶段已属于循环 ${conflict.loop}，同一阶段只能属于一个循环`, "error");
+        return;
+      }
+      const until = String(loopDraft.until || "").trim();
+      if (!until) {
+        toast("请填写 until 退出条件", "error");
+        return;
+      }
+      const maxIter = parseInt(loopDraft.max_iterations, 10);
+      if (!Number.isFinite(maxIter) || maxIter < 1) {
+        toast("最大迭代轮数须为正整数", "error");
+        return;
+      }
+      // body 内阶段不得依赖 body 外阶段（整段重跑语义不清）
+      const bodySet = new Set(body);
+      for (const st of wf.stages || []) {
+        if (!bodySet.has(String(st.stage))) continue;
+        for (const d of st.depends_on || []) {
+          if (!bodySet.has(String(d))) {
+            toast(`循环体阶段 ${st.stage} 依赖了循环外的阶段 ${d}，请把该依赖移入循环或移除`, "error");
+            return;
+          }
+        }
+      }
+      const payload = { loop: name, body, until, max_iterations: maxIter };
+      if (editing) {
+        const idx = loops.findIndex((l) => String(l.loop) === String(editing));
+        if (idx >= 0) {
+          loops.splice(idx, 1, payload);
+          wf.loops = loops;
+          editingLoop.value = name;
+          Object.assign(loopDraft, payload);
+          toast(`循环已更新: ${name}`, "success");
+          return;
+        }
+      }
+      loops.push(payload);
+      wf.loops = loops;
+      closeLoopForm();
+      toast(`循环已添加: ${name}`, "success");
+    }
+    function removeLoop(index) {
+      const wf = editingWorkflow.value;
+      if (!wf) return;
+      const removed = (wf.loops || [])[index];
+      wf.loops.splice(index, 1);
+      if (removed && String(editingLoop.value) === String(removed.loop)) closeLoopForm();
+    }
     // 条件（when）可视化构建器：把 when 拆成子句列表（字段/运算符/值），
     // 修改任一子句即拼回 stageDraft.when；用户也可直接手写 when 表达式。
     const whenBuilder = reactive({ clauses: [], joiner: "&&" });
@@ -925,12 +1118,15 @@ export default {
     const dagNodes = computed(() => {
       const wf = editingWorkflow.value;
       if (!wf) return [];
-      return (wf.stages || []).map((st) => ({
-        id: String(st.stage),
-        label: String(st.stage),
-        sublabel: roleLabel(st.role),
-        dependsOn: (st.depends_on || []).map(String),
-      }));
+      return (wf.stages || []).map((st) => {
+        const lp = loopOfStage(st.stage);
+        return {
+          id: String(st.stage),
+          label: String(st.stage),
+          sublabel: (lp ? "🔁 " + lp + " · " : "") + roleLabel(st.role),
+          dependsOn: (st.depends_on || []).map(String),
+        };
+      });
     });
     // 宿主编辑器节点变更：回写 wf.stages（保留 role/task/output/when 等业务字段）
     function onHostDagNodes(nextNodes) {
@@ -1000,6 +1196,14 @@ export default {
       const x = pos ? pos.x : 0;
       const y = pos ? pos.y : 0;
       return `translate(${x}, ${y})`;
+    }
+    // 阶段所属循环名（未加入循环返回空串）
+    function loopOfStage(stageName) {
+      const wf = editingWorkflow.value;
+      if (!wf) return "";
+      const name = String(stageName);
+      const lp = (wf.loops || []).find((l) => (l.body || []).map(String).includes(name));
+      return lp ? String(lp.loop) : "";
     }
     function stageIndex(stageName) {
       const wf = editingWorkflow.value;
@@ -1359,6 +1563,7 @@ export default {
       editingWorkflow.value = emptyWorkflow();
       isNewWorkflow.value = true;
       resetStageDraft();
+      closeLoopForm();
     }
 
     function openEditWorkflow(wf) {
@@ -1371,15 +1576,18 @@ export default {
         working_dir: copy.working_dir || ".",
         default_on_error: copy.default_on_error || "abort",
         stages: Array.isArray(copy.stages) ? copy.stages : [],
+        loops: Array.isArray(copy.loops) ? copy.loops : [],
       };
       isNewWorkflow.value = false;
       resetStageDraft();
+      closeLoopForm();
     }
 
     function closeWorkflowForm() {
       editingWorkflow.value = null;
       isNewWorkflow.value = false;
       resetStageDraft();
+      closeLoopForm();
     }
 
     // 保存当前阶段草稿：selectedStage 为 null 时新增，否则更新选中阶段
@@ -1460,6 +1668,16 @@ export default {
         for (const st of wf.stages) {
           st.depends_on = (st.depends_on || []).filter((d) => d !== removed.stage);
         }
+        // 从循环体中移除被删阶段；循环体为空时一并删除该循环
+        for (let i = (wf.loops || []).length - 1; i >= 0; i--) {
+          const lp = wf.loops[i];
+          const body = (lp.body || []).filter((b) => String(b) !== String(removed.stage));
+          if (!body.length) {
+            wf.loops.splice(i, 1);
+          } else {
+            lp.body = body;
+          }
+        }
         if (String(selectedStage.value) === String(removed.stage)) {
           resetStageDraft();
         }
@@ -1485,6 +1703,28 @@ export default {
       if (badDeps.length) {
         toast(`依赖阶段不存在: ${badDeps.join(", ")}`, "error");
         return;
+      }
+      // 循环校验：循环体阶段必须存在且不得依赖循环外阶段
+      for (const lp of wf.loops || []) {
+        const body = (lp.body || []).map(String);
+        if (!body.length) {
+          toast(`循环 ${lp.loop} 的循环体不能为空`, "error");
+          return;
+        }
+        const bodySet = new Set(body);
+        for (const b of body) {
+          if (!stageNames.includes(b)) {
+            toast(`循环 ${lp.loop} 的循环体阶段不存在: ${b}`, "error");
+            return;
+          }
+          const st = (wf.stages || []).find((s) => String(s.stage) === b);
+          for (const d of (st && st.depends_on) || []) {
+            if (!bodySet.has(String(d))) {
+              toast(`循环体阶段 ${b} 依赖了循环外的阶段 ${d}`, "error");
+              return;
+            }
+          }
+        }
       }
       try {
         await callPluginFunction("save_workflow", { workflow: wf });
@@ -1601,6 +1841,15 @@ export default {
       editingWorkflow,
       isNewWorkflow,
       stageDraft,
+      loopDraft,
+      editingLoop,
+      showLoopForm,
+      openLoopForm,
+      closeLoopForm,
+      selectLoop,
+      toggleLoopBody,
+      saveLoopDraft,
+      removeLoop,
       whenBuilder,
       whenTemplates,
       addWhenClause,
@@ -1626,6 +1875,7 @@ export default {
       dagViewBox,
       nodeTransform,
       stageIndex,
+      loopOfStage,
       selectStage,
       resetStageDraft,
       connectStages,
@@ -1934,6 +2184,7 @@ export default {
                 <rect class="rs-dag-node-accent" x="0" y="0" width="4" :height="RS_DAG_NODE_H" rx="2" />
                 <text class="rs-dag-node-stage" x="12" y="22">{{ st.stage }}</text>
                 <text class="rs-dag-node-role" x="12" y="40">{{ roleLabel(st.role) }}</text>
+                <text v-if="loopOfStage(st.stage)" class="rs-dag-node-loop" :x="RS_DAG_NODE_W - 30" y="22">🔁</text>
                 <g class="rs-dag-node-del" @click.stop="removeStage(stageIndex(st.stage))">
                   <circle :cx="RS_DAG_NODE_W - 12" cy="12" r="8" />
                   <text :x="RS_DAG_NODE_W - 12" y="16" text-anchor="middle">×</text>
@@ -1943,6 +2194,60 @@ export default {
           </div>
           <div class="rs-hint">
             点击节点弹出配置面板；拖拽节点到另一个节点可建立依赖（被拖节点成为目标节点的前置依赖）。
+          </div>
+          <div class="rs-filter-title rs-dag-title">
+            <span>循环（loop，可选）：把一组阶段整段重跑，直到 until 满足或达最大轮数</span>
+            <button class="rs-btn sm" @click="openLoopForm">+ 添加循环</button>
+          </div>
+          <div v-if="(editingWorkflow.loops || []).length" class="rs-loop-list">
+            <div v-for="(lp, li) in editingWorkflow.loops" :key="'lp-' + lp.loop" class="rs-loop-card">
+              <div class="rs-loop-card-main">
+                <span class="rs-loop-card-title">🔁 {{ lp.loop }}</span>
+                <span class="rs-loop-card-meta">循环体：{{ (lp.body || []).join(' → ') }} ｜ until：{{ lp.until }} ｜ 最多 {{ lp.max_iterations }} 轮</span>
+              </div>
+              <div class="rs-actions">
+                <button class="rs-btn sm" @click="selectLoop(lp.loop)">编辑</button>
+                <button class="rs-btn sm icon danger" title="删除循环" aria-label="删除循环" @click="removeLoop(li)">×</button>
+              </div>
+            </div>
+          </div>
+          <div v-if="showLoopForm" class="rs-loop-form">
+            <div class="rs-stage-form-head">
+              <span class="rs-stage-form-title">{{ editingLoop ? '编辑循环：' + editingLoop : '新增循环' }}</span>
+              <button class="rs-btn sm" @click="closeLoopForm">关闭</button>
+            </div>
+            <div class="rs-form-row">
+              <label>循环名</label>
+              <input v-model="loopDraft.loop" :disabled="!!editingLoop" placeholder="如 refine" />
+            </div>
+            <div class="rs-form-row">
+              <label>循环体阶段</label>
+              <div v-if="stageNameOptions.length" class="rs-check-grid">
+                <label v-for="name in stageNameOptions" :key="'lb-' + name" class="rs-check">
+                  <input
+                    type="checkbox"
+                    :checked="(loopDraft.body || []).includes(name)"
+                    @change="toggleLoopBody(name)"
+                  />
+                  <span>{{ name }}</span>
+                </label>
+              </div>
+              <span v-else class="rs-hint">暂无阶段可选（先添加阶段）</span>
+            </div>
+            <div class="rs-form-row">
+              <label>until 退出条件</label>
+              <input v-model="loopDraft.until" placeholder="如 contains(file('check.md'), 'OK') 或 check.status == 'completed'" />
+              <span class="rs-hint">每轮循环体跑完后求值，满足即结束；支持 阶段.字段 引用、比较/逻辑运算，以及 file(&quot;产物路径&quot;) 读产物正文、contains(text, substr)</span>
+            </div>
+            <div class="rs-form-row">
+              <label>最大轮数</label>
+              <input v-model.number="loopDraft.max_iterations" type="number" min="1" step="1" />
+              <span class="rs-hint">达到上限仍未满足 until 时循环按完成处理（不会无限循环）</span>
+            </div>
+            <div class="rs-actions">
+              <button class="rs-btn primary" @click="saveLoopDraft">{{ editingLoop ? '保存循环修改' : '+ 添加循环' }}</button>
+              <button class="rs-btn" @click="closeLoopForm">取消</button>
+            </div>
           </div>
 
           <div v-if="selectedStage || showStageForm" class="rs-stage-form">

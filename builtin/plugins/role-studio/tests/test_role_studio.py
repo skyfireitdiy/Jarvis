@@ -904,6 +904,157 @@ class TestPluginWorkflow:
 
 
 # ---------------------------------------------------------------------------
+# 工作流 loop（运行时循环）支持
+# ---------------------------------------------------------------------------
+class TestWorkflowLoop:
+    def _save_loop_wf(self, api, loops=None):
+        loops = loops if loops is not None else [
+            {
+                "loop": "refine",
+                "body": ["write", "check"],
+                "until": 'contains(file("check.md"), "OK")',
+                "max_iterations": 3,
+            }
+        ]
+        return api.save_workflow(
+            {
+                "id": "wf-loop",
+                "stages": [
+                    {"stage": "setup", "role": "planner", "task": "init", "output": "setup.md"},
+                    {"stage": "write", "role": "coder", "task": "write"},
+                    {"stage": "check", "role": "reviewer", "task": "check", "depends_on": ["write"]},
+                    {"stage": "publish", "role": "planner", "task": "publish", "depends_on": ["check"]},
+                ],
+                "loops": loops,
+            }
+        )
+
+    def test_workflow_loop_roundtrip(self, api):
+        r = self._save_loop_wf(api)
+        assert r["success"] is True
+        wf = r["data"]["workflow"]
+        assert wf["loops"] == [
+            {
+                "loop": "refine",
+                "body": ["write", "check"],
+                "until": 'contains(file("check.md"), "OK")',
+                "max_iterations": 3,
+            }
+        ]
+        got = api.get_workflow("wf-loop")["data"]["workflow"]
+        assert got["loops"][0]["loop"] == "refine"
+
+    def test_workflow_without_loop_has_no_loops_key(self, api):
+        r = api.save_workflow({"id": "wf-plain", "stages": [{"stage": "a", "task": "x"}]})
+        assert r["success"] is True
+        assert "loops" not in r["data"]["workflow"]
+
+    def test_workflow_loop_to_orchestration(self, api):
+        r = self._save_loop_wf(api)
+        orch = api._workflow_to_orchestration(r["data"]["workflow"])
+        loop_items = [f for f in orch["flow"] if "loop" in f]
+        assert loop_items == [
+            {
+                "loop": "refine",
+                "body": ["write", "check"],
+                "until": 'contains(file("check.md"), "OK")',
+                "max_iterations": 3,
+            }
+        ]
+
+    def test_workflow_loop_accepted_by_pipeline_dag(self, api):
+        from jarvis.jarvis_tools.pipeline_runner import PipelineRunnerTool
+        r = self._save_loop_wf(api)
+        orch = api._workflow_to_orchestration(r["data"]["workflow"])
+        dag = PipelineRunnerTool()._build_dag(
+            orch["flow"], {a["name"]: a for a in orch["agents"]}
+        )
+        assert dag["success"] is True
+        nodes = {n["stage"]: n for n in dag["nodes"]}
+        assert nodes["refine"]["kind"] == "loop"
+        assert nodes["refine"]["depends_on"] == ["setup"]
+        assert [b["stage"] for b in nodes["refine"]["body_stages"]] == ["write", "check"]
+        assert nodes["publish"]["depends_on"] == ["refine"]
+
+    def test_export_workflow_with_loop(self, api, tmp_path):
+        import yaml
+        self._save_loop_wf(api)
+        out = tmp_path / "wf-loop.yaml"
+        r = api.export_workflow("wf-loop", str(out))
+        assert r["success"] is True
+        data = yaml.safe_load(out.read_text(encoding="utf-8"))
+        assert any(f.get("loop") == "refine" for f in data["flow"])
+
+    def test_loop_rejects_unknown_body_stage(self, api):
+        r = self._save_loop_wf(
+            api,
+            loops=[{"loop": "L", "body": ["ghost"], "until": "x", "max_iterations": 2}],
+        )
+        assert r["success"] is False
+        assert "不存在" in r["error"]
+
+    def test_loop_rejects_empty_body(self, api):
+        r = self._save_loop_wf(
+            api, loops=[{"loop": "L", "body": [], "until": "x", "max_iterations": 2}]
+        )
+        assert r["success"] is False
+        assert "body" in r["error"]
+
+    def test_loop_rejects_missing_until(self, api):
+        r = self._save_loop_wf(
+            api, loops=[{"loop": "L", "body": ["write"], "until": "", "max_iterations": 2}]
+        )
+        assert r["success"] is False
+        assert "until" in r["error"]
+
+    def test_loop_rejects_bad_max_iterations(self, api):
+        r = self._save_loop_wf(
+            api,
+            loops=[{"loop": "L", "body": ["write"], "until": "x", "max_iterations": 0}],
+        )
+        assert r["success"] is False
+        assert "max_iterations" in r["error"]
+
+    def test_loop_rejects_name_conflict_with_stage(self, api):
+        r = self._save_loop_wf(
+            api,
+            loops=[{"loop": "write", "body": ["write"], "until": "x", "max_iterations": 2}],
+        )
+        assert r["success"] is False
+        assert "冲突" in r["error"]
+
+    def test_loop_rejects_duplicate_name(self, api):
+        r = self._save_loop_wf(
+            api,
+            loops=[
+                {"loop": "L", "body": ["write"], "until": "x", "max_iterations": 2},
+                {"loop": "L", "body": ["check"], "until": "y", "max_iterations": 2},
+            ],
+        )
+        assert r["success"] is False
+        assert "重复" in r["error"]
+
+    def test_loop_rejects_stage_in_multiple_loops(self, api):
+        r = self._save_loop_wf(
+            api,
+            loops=[
+                {"loop": "L1", "body": ["write"], "until": "x", "max_iterations": 2},
+                {"loop": "L2", "body": ["write"], "until": "y", "max_iterations": 2},
+            ],
+        )
+        assert r["success"] is False
+        assert "多个 loop" in r["error"]
+
+    def test_loop_rejects_body_stage_depends_outside(self, api):
+        r = self._save_loop_wf(
+            api,
+            loops=[{"loop": "L", "body": ["check"], "until": "x", "max_iterations": 2}],
+        )
+        assert r["success"] is False
+        assert "body 外" in r["error"]
+
+
+# ---------------------------------------------------------------------------
 # 插件 api.py：可用工具/规则 + PUBLIC_FUNCTIONS 白名单
 # ---------------------------------------------------------------------------
 class TestPluginMetadata:
@@ -1273,6 +1424,37 @@ class TestFrontendExtension:
         assert "高级选项（输出产物 / 条件 when）" in src
         assert ".role-studio-tab .rs-stage-form-head" in src
         assert ".role-studio-tab .rs-stage-advanced" in src
+
+    def test_sidebar_view_workflow_loop(self):
+        """工作流编辑器支持 loop：循环列表 + 表单（循环体/until/最大轮数）+ 校验。"""
+        src = (_PLUGIN_DIR / "frontend" / "sidebar_view.js").read_text(encoding="utf-8")
+        for fn in (
+            "function emptyLoop",
+            "function openLoopForm",
+            "function closeLoopForm",
+            "function selectLoop",
+            "function toggleLoopBody",
+            "function saveLoopDraft",
+            "function removeLoop",
+            "function loopOfStage",
+        ):
+            assert fn in src, f"缺少 loop 函数: {fn}"
+        assert "loopDraft" in src
+        assert "editingWorkflow.loops" in src
+        assert 'class="rs-loop-list"' in src
+        assert 'class="rs-loop-card"' in src
+        assert 'class="rs-loop-form"' in src
+        assert "until 退出条件" in src
+        assert "最大轮数" in src
+        assert "循环体阶段" in src
+        assert ".role-studio-tab .rs-loop-form" in src
+        assert "loops: Array.isArray(copy.loops) ? copy.loops : []" in src
+        assert "loops: []," in src
+        # 阶段删除时同步清理循环体
+        assert "从循环体中移除被删阶段" in src
+        # 画布节点显示 loop 标记
+        assert "rs-dag-node-loop" in src
+        assert "🔁 " in src
 
     def test_sidebar_view_stage_when_input(self):
         """阶段表单支持条件分支 when 输入，并随草稿读写。"""

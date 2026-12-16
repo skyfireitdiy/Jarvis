@@ -314,7 +314,8 @@ def _normalize_workflow(payload: Dict[str, Any], wf_id: str) -> Dict[str, Any]:
             if st.get("working_dir"):
                 item["working_dir"] = str(st.get("working_dir")).strip()
             stages.append(item)
-    return {
+    loops = _normalize_loops(payload.get("loops"))
+    wf: Dict[str, Any] = {
         "id": wf_id,
         "name": str(payload.get("name") or wf_id).strip(),
         "description": str(payload.get("description") or "").strip(),
@@ -324,6 +325,39 @@ def _normalize_workflow(payload: Dict[str, Any], wf_id: str) -> Dict[str, Any]:
         "default_on_error": str(payload.get("default_on_error") or "abort").strip()
         or "abort",
     }
+    if loops:
+        wf["loops"] = loops
+    return wf
+
+
+def _normalize_loops(raw_loops: Any) -> List[Dict[str, Any]]:
+    """规整工作流 loop 定义：{loop, body[], until, max_iterations, on_error?}。"""
+    loops: List[Dict[str, Any]] = []
+    if not isinstance(raw_loops, list):
+        return loops
+    for i, lp in enumerate(raw_loops):
+        if not isinstance(lp, dict):
+            continue
+        name = str(lp.get("loop") or lp.get("name") or f"loop{i + 1}").strip()
+        if not name:
+            continue
+        item: Dict[str, Any] = {
+            "loop": name,
+            "body": _as_str_list(lp.get("body")),
+            "until": str(lp.get("until") or "").strip(),
+        }
+        raw_max = lp.get("max_iterations", 5)
+        try:
+            max_iter = int(raw_max)
+        except (TypeError, ValueError):
+            max_iter = 0
+        # 非法值原样保留（0/非整数），由 _validate_workflow_loops 报错
+        item["max_iterations"] = max_iter
+        on_error = str(lp.get("on_error") or "").strip()
+        if on_error:
+            item["on_error"] = on_error
+        loops.append(item)
+    return loops
 
 
 def list_workflows() -> Dict[str, Any]:
@@ -382,6 +416,54 @@ def _validate_workflow_deps(stages: List[Dict[str, Any]]) -> Optional[str]:
     return None
 
 
+def _validate_workflow_loops(
+    stages: List[Dict[str, Any]], loops: List[Dict[str, Any]]
+) -> Optional[str]:
+    """校验 loop 定义：名唯一且不与阶段冲突；body 非空且引用存在的阶段；
+    until 非空；max_iterations 为正整数；body 内 stage 不得依赖 body 外 stage
+    （整段重跑语义不清）；同一 stage 不得属于多个 loop。"""
+    stage_names = [str(st.get("stage") or "") for st in stages]
+    stage_set = set(stage_names)
+    dep_map = {
+        str(st.get("stage") or ""): [str(d) for d in (st.get("depends_on") or [])]
+        for st in stages
+    }
+    loop_names: set = set()
+    stage_owner: Dict[str, str] = {}
+    for lp in loops:
+        name = str(lp.get("loop") or "")
+        if not name:
+            return "loop 名不能为空"
+        if name in loop_names:
+            return f"loop 名重复: {name}"
+        if name in stage_set:
+            return f"loop 名与阶段名冲突: {name}"
+        loop_names.add(name)
+        body = [str(b) for b in (lp.get("body") or [])]
+        if not body:
+            return f"loop '{name}' 的 body 不能为空"
+        for b in body:
+            if b not in stage_set:
+                return f"loop '{name}' 的 body 引用了不存在的阶段 '{b}'"
+            if b in stage_owner and stage_owner[b] != name:
+                return f"阶段 '{b}' 同时属于多个 loop（'{stage_owner[b]}' 与 '{name}'）"
+            stage_owner[b] = name
+        if not str(lp.get("until") or "").strip():
+            return f"loop '{name}' 缺少 until 退出条件"
+        max_iter = lp.get("max_iterations")
+        if not isinstance(max_iter, int) or max_iter < 1:
+            return f"loop '{name}' 的 max_iterations 须为正整数"
+        body_set = set(body)
+        for b in body:
+            for d in dep_map.get(b, []):
+                if d not in body_set:
+                    return (
+                        f"loop '{name}' 的 body 阶段 '{b}' 依赖了 body 外的阶段 '{d}'"
+                        "（循环体整段重跑，不允许依赖外部阶段）"
+                    )
+    return None
+
+
 def save_workflow(workflow: Optional[Dict[str, Any]] = None, **kwargs: Any) -> Dict[str, Any]:
     """新增或更新工作流（按 id upsert）。"""
     payload: Dict[str, Any] = dict(workflow or {})
@@ -394,6 +476,9 @@ def save_workflow(workflow: Optional[Dict[str, Any]] = None, **kwargs: Any) -> D
     dep_err = _validate_workflow_deps(normalized["stages"])
     if dep_err:
         return {"success": False, "error": dep_err}
+    loop_err = _validate_workflow_loops(normalized["stages"], normalized.get("loops") or [])
+    if loop_err:
+        return {"success": False, "error": loop_err}
     ok = _set_data(f"{WORKFLOW_KEY_PREFIX}{wf_id}", normalized)
     if not ok:
         return {"success": False, "error": "工作流保存失败"}
@@ -449,6 +534,24 @@ def _workflow_to_orchestration(wf: Dict[str, Any]) -> Dict[str, Any]:
         if st.get("when"):
             flow_item["when"] = str(st.get("when"))
         flow.append(flow_item)
+    # loop 定义转换为 pipeline_runner 的 flow loop 项（body 引用已声明的 stage）
+    for lp in wf.get("loops") or []:
+        if not isinstance(lp, dict):
+            continue
+        loop_name = str(lp.get("loop") or "").strip()
+        body = _as_str_list(lp.get("body"))
+        until = str(lp.get("until") or "").strip()
+        if not loop_name or not body or not until:
+            continue
+        loop_item: Dict[str, Any] = {
+            "loop": loop_name,
+            "body": body,
+            "until": until,
+            "max_iterations": int(lp.get("max_iterations") or 5),
+        }
+        if lp.get("on_error"):
+            loop_item["on_error"] = str(lp.get("on_error"))
+        flow.append(loop_item)
     return {
         "agents": agents,
         "flow": flow,
