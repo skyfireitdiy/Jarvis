@@ -448,6 +448,21 @@ const SIDEBAR_CSS = `
 .role-studio-tab .rs-dag-node:hover .rs-dag-node-bg {
   stroke: var(--color-border-active, #20c8ff);
 }
+.role-studio-tab .rs-dag-node.is-drag-over .rs-dag-node-bg {
+  stroke: #37d67a;
+  stroke-width: 2;
+}
+.role-studio-tab .rs-dag-node {
+  touch-action: none;
+}
+.role-studio-tab .rs-dag.is-connecting {
+  cursor: crosshair;
+}
+.role-studio-tab .rs-dag-edge-temp {
+  stroke: var(--color-accent, #20c8ff);
+  stroke-dasharray: 4 3;
+  pointer-events: none;
+}
 .role-studio-tab .rs-dag-node.is-selected .rs-dag-node-bg {
   stroke: var(--color-accent, #20c8ff);
   stroke-width: 2;
@@ -1233,25 +1248,93 @@ export default {
       Object.assign(stageDraft, emptyStage());
       syncWhenBuilderFromText("");
     }
-    // 画布拖拽连线：dragFrom 记录被拖拽的源阶段
+    // 画布拖拽连线（pointer 事件）：dragFrom 记录被拖拽的源阶段，dragPointer 为指针位置（SVG 坐标）
     const dragFrom = ref(null);
-    function onNodeDragStart(stageName, ev) {
-      dragFrom.value = String(stageName);
-      if (ev && ev.dataTransfer) {
-        ev.dataTransfer.effectAllowed = "link";
-        try {
-          ev.dataTransfer.setData("text/plain", String(stageName));
-        } catch (e) {
-          // 忽略：部分浏览器在 draggable 元素上限制 setData
+    const dragOverStage = ref("");
+    const dragPointer = ref(null);
+    function dagPointerToSvg(ev) {
+      const el = ev && ev.currentTarget;
+      const svg = el && el.tagName === "svg" ? el : el && el.ownerSVGElement;
+      if (!svg) return null;
+      const rect = svg.getBoundingClientRect();
+      const l = stageLayout.value;
+      const sx = rect.width ? (l.width || 1) / rect.width : 1;
+      const sy = rect.height ? (l.height || 1) / rect.height : 1;
+      return { x: (ev.clientX - rect.left) * sx, y: (ev.clientY - rect.top) * sy };
+    }
+    function dagStageAtPoint(pt) {
+      if (!pt) return "";
+      const pos = stageLayout.value.positions;
+      const wf = editingWorkflow.value;
+      for (const st of (wf && wf.stages) || []) {
+        const p = pos[String(st.stage)];
+        if (!p) continue;
+        if (pt.x >= p.x && pt.x <= p.x + RS_DAG_LAYOUT.NODE_W && pt.y >= p.y && pt.y <= p.y + RS_DAG_LAYOUT.NODE_H) {
+          return String(st.stage);
         }
       }
+      return "";
     }
-    function onNodeDrop(targetStage) {
+    function onNodePointerDown(stageName, ev) {
+      if (ev && typeof ev.button === "number" && ev.button !== 0) return;
+      // 阻止浏览器默认的文本选择/拖拽，否则拖拽中会触发 pointercancel 中断
+      if (ev && ev.preventDefault) ev.preventDefault();
+      dragFrom.value = String(stageName);
+      dragOverStage.value = "";
+      const p = dagPointerToSvg(ev);
+      const pos = stageLayout.value.positions[String(stageName)];
+      dragPointer.value = p || (pos ? { x: pos.x + RS_DAG_LAYOUT.NODE_W / 2, y: pos.y + RS_DAG_LAYOUT.NODE_H / 2 } : null);
+      // 不用 setPointerCapture：捕获到 svg 后，拖拽中节点会被重渲染（Vue 替换 DOM），
+      // Chromium 会因此触发 pointercancel 中断拖拽。改为在 window 上监听 pointermove/pointerup。
+      bindDagWindowPointerListeners();
+      if (typeof window !== "undefined") {
+        window.addEventListener("pointermove", onNodePointerMove);
+      }
+    }
+    function onNodePointerMove(ev) {
+      if (!dragFrom.value) return;
+      const p = dagPointerToSvg(ev);
+      if (!p) return;
+      dragPointer.value = p;
+      const hit = dagStageAtPoint(p);
+      dragOverStage.value = hit && hit !== dragFrom.value ? hit : "";
+    }
+    function onNodePointerUp(ev) {
       const from = dragFrom.value;
-      dragFrom.value = null;
       if (!from) return;
-      connectStages(from, targetStage);
+      const p = dagPointerToSvg(ev) || dragPointer.value;
+      const hit = dagStageAtPoint(p);
+      dragFrom.value = null;
+      dragOverStage.value = "";
+      dragPointer.value = null;
+      if (typeof window !== "undefined") {
+        window.removeEventListener("pointermove", onNodePointerMove);
+      }
+      if (hit && hit !== from) connectStages(from, hit);
     }
+    function onNodePointerCancel() {
+      dragFrom.value = null;
+      dragOverStage.value = "";
+      dragPointer.value = null;
+      if (typeof window !== "undefined") {
+        window.removeEventListener("pointermove", onNodePointerMove);
+      }
+    }
+    // 兜底：在画布外松开时 svg 收不到 pointerup，监听 window 保证状态清理（只绑一次）
+    let dagWindowBound = false;
+    function bindDagWindowPointerListeners() {
+      if (dagWindowBound || typeof window === "undefined") return;
+      dagWindowBound = true;
+      window.addEventListener("pointerup", onNodePointerUp);
+      window.addEventListener("pointercancel", onNodePointerCancel);
+    }
+    // 拖拽中的临时连线：源节点右侧中心 → 指针位置
+    const tempEdgePath = computed(() => {
+      if (!dragFrom.value || !dragPointer.value) return "";
+      const pos = stageLayout.value.positions[String(dragFrom.value)];
+      if (!pos) return "";
+      return rsEdgePath({ x: pos.x + RS_DAG_LAYOUT.NODE_W, y: pos.y + RS_DAG_LAYOUT.NODE_H / 2 }, dragPointer.value);
+    });
     // 在画布上拖拽：从 fromStage 拖到 toStage 建立依赖（to 依赖 from）
     function connectStages(fromStage, toStage) {
       const wf = editingWorkflow.value;
@@ -1869,8 +1952,14 @@ export default {
       stageLayout,
       RS_DAG_NODE_W: RS_DAG_LAYOUT.NODE_W,
       RS_DAG_NODE_H: RS_DAG_LAYOUT.NODE_H,
-      onNodeDragStart,
-      onNodeDrop,
+      dragFrom,
+      dragOverStage,
+      dragPointer,
+      tempEdgePath,
+      onNodePointerDown,
+      onNodePointerMove,
+      onNodePointerUp,
+      onNodePointerCancel,
       stageEdgePath,
       dagViewBox,
       nodeTransform,
@@ -2154,13 +2243,17 @@ export default {
             <div v-if="(editingWorkflow.stages || []).length === 0" class="rs-hint rs-dag-empty">
               暂无阶段。点击「+ 添加节点」开始编排。
             </div>
+            <!-- SVG 元素不支持 HTML5 drag-and-drop，拖拽连线用 pointer 事件实现 -->
             <svg
               v-else
               class="rs-dag"
+              :class="{ 'is-connecting': !!dragFrom }"
               :width="stageLayout.width"
               :height="stageLayout.height"
               :viewBox="dagViewBox"
-              @dragover.prevent
+              @pointermove="onNodePointerMove"
+              @pointerup="onNodePointerUp"
+              @pointercancel="onNodePointerCancel"
             >
               <path
                 v-for="e in stageLayout.edges"
@@ -2168,17 +2261,20 @@ export default {
                 class="rs-dag-edge"
                 :d="stageEdgePath(e)"
               />
+              <path
+                v-if="dragFrom && dragPointer"
+                class="rs-dag-edge rs-dag-edge-temp"
+                :d="tempEdgePath"
+              />
               <g
                 v-for="st in editingWorkflow.stages"
                 :key="'n-' + st.stage"
                 class="rs-dag-node"
-                :class="{ 'is-selected': selectedStage === st.stage }"
+                :class="{ 'is-selected': selectedStage === st.stage, 'is-drag-over': dragOverStage === st.stage }"
+                :data-stage="st.stage"
                 :transform="nodeTransform(st.stage)"
-                draggable="true"
+                @pointerdown="onNodePointerDown(st.stage, $event)"
                 @click="selectStage(st.stage)"
-                @dragstart="onNodeDragStart(st.stage, $event)"
-                @dragover.prevent
-                @drop.prevent="onNodeDrop(st.stage)"
               >
                 <rect class="rs-dag-node-bg" :width="RS_DAG_NODE_W" :height="RS_DAG_NODE_H" rx="8" />
                 <rect class="rs-dag-node-accent" x="0" y="0" width="4" :height="RS_DAG_NODE_H" rx="2" />

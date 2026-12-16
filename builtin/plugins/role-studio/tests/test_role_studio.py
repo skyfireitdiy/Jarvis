@@ -1382,10 +1382,16 @@ class TestFrontendExtension:
         assert "function selectStage" in src
         assert "selectStage," in src
         assert "function connectStages" in src
-        assert "function onNodeDragStart" in src
-        assert "function onNodeDrop" in src
+        # 拖拽建依赖用 pointer 事件（SVG 元素不支持 HTML5 drag-and-drop）
+        assert "function onNodePointerDown" in src
+        assert "function onNodePointerMove" in src
+        assert "function onNodePointerUp" in src
+        assert "function dagStageAtPoint" in src
         assert '@click="selectStage(st.stage)"' in src
-        assert '@drop.prevent="onNodeDrop(st.stage)"' in src
+        assert '@pointerdown="onNodePointerDown(st.stage, $event)"' in src
+        assert '@pointerup="onNodePointerUp"' in src
+        assert "rs-dag-edge-temp" in src
+        assert "is-drag-over" in src
         # 选中后可编辑保存
         assert "function saveStageDraft" in src
         assert "saveStageDraft" in src

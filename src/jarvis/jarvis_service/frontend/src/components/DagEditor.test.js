@@ -1,5 +1,6 @@
 // DagEditor 组件单元测试（vitest + @vue/test-utils + jsdom）。
 import { describe, test, expect } from "vitest";
+import { nextTick } from "vue";
 import { mount } from "@vue/test-utils";
 import DagEditor from "./DagEditor.vue";
 
@@ -59,27 +60,76 @@ describe("DagEditor", () => {
     expect(next[0].dependsOn).toEqual([]);
   });
 
+  // 指针事件拖拽（SVG 元素不支持 HTML5 drag-and-drop，故用 pointer 事件 + 矩形命中测试）。
+  // jsdom 中 getBoundingClientRect 返回全 0，这里用布局坐标（LAYOUT.PAD_X/PAD_Y + GAP）模拟指针位置。
+  // trigger 只能传附加属性；clientX/clientY 是只读 getter，需用真实事件对象派发
+  async function firePointer(target, type, x, y) {
+    // 模拟真实布局：svg 渲染尺寸与 viewBox 一致（1:1），client 坐标即 SVG 用户坐标
+    const svgEl = target.element.ownerSVGElement || target.element;
+    const vb = String(svgEl.getAttribute("viewBox") || "0 0 1000 1000").split(" ").map(Number);
+    const w = vb[2] || 1000;
+    const h = vb[3] || 1000;
+    svgEl.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      right: w,
+      bottom: h,
+      width: w,
+      height: h,
+      x: 0,
+      y: 0,
+    });
+    const ev = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperties(ev, {
+      clientX: { value: x },
+      clientY: { value: y },
+      button: { value: 0 },
+      pointerId: { value: 1 },
+    });
+    target.element.dispatchEvent(ev);
+    await nextTick();
+  }
+
   test("拖拽建立依赖：被拖节点成为目标节点的前置依赖", async () => {
     const wrapper = mount(DagEditor, {
       props: { nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }] },
     });
     const nodes = wrapper.findAll(".dag-editor-node");
-    await nodes[0].trigger("dragstart");
-    await nodes[1].trigger("drop");
+    const svg = wrapper.find(".dag-editor-svg");
+    await firePointer(nodes[0], "pointerdown", 30, 30);
+    // 拖拽过程中显示临时连线
+    await firePointer(svg, "pointermove", 100, 100);
+    expect(wrapper.find(".dag-editor-edge-temp").exists()).toBe(true);
+    // 移到第二个节点上（同层纵向排列：y = PAD_Y + NODE_H + GAP_Y）
+    await firePointer(svg, "pointermove", 30, 120);
+    expect(wrapper.find(".dag-editor-node.is-drag-over").exists()).toBe(true);
+    await firePointer(svg, "pointerup", 30, 120);
     const next = wrapper.emitted("update:nodes")[0][0];
     expect(next.find((n) => n.id === "b").dependsOn).toEqual(["a"]);
+    expect(wrapper.find(".dag-editor-edge-temp").exists()).toBe(false);
   });
 
   test("拖拽防环：会形成循环依赖时拒绝并上报 edge-add(ok:false)", async () => {
     const wrapper = mount(DagEditor, { props: { nodes: makeNodes() } });
     const nodes = wrapper.findAll(".dag-editor-node");
-    // b 已依赖 a，再拖 b 到 a 会成环
-    await nodes[1].trigger("dragstart");
-    await nodes[0].trigger("drop");
+    const svg = wrapper.find(".dag-editor-svg");
+    // b 已依赖 a，再拖 b 到 a 会成环（a 在 level 0，b 在 level 1）
+    await firePointer(nodes[1], "pointerdown", 250, 30);
+    await firePointer(svg, "pointerup", 30, 30);
     expect(wrapper.emitted("update:nodes")).toBeFalsy();
     const ev = wrapper.emitted("edge-add")[0][0];
     expect(ev.ok).toBe(false);
     expect(ev.reason).toBe("cycle");
+  });
+
+  test("在空白处松开不建立依赖", async () => {
+    const wrapper = mount(DagEditor, { props: { nodes: makeNodes() } });
+    const nodes = wrapper.findAll(".dag-editor-node");
+    const svg = wrapper.find(".dag-editor-svg");
+    await firePointer(nodes[0], "pointerdown", 30, 30);
+    await firePointer(svg, "pointerup", 900, 900);
+    expect(wrapper.emitted("update:nodes")).toBeFalsy();
+    expect(wrapper.find(".dag-editor-edge-temp").exists()).toBe(false);
   });
 
   test("空节点列表显示空态", () => {

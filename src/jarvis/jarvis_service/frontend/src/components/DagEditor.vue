@@ -26,14 +26,19 @@
       >
         暂无节点，点击「+ 添加节点」开始
       </div>
+      <!-- SVG 元素不支持 HTML5 drag-and-drop（Chromium 中 <g draggable> 不触发 drag 事件），
+           故拖拽连线改用 pointer 事件实现：按下节点开始，移动时画临时连线，松开在目标节点上建立依赖。 -->
       <svg
         v-else
+        ref="svgRef"
         class="dag-editor-svg"
+        :class="{ 'is-connecting': !!dragFrom }"
         :width="layout.width"
         :height="layout.height"
         :viewBox="`0 0 ${layout.width} ${layout.height}`"
-        @dragover.prevent
-        @drop.prevent="onCanvasDrop"
+        @pointermove="onPointerMove"
+        @pointerup="onPointerUp"
+        @pointercancel="onPointerCancel"
       >
         <path
           v-for="e in layout.edges"
@@ -41,18 +46,20 @@
           class="dag-editor-edge"
           :d="edgePath(layout.positions[e.from], layout.positions[e.to])"
         />
+        <path
+          v-if="dragFrom && pointer"
+          class="dag-editor-edge dag-editor-edge-temp"
+          :d="tempEdgePath"
+        />
         <g
           v-for="n in normalizedNodes"
           :key="'n-' + n.id"
           class="dag-editor-node"
           :class="{ 'is-selected': selectedId === n.id, 'is-drag-over': dragOverId === n.id }"
+          :data-node-id="n.id"
           :transform="`translate(${nodePos(n.id).x}, ${nodePos(n.id).y})`"
-          draggable="true"
+          @pointerdown="onNodePointerDown(n.id, $event)"
           @click="$emit('update:selected', n.id)"
-          @dragstart="onDragStart(n.id, $event)"
-          @dragover.prevent="dragOverId = n.id"
-          @dragleave="dragOverId = ''"
-          @drop.prevent.stop="onDrop(n.id)"
         >
           <rect
             class="dag-editor-node-bg"
@@ -119,6 +126,9 @@ const NODE_W = computed(() => props.nodeWidth)
 const NODE_H = computed(() => props.nodeHeight)
 const dragFrom = ref('')
 const dragOverId = ref('')
+// 拖拽中的指针位置（SVG 坐标系）与起点（源节点中心）
+const pointer = ref(null)
+const svgRef = ref(null)
 
 // 归一化节点：兼容 id/stage 与 dependsOn/depends_on 两种写法
 const normalizedNodes = computed(() =>
@@ -216,30 +226,115 @@ function removeSelected() {
   removeNode(selectedId.value)
 }
 
-function onDragStart(id, ev) {
+// 把指针事件坐标转换为 SVG 用户坐标（viewBox 与像素尺寸一致时近似等比例缩放）
+function pointerToSvg(ev) {
+  const cur = ev && ev.currentTarget
+  const svg = cur && cur.ownerSVGElement
+    ? cur.ownerSVGElement
+    : cur && cur.tagName === 'svg'
+      ? cur
+      : svgRef.value
+  if (!svg) return null
+  const rect = svg.getBoundingClientRect()
+  const vb = svg.viewBox && svg.viewBox.baseVal
+  const vw = (vb && vb.width) || layout.value.width || 1
+  const vh = (vb && vb.height) || layout.value.height || 1
+  const sx = rect.width ? vw / rect.width : 1
+  const sy = rect.height ? vh / rect.height : 1
+  return { x: (ev.clientX - rect.left) * sx, y: (ev.clientY - rect.top) * sy }
+}
+
+function onNodePointerDown(id, ev) {
+  // 只响应主键（左键 / 触摸）
+  if (ev && typeof ev.button === 'number' && ev.button !== 0) return
+  // 阻止浏览器默认的文本选择/拖拽，否则拖拽中会触发 pointercancel 中断
+  if (ev && ev.preventDefault) ev.preventDefault()
   dragFrom.value = String(id)
-  if (ev && ev.dataTransfer) {
-    ev.dataTransfer.effectAllowed = 'link'
-    try {
-      ev.dataTransfer.setData('text/plain', String(id))
-    } catch (e) {
-      // 忽略：部分浏览器在 draggable 元素上限制 setData
-    }
+  dragOverId.value = ''
+  const p = pointerToSvg(ev)
+  pointer.value = p || nodeCenter(id)
+  // 不用 setPointerCapture：捕获到 svg 后，拖拽中节点会被重渲染（Vue 替换 DOM），
+  // Chromium 会因此触发 pointercancel 中断拖拽。改为在 window 上监听 pointermove/pointerup，
+  // 指针移出画布也能持续更新临时连线与目标高亮。
+  bindWindowPointerListeners()
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointermove', onPointerMove)
   }
 }
 
-function onDrop(targetId) {
-  const from = dragFrom.value
-  dragFrom.value = ''
-  dragOverId.value = ''
-  if (!from) return
-  connect(from, targetId)
+function nodeCenter(id) {
+  const pos = nodePos(id)
+  return { x: pos.x + NODE_W.value / 2, y: pos.y + NODE_H.value / 2 }
 }
 
-function onCanvasDrop() {
+// 命中测试：指针位置落在哪个节点上（按布局矩形判断，不依赖 SVG 事件冒泡）
+function nodeAtPoint(pt) {
+  if (!pt) return ''
+  for (const n of normalizedNodes.value) {
+    const pos = nodePos(n.id)
+    if (
+      pt.x >= pos.x &&
+      pt.x <= pos.x + NODE_W.value &&
+      pt.y >= pos.y &&
+      pt.y <= pos.y + NODE_H.value
+    ) {
+      return n.id
+    }
+  }
+  return ''
+}
+
+function onPointerMove(ev) {
+  if (!dragFrom.value) return
+  const p = pointerToSvg(ev)
+  if (!p) return
+  pointer.value = p
+  const hit = nodeAtPoint(p)
+  dragOverId.value = hit && hit !== dragFrom.value ? hit : ''
+}
+
+function onPointerUp(ev) {
+  // 注意：pointer capture 在 svg 上时，事件 target 为 svg，currentTarget 也是 svg；
+  // window 兜底监听触发时 currentTarget 为 window，pointerToSvg 会回退到 svgRef。
+  const from = dragFrom.value
+  if (!from) return
+  const p = pointerToSvg(ev) || pointer.value
+  const hit = nodeAtPoint(p)
   dragFrom.value = ''
   dragOverId.value = ''
+  pointer.value = null
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('pointermove', onPointerMove)
+  }
+  if (hit && hit !== from) connect(from, hit)
 }
+
+function onPointerCancel() {
+  dragFrom.value = ''
+  dragOverId.value = ''
+  pointer.value = null
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('pointermove', onPointerMove)
+  }
+}
+
+// 兜底：指针捕获在 svg 上时，若在画布外/窗口外松开，svg 收不到 pointerup，
+// 监听 window 的 pointerup/pointercancel 保证拖拽状态一定被清理（只绑一次）。
+let windowBound = false
+function bindWindowPointerListeners() {
+  if (windowBound || typeof window === 'undefined') return
+  windowBound = true
+  window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerCancel)
+}
+
+// 拖拽中的临时连线：从源节点右侧中心到指针位置
+const tempEdgePath = computed(() => {
+  if (!dragFrom.value || !pointer.value) return ''
+  const pos = nodePos(dragFrom.value)
+  const from = { x: pos.x + NODE_W.value, y: pos.y + NODE_H.value / 2 }
+  return buildEdgePath(from, pointer.value)
+})
 
 // 建立依赖：to 依赖 from
 function connect(fromId, toId) {
@@ -316,6 +411,15 @@ function connect(fromId, toId) {
 }
 .dag-editor-node {
   cursor: pointer;
+  touch-action: none;
+}
+.dag-editor-svg.is-connecting {
+  cursor: crosshair;
+}
+.dag-editor-edge-temp {
+  stroke: var(--color-accent, #20c8ff);
+  stroke-dasharray: 4 3;
+  pointer-events: none;
 }
 .dag-editor-node-bg {
   fill: var(--color-bg-tertiary, rgba(18, 30, 50, 0.65));
