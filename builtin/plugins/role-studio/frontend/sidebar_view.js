@@ -120,26 +120,21 @@ const SIDEBAR_CSS = `
   font-size: 11px;
   color: var(--color-text-secondary, #8ba3b8);
 }
-.role-studio-tab .rs-table {
-  display: block;
+.role-studio-tab .rs-table-wrap {
   width: 100%;
   max-width: 100%;
   overflow-x: auto;
-  border-collapse: collapse;
   border: 1px solid var(--color-border-subtle, rgba(32, 200, 255, 0.15));
   border-radius: var(--tile-radius-xs, 6px);
   background: var(--color-bg-secondary, rgba(11, 20, 36, 0.78));
+}
+.role-studio-tab .rs-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
   font-size: 12px;
 }
-.role-studio-tab .rs-table thead,
-.role-studio-tab .rs-table tbody {
-  display: block;
-}
 .role-studio-tab .rs-table tr {
-  display: table;
-  width: 100%;
-  min-width: 560px;
-  table-layout: auto;
   border-bottom: 1px solid var(--color-border-subtle, rgba(32, 200, 255, 0.15));
 }
 .role-studio-tab .rs-table tr:last-child {
@@ -958,6 +953,7 @@ export default {
           <button class="rs-btn primary" @click="openNewRole">+ 新建角色</button>
         </div>
 
+        <div class="rs-table-wrap">
         <table class="rs-table">
           <thead>
             <tr><th>ID</th><th>名称</th><th>描述</th><th>工具过滤</th><th>规则过滤</th><th>操作</th></tr>
@@ -980,6 +976,7 @@ export default {
             </tr>
           </tbody>
         </table>
+        </div>
 
         <!-- 角色编辑表单 -->
         <div v-if="editingRole" class="rs-panel">
@@ -1104,6 +1101,7 @@ export default {
           <button class="rs-btn primary" @click="openNewWorkflow">+ 新建工作流</button>
         </div>
 
+        <div class="rs-table-wrap">
         <table class="rs-table">
           <thead>
             <tr><th>ID</th><th>名称</th><th>阶段数</th><th>工作目录</th><th>操作</th></tr>
@@ -1126,6 +1124,7 @@ export default {
             </tr>
           </tbody>
         </table>
+        </div>
 
         <!-- 工作流编辑面板 -->
         <div v-if="editingWorkflow" class="rs-panel">
@@ -1160,6 +1159,7 @@ export default {
           </div>
 
           <div class="rs-filter-title">阶段列表（DAG 节点）</div>
+          <div class="rs-table-wrap">
           <table class="rs-table">
             <thead>
               <tr><th>阶段名</th><th>角色</th><th>依赖</th><th>任务</th><th>输出</th><th>操作</th></tr>
@@ -1178,6 +1178,7 @@ export default {
               </tr>
             </tbody>
           </table>
+          </div>
 
           <div class="rs-stage-form">
             <div class="rs-form-row">
