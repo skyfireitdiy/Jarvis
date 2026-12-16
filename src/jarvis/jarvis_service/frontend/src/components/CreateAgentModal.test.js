@@ -90,6 +90,8 @@ describe("CreateAgentModal 角色提示", () => {
   });
 });
 describe("CreateAgentModal 高级选项", () => {
+  const TOOL_OPTIONS = ["execute_script", "read_file", "write_file"];
+  const RULE_OPTIONS = ["builtin:code_style", "project:legacy_rule"];
   test("高级选项默认折叠", () => {
     wrapper = mountModal();
     const details = wrapper.find("details.create-agent-advanced");
@@ -97,37 +99,112 @@ describe("CreateAgentModal 高级选项", () => {
     expect(details.attributes("open")).toBeUndefined();
     expect(details.find("summary").text()).toContain("高级选项");
   });
-  test("输入系统提示词/工具与规则过滤时 emit update 事件", async () => {
+  test("输入系统提示词时 emit update:systemPrompt", async () => {
     wrapper = mountModal();
     const textarea = wrapper.find(".create-agent-advanced .advanced-textarea");
     await textarea.setValue("你是评审助手");
     expect(wrapper.emitted("update:systemPrompt")?.at(-1)).toEqual(["你是评审助手"]);
-    const inputs = wrapper.findAll(".create-agent-advanced input.form-control");
-    // 顺序：toolAllow / toolDeny / ruleAllow / ruleDeny
-    expect(inputs.length).toBe(4);
-    const expected = [
-      ["update:toolAllow", "read_file,execute_script"],
-      ["update:toolDeny", "execute_script"],
-      ["update:ruleAllow", "code_style"],
-      ["update:ruleDeny", "legacy_rule"],
-    ];
-    for (let i = 0; i < expected.length; i += 1) {
-      await inputs[i].setValue(expected[i][1]);
-      expect(wrapper.emitted(expected[i][0])?.at(-1)).toEqual([expected[i][1]]);
-    }
   });
-  test("高级选项输入框回显 props", () => {
+  test("工具/规则四个字段均为「快速过滤输入 + 勾选网格」", () => {
+    wrapper = mountModal({ toolOptions: TOOL_OPTIONS, ruleOptions: RULE_OPTIONS });
+    const filters = wrapper.findAll(".create-agent-advanced .advanced-quick-filter");
+    // 顺序：toolAllow / toolDeny / ruleAllow / ruleDeny
+    expect(filters.length).toBe(4);
+    const grids = wrapper.findAll(".create-agent-advanced .advanced-check-grid");
+    expect(grids.length).toBe(4);
+    // 工具候选：前两个网格各 3 个勾选框；规则候选：后两个网格各 2 个勾选框
+    expect(grids[0].findAll('input[type="checkbox"]').length).toBe(3);
+    expect(grids[1].findAll('input[type="checkbox"]').length).toBe(3);
+    expect(grids[2].findAll('input[type="checkbox"]').length).toBe(2);
+    expect(grids[3].findAll('input[type="checkbox"]').length).toBe(2);
+  });
+  test("勾选/取消勾选时 emit 逗号分隔的 update 事件", async () => {
+    wrapper = mountModal({ toolOptions: TOOL_OPTIONS, ruleOptions: RULE_OPTIONS });
+    const grids = wrapper.findAll(".create-agent-advanced .advanced-check-grid");
+    // 工具白名单：勾选 read_file
+    const toolAllowBoxes = grids[0].findAll('input[type="checkbox"]');
+    await toolAllowBoxes[1].setValue(true);
+    expect(wrapper.emitted("update:toolAllow")?.at(-1)).toEqual(["read_file"]);
+    // 工具黑名单：勾选 execute_script
+    const toolDenyBoxes = grids[1].findAll('input[type="checkbox"]');
+    await toolDenyBoxes[0].setValue(true);
+    expect(wrapper.emitted("update:toolDeny")?.at(-1)).toEqual(["execute_script"]);
+    // 规则白名单：勾选 builtin:code_style
+    const ruleAllowBoxes = grids[2].findAll('input[type="checkbox"]');
+    await ruleAllowBoxes[0].setValue(true);
+    expect(wrapper.emitted("update:ruleAllow")?.at(-1)).toEqual(["builtin:code_style"]);
+    // 规则黑名单：勾选 project:legacy_rule
+    const ruleDenyBoxes = grids[3].findAll('input[type="checkbox"]');
+    await ruleDenyBoxes[1].setValue(true);
+    expect(wrapper.emitted("update:ruleDeny")?.at(-1)).toEqual(["project:legacy_rule"]);
+  });
+  test("取消勾选时从已选值中移除", async () => {
+    wrapper = mountModal({
+      toolOptions: TOOL_OPTIONS,
+      toolAllow: "read_file,write_file",
+    });
+    const grids = wrapper.findAll(".create-agent-advanced .advanced-check-grid");
+    const boxes = grids[0].findAll('input[type="checkbox"]');
+    // 候选顺序 execute_script / read_file / write_file；read_file 已勾选
+    expect(boxes[1].element.checked).toBe(true);
+    expect(boxes[2].element.checked).toBe(true);
+    await boxes[1].setValue(false);
+    expect(wrapper.emitted("update:toolAllow")?.at(-1)).toEqual(["write_file"]);
+  });
+  test("快速过滤按名称子串筛选候选（不区分大小写）", async () => {
+    wrapper = mountModal({ toolOptions: TOOL_OPTIONS, ruleOptions: RULE_OPTIONS });
+    const filters = wrapper.findAll(".create-agent-advanced .advanced-quick-filter");
+    const grids = wrapper.findAll(".create-agent-advanced .advanced-check-grid");
+    await filters[0].setValue("READ");
+    const names = grids[0]
+      .findAll(".advanced-check span")
+      .map((el) => el.text());
+    expect(names).toEqual(["read_file"]);
+    // 无匹配时展示空态提示
+    await filters[0].setValue("no-such-tool");
+    expect(grids[0].findAll(".advanced-check").length).toBe(0);
+    expect(grids[0].find(".advanced-hint").text()).toBe("无匹配工具");
+  });
+  test("回显 props：已选值勾选，系统提示词回显", () => {
     wrapper = mountModal({
       systemPrompt: "提示词",
-      toolAllow: "a,b",
-      toolDeny: "c",
-      ruleAllow: "r1",
-      ruleDeny: "r2",
+      toolOptions: TOOL_OPTIONS,
+      ruleOptions: RULE_OPTIONS,
+      toolAllow: "read_file,execute_script",
+      toolDeny: "write_file",
+      ruleAllow: "builtin:code_style",
+      ruleDeny: "project:legacy_rule",
     });
     expect(wrapper.find(".create-agent-advanced .advanced-textarea").element.value).toBe("提示词");
-    const values = wrapper
-      .findAll(".create-agent-advanced input.form-control")
-      .map((i) => i.element.value);
-    expect(values).toEqual(["a,b", "c", "r1", "r2"]);
+    const grids = wrapper.findAll(".create-agent-advanced .advanced-check-grid");
+    const checkedNames = (grid) =>
+      grid
+        .findAll(".advanced-check")
+        .filter((l) => l.find('input[type="checkbox"]').element.checked)
+        .map((l) => l.find("span").text());
+    expect(checkedNames(grids[0])).toEqual(["execute_script", "read_file"]);
+    expect(checkedNames(grids[1])).toEqual(["write_file"]);
+    expect(checkedNames(grids[2])).toEqual(["builtin:code_style"]);
+    expect(checkedNames(grids[3])).toEqual(["project:legacy_rule"]);
+  });
+  test("已选但不在候选列表中的值（如插件预填）仍展示且可取消勾选", async () => {
+    wrapper = mountModal({
+      toolOptions: [],
+      ruleOptions: [],
+      toolAllow: "read_file",
+    });
+    const grids = wrapper.findAll(".create-agent-advanced .advanced-check-grid");
+    // 候选为空但已选值仍展示为勾选态
+    const boxes = grids[0].findAll('input[type="checkbox"]');
+    expect(boxes.length).toBe(1);
+    expect(boxes[0].element.checked).toBe(true);
+    await boxes[0].setValue(false);
+    expect(wrapper.emitted("update:toolAllow")?.at(-1)).toEqual([""]);
+  });
+  test("候选为空且无已选值时展示空态提示", () => {
+    wrapper = mountModal({ toolOptions: [], ruleOptions: [] });
+    const grids = wrapper.findAll(".create-agent-advanced .advanced-check-grid");
+    expect(grids[0].find(".advanced-hint").text()).toBe("无可用工具");
+    expect(grids[2].find(".advanced-hint").text()).toBe("无可用规则");
   });
 });

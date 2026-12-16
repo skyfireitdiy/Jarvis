@@ -658,6 +658,8 @@
       @update:ruleAllow="newAgentRuleAllow = $event"
       :ruleDeny="newAgentRuleDeny"
       @update:ruleDeny="newAgentRuleDeny = $event"
+      :toolOptions="availableToolOptions"
+      :ruleOptions="availableRuleOptions"
       :userOptions="availableUserOptions.filter(u => !u.is_admin && u.user_id !== auth.userInfo?.user_id)"
       :recentWorkDirs="recentWorkDirs"
       :currentNodeId="newAgentNodeId"
@@ -8350,6 +8352,8 @@ const {
 const {
   // 域内 ref（App.vue 解构共享）
   dirDialogContext,
+  availableToolOptions,
+  availableRuleOptions,
   showToolsModal,
   toolsContent,
   toolsLoading,

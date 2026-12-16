@@ -1645,6 +1645,44 @@ describe('useAgents', () => {
     expect(h.newAgentRuleAllow.value).toBe('code_style')
     expect(h.newAgentRuleDeny.value).toBe('legacy_rule')
   })
+  it('openCreateAgentModal：按目标节点拉取工具/规则候选列表', async () => {
+    const h = makeHarness()
+    h.fetchWithAuth.mockImplementation(async (url) => {
+      if (String(url).endsWith('/agent-options')) {
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            data: { tools: ['execute_script', 'read_file'], rules: ['builtin:code_style'] },
+          }),
+        }
+      }
+      return { ok: true, json: async () => ({ success: true, data: [] }) }
+    })
+    await h.api.openCreateAgentModal('master')
+    expect(h.api.availableToolOptions.value).toEqual(['execute_script', 'read_file'])
+    expect(h.api.availableRuleOptions.value).toEqual(['builtin:code_style'])
+    const optCall = h.fetchWithAuth.mock.calls.find(([url]) => String(url).endsWith('/agent-options'))
+    expect(optCall).toBeTruthy()
+    expect(optCall[0]).toContain('/api/nodes/master/agent-options')
+  })
+  it('fetchAgentOptions：请求失败时置空候选，不抛异常', async () => {
+    const h = makeHarness()
+    h.api.availableToolOptions.value = ['old_tool']
+    h.api.availableRuleOptions.value = ['old_rule']
+    h.fetchWithAuth.mockResolvedValue({ ok: false, status: 500 })
+    await h.api.fetchAgentOptions('master')
+    expect(h.api.availableToolOptions.value).toEqual([])
+    expect(h.api.availableRuleOptions.value).toEqual([])
+  })
+  it('fetchAgentOptions：网络异常时置空候选，不抛异常', async () => {
+    const h = makeHarness()
+    h.api.availableToolOptions.value = ['old_tool']
+    h.fetchWithAuth.mockRejectedValue(new Error('network down'))
+    await h.api.fetchAgentOptions('master')
+    expect(h.api.availableToolOptions.value).toEqual([])
+    expect(h.api.availableRuleOptions.value).toEqual([])
+  })
   it('openCreateAgentModal：未传高级选项时清空上一次预填', async () => {
     const h = makeHarness()
     h.fetchWithAuth.mockResolvedValue({

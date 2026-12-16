@@ -182,41 +182,28 @@
                 rows="4"
                 placeholder="留空则使用默认或角色档案的提示词"></textarea>
             </div>
-            <div class="advanced-field">
-              <label class="advanced-label">工具白名单（逗号分隔，留空不限制）</label>
+            <div class="advanced-field" v-for="f in filterFields" :key="f.prop">
+              <label class="advanced-label">{{ f.label }}</label>
               <input
-                :value="toolAllow"
-                @input="$emit('update:toolAllow', $event.target.value)"
+                v-model="filterKeywords[f.prop]"
                 type="text"
-                class="form-control"
-                placeholder="例如：execute_script,read_file" />
-            </div>
-            <div class="advanced-field">
-              <label class="advanced-label">工具黑名单（逗号分隔）</label>
-              <input
-                :value="toolDeny"
-                @input="$emit('update:toolDeny', $event.target.value)"
-                type="text"
-                class="form-control"
-                placeholder="例如：execute_script" />
-            </div>
-            <div class="advanced-field">
-              <label class="advanced-label">规则白名单（逗号分隔，留空不限制）</label>
-              <input
-                :value="ruleAllow"
-                @input="$emit('update:ruleAllow', $event.target.value)"
-                type="text"
-                class="form-control"
-                placeholder="例如：code_style" />
-            </div>
-            <div class="advanced-field">
-              <label class="advanced-label">规则黑名单（逗号分隔）</label>
-              <input
-                :value="ruleDeny"
-                @input="$emit('update:ruleDeny', $event.target.value)"
-                type="text"
-                class="form-control"
-                placeholder="例如：legacy_rule" />
+                class="form-control advanced-quick-filter"
+                :placeholder="f.placeholder"
+                autocomplete="off" />
+              <div class="advanced-check-grid">
+                <label
+                  v-for="c in filterCandidates(f.prop)"
+                  :key="f.prop + '-' + c.name"
+                  class="advanced-check">
+                  <input
+                    type="checkbox"
+                    :checked="c.checked"
+                    @change="toggleFilterValue(f.prop, c.name, $event.target.checked)" />
+                  <span>{{ c.name }}</span>
+                </label>
+                <span v-if="(f.prop.startsWith('rule') ? ruleOptions : toolOptions).length === 0" class="advanced-hint">{{ f.emptyHint }}</span>
+                <span v-else-if="filterCandidates(f.prop).length === 0" class="advanced-hint">{{ f.noMatchHint }}</span>
+              </div>
             </div>
           </div>
         </details>
@@ -286,6 +273,9 @@ const props = defineProps({
   toolDeny: { type: String, default: '' },
   ruleAllow: { type: String, default: '' },
   ruleDeny: { type: String, default: '' },
+  // 高级选项候选列表（工具名/规则名，供「快速过滤 + 勾选」）
+  toolOptions: { type: Array, default: () => [] },
+  ruleOptions: { type: Array, default: () => [] },
   userOptions: { type: Array, default: () => [] },
   recentWorkDirs: { type: Array, default: () => [] },
   currentNodeId: { type: String, default: '' },
@@ -417,6 +407,61 @@ function toggleAclInteract(userId, event) {
   emit('update:accessAclInteract', current)
 }
 
+// ---- 高级选项：工具/规则白黑名单的「快速过滤 + 勾选」 ----
+// 四个字段共用一套逻辑：勾选结果仍以逗号分隔字符串 emit（与父级/后端契约一致）。
+const filterFields = [
+  { prop: 'toolAllow', label: '工具白名单（勾选即只保留；不勾选则全部可用）', placeholder: '快速过滤工具...', emptyHint: '无可用工具', noMatchHint: '无匹配工具' },
+  { prop: 'toolDeny', label: '工具黑名单（勾选即从结果中剔除）', placeholder: '快速过滤工具...', emptyHint: '无可用工具', noMatchHint: '无匹配工具' },
+  { prop: 'ruleAllow', label: '规则白名单（勾选即只加载；不勾选则按默认）', placeholder: '快速过滤规则...', emptyHint: '无可用规则', noMatchHint: '无匹配规则' },
+  { prop: 'ruleDeny', label: '规则黑名单（勾选即从结果中剔除）', placeholder: '快速过滤规则...', emptyHint: '无可用规则', noMatchHint: '无匹配规则' }
+]
+// 每个字段的快速过滤关键词
+const filterKeywords = ref({ toolAllow: '', toolDeny: '', ruleAllow: '', ruleDeny: '' })
+// 把 props 上的逗号分隔字符串解析为已选名称数组（去重、去空白）
+function parseFilterValue(value) {
+  const seen = new Set()
+  const result = []
+  for (const part of String(value || '').split(',')) {
+    const name = part.trim()
+    if (name && !seen.has(name)) {
+      seen.add(name)
+      result.push(name)
+    }
+  }
+  return result
+}
+// 候选视图：候选列表按关键词过滤（名称子串、不区分大小写），并带上勾选状态；
+// 已选但不在候选列表中的值（如插件预填/候选未加载）也一并展示，便于取消勾选。
+function filterCandidates(prop) {
+  const options = prop.startsWith('rule') ? props.ruleOptions : props.toolOptions
+  const picked = parseFilterValue(props[prop])
+  const pickedSet = new Set(picked)
+  const kw = String(filterKeywords.value[prop] || '').trim().toLowerCase()
+  const names = []
+  const seen = new Set()
+  for (const name of options || []) {
+    if (typeof name !== 'string' || !name || seen.has(name)) continue
+    seen.add(name)
+    names.push(name)
+  }
+  for (const name of picked) {
+    if (!seen.has(name)) {
+      seen.add(name)
+      names.push(name)
+    }
+  }
+  return names
+    .filter(name => !kw || name.toLowerCase().includes(kw))
+    .map(name => ({ name, checked: pickedSet.has(name) }))
+}
+// 勾选/取消勾选：写回逗号分隔字符串（保持已选顺序，新勾选的追加到末尾）
+function toggleFilterValue(prop, name, checked) {
+  const picked = parseFilterValue(props[prop])
+  const idx = picked.indexOf(name)
+  if (checked && idx === -1) picked.push(name)
+  if (!checked && idx > -1) picked.splice(idx, 1)
+  emit(`update:${prop}`, picked.join(','))
+}
 // 纯键盘支持：在输入框（非多行 textarea）内按 Enter 提交创建，Esc 关闭（父级全局 Esc 兜底）
 function handleKeydown(event) {
   if (!props.visible) return
@@ -429,6 +474,8 @@ function handleKeydown(event) {
     const tag = event.target?.tagName?.toLowerCase()
     // textarea 内 Enter 用于换行，不拦截；按钮聚焦时浏览器原生处理
     if (tag === 'textarea' || tag === 'button' || tag === 'select') return
+    // 勾选框内 Enter 用于切换勾选，不触发创建
+    if (tag === 'input' && event.target?.type === 'checkbox') return
     if (props.noNodeAccess || !props.workDir.trim()) return
     event.preventDefault()
     emit('create')
@@ -697,6 +744,47 @@ onUnmounted(() => {
 .create-agent-modal .create-agent-advanced .advanced-textarea {
   resize: vertical;
   min-height: 80px;
+}
+.create-agent-modal .create-agent-advanced .advanced-quick-filter {
+  font-size: 12px;
+}
+.create-agent-modal .create-agent-advanced .advanced-check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 4px 8px;
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--color-border-subtle, rgba(32, 200, 255, 0.15));
+  border-radius: 4px;
+  background: var(--color-bg-primary, #060911);
+}
+.create-agent-modal .create-agent-advanced .advanced-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--color-text-primary, #d6e4f0);
+  cursor: pointer;
+}
+.create-agent-modal .create-agent-advanced .advanced-check input[type="checkbox"] {
+  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--color-accent, #20c8ff);
+  cursor: pointer;
+}
+.create-agent-modal .create-agent-advanced .advanced-check span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.create-agent-modal .create-agent-advanced .advanced-hint {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--color-text-secondary, #8ba3b8);
 }
 /* 访问控制折叠区 */
 .create-agent-modal .create-agent-acl {

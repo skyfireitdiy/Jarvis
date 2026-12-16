@@ -10036,6 +10036,149 @@ def create_app(
         _plugin_tool_registry_holder["registry"] = reg
         return reg
 
+    # 创建 Agent 高级选项的候选列表（工具名/规则名），供前端「快速过滤 + 勾选」使用。
+    # 懒加载 + 进程内缓存：首次调用会加载工具注册表（内置/外部/插件工具，跳过 MCP，
+    # 避免拉起 stdio 子进程）并扫描规则目录（不实例化 RulesManager，避免其后台
+    # git 更新线程/克隆中心仓库的副作用）。
+    _agent_option_candidates_holder: Dict[str, Any] = {}
+
+    def _collect_available_tool_names() -> List[str]:
+        """收集可用工具名（内置 + 外部 + 插件工具，不受 tool_group 配置过滤影响）。"""
+        from jarvis.jarvis_tools.registry import ToolRegistry
+        from jarvis.jarvis_utils.config import (
+            get_central_tool_repo,
+            get_tool_load_dirs,
+        )
+        from jarvis.jarvis_utils.utils import get_data_dir
+
+        reg = ToolRegistry.__new__(ToolRegistry)
+        reg.tools = {}
+        reg._builtin_tool_names = set()
+        reg._external_tool_sources = {}
+        reg._required_tools = ["execute_script"]
+        reg._all_tools = {}
+        reg._load_builtin_tools()
+        # 外部工具目录：数据目录 tools/ + 配置的 tool_load_dirs（含各插件 tools/ 目录）
+        tool_dirs = [str(pathlib.Path(get_data_dir()) / "tools")] + list(
+            get_tool_load_dirs()
+        )
+        # 中心工具仓库（本地目录路径直接扫描；远端仓库不在此处克隆）
+        central_repo = str(get_central_tool_repo() or "").strip()
+        if central_repo:
+            expanded = os.path.expanduser(os.path.expandvars(central_repo))
+            if os.path.isdir(expanded):
+                tool_dirs.append(expanded)
+            else:
+                candidate = os.path.join(get_data_dir(), "central_tool_repo")
+                if os.path.isdir(candidate):
+                    tool_dirs.append(candidate)
+        for tool_dir in tool_dirs:
+            p_tool_dir = pathlib.Path(tool_dir)
+            if not p_tool_dir.exists() or not p_tool_dir.is_dir():
+                continue
+            for file_path in sorted(p_tool_dir.glob("*.py")):
+                if file_path.name == "__init__.py":
+                    continue
+                try:
+                    reg.register_tool_by_file(str(file_path))
+                except Exception as exc:  # pylint: disable=broad-except
+                    logger.debug(
+                        "[AGENT OPTIONS] 加载工具文件失败 %s: %s", file_path, exc
+                    )
+        return sorted(reg.tools.keys())
+
+    def _collect_available_rule_names() -> List[str]:
+        """收集可用规则名（内置规则 + 各规则目录下的文件规则，带来源前缀）。"""
+        from jarvis.jarvis_agent.builtin_rules import list_builtin_rule_entries
+        from jarvis.jarvis_utils.config import (
+            get_central_rules_repo,
+            get_rules_load_dirs,
+        )
+        from jarvis.jarvis_utils.utils import get_data_dir
+
+        names: List[str] = [f"builtin:{rule}" for rule in list_builtin_rule_entries()]
+        cwd = os.getcwd()
+        # (目录, 前缀) 列表，顺序与 RulesManager._get_all_rules_dirs 一致：
+        # 中心仓库 > 项目（.jarvis/rules、社区 skill 目录）> 全局目录 > 配置目录
+        rule_dirs: List[tuple] = []
+        # 中心规则仓库（本地目录路径时直接扫描；远端仓库不在此处克隆，避免副作用）
+        central_repo = str(get_central_rules_repo() or "").strip()
+        central_dir = ""
+        if central_repo:
+            expanded = os.path.expanduser(os.path.expandvars(central_repo))
+            if os.path.isdir(expanded):
+                central_dir = expanded
+            else:
+                candidate = os.path.join(get_data_dir(), "central_rules_repo")
+                if os.path.isdir(candidate):
+                    central_dir = candidate
+        if central_dir:
+            sub = os.path.join(central_dir, "rules")
+            rule_dirs.append((sub if os.path.isdir(sub) else central_dir, "central:"))
+        for d in (
+            os.path.join(cwd, ".jarvis", "rules"),
+            os.path.join(cwd, ".agents", "skills"),
+            os.path.join(cwd, ".claude", "skills"),
+        ):
+            rule_dirs.append((d, "project:"))
+        rule_dirs.append((os.path.join(get_data_dir(), "rules"), "global:"))
+        for idx, d in enumerate(get_rules_load_dirs(), start=1):
+            rule_dirs.append((d, f"config{idx}:"))
+        for rules_dir, prefix in rule_dirs:
+            if not os.path.isdir(rules_dir):
+                continue
+            try:
+                for root, dirs, files in os.walk(rules_dir, topdown=True):
+                    # 目录含 skill.md（不区分大小写）时不再递归子目录（与 RulesManager 一致）
+                    if any(
+                        f.lower() == "skill.md"
+                        for f in os.listdir(root)
+                        if os.path.isfile(os.path.join(root, f))
+                    ):
+                        dirs.clear()
+                    for filename in files:
+                        if not filename.endswith(".md"):
+                            continue
+                        file_path = os.path.join(root, filename)
+                        if not os.path.isfile(file_path):
+                            continue
+                        rel_path = os.path.relpath(file_path, rules_dir)
+                        names.append(prefix + rel_path)
+            except Exception as exc:  # pylint: disable=broad-except
+                logger.debug("[AGENT OPTIONS] 扫描规则目录失败 %s: %s", rules_dir, exc)
+        return sorted(set(names))
+
+    def _get_agent_option_candidates() -> Dict[str, List[str]]:
+        """获取创建 Agent 高级选项的候选列表（进程内缓存）。"""
+        if not _agent_option_candidates_holder:
+            tools: List[str] = []
+            rules: List[str] = []
+            # 优先取 app.state 上的钩子（便于测试替换/扩展）
+            collect_tools = getattr(
+                app.state, "collect_available_tool_names", _collect_available_tool_names
+            )
+            collect_rules = getattr(
+                app.state, "collect_available_rule_names", _collect_available_rule_names
+            )
+            try:
+                tools = collect_tools()
+            except Exception as exc:  # pylint: disable=broad-except
+                logger.warning("[AGENT OPTIONS] 获取工具候选失败: %s", exc)
+            try:
+                rules = collect_rules()
+            except Exception as exc:  # pylint: disable=broad-except
+                logger.warning("[AGENT OPTIONS] 获取规则候选失败: %s", exc)
+            _agent_option_candidates_holder["data"] = {
+                "tools": tools,
+                "rules": rules,
+            }
+        return _agent_option_candidates_holder["data"]
+
+    async def get_agent_options() -> Dict[str, Any]:
+        """获取创建 Agent 高级选项的候选列表（工具名/规则名）。"""
+        data = _get_agent_option_candidates()
+        return {"success": True, "data": data}
+
     def _list_plugin_tools() -> List[Dict[str, Any]]:
         """列出所有可被前端代理调用的插件工具（含来源插件名）。"""
         """列出所有可被前端代理调用的插件工具（含来源插件名）。"""
@@ -13244,6 +13387,8 @@ def create_app(
             result = await restart_service(payload, _mock_req)
         elif normalized_method == "GET" and normalized_path == "/agents":
             result = await get_agents(_mock_req)
+        elif normalized_method == "GET" and normalized_path == "/agent-options":
+            result = await get_agent_options()
         elif normalized_method == "POST" and normalized_path == "/agents":
             result = await create_agent(payload, _mock_req)
         elif normalized_path.startswith("/agents/") and normalized_path.endswith(
@@ -15025,6 +15170,11 @@ def create_app(
 
     # Inject local HTTP dispatcher into node_connection_manager
     node_connection_manager._node_http_dispatcher = _dispatch_node_http_request
+    # 暴露给测试（便于单测跨节点 dispatcher 路由与候选缓存）
+    app.state.dispatch_node_http_request = _dispatch_node_http_request
+    app.state.collect_available_tool_names = _collect_available_tool_names
+    app.state.collect_available_rule_names = _collect_available_rule_names
+    app.state.agent_option_candidates_holder = _agent_option_candidates_holder
 
     return app
 

@@ -220,6 +220,9 @@ export function useAgents({
   // 目录选择弹窗的当前使用场景：'create-agent'（创建 Agent 选工作目录）/ 'open-dir'（按节点打开目录）/ 'orchestrate'（编排选工作目录）
   // 三者复用同一套目录筛选逻辑（fetchDirectories / filteredDirList / 键盘导航等），仅节点来源与确认后的去向不同
   const dirDialogContext = ref('create-agent')
+  // 创建 Agent 高级选项的候选列表（工具名/规则名，供弹窗内「快速过滤 + 勾选」）
+  const availableToolOptions = ref([])
+  const availableRuleOptions = ref([])
   // 查看工具
   const showToolsModal = ref(false)
   const toolsContent = ref({ all_tools: [], allowed_tools: null, dont_use: [], tool_group: '' })
@@ -714,6 +717,8 @@ export function useAgents({
     // 校验目标节点在可创建范围内，否则回退到默认节点（master）
     const allowed = filteredNodeOptionsForCreateAgent.value.some(n => n.node_id === target)
     newAgentNodeId.value = allowed ? target : getDefaultCreateAgentNodeId()
+    // 候选列表（工具/规则）按最终目标节点拉取（失败不影响弹窗打开）
+    await fetchAgentOptions(newAgentNodeId.value)
     // 默认代理节点：优先 prefill 显式指定，其次配置文件中的 default_proxy_node（若在可选节点列表中），否则无代理
     const configuredProxy = String(defaultProxyNode.value || '').trim()
     newAgentProxyNode.value = String(prefill.proxyNode || '').trim()
@@ -762,6 +767,29 @@ export function useAgents({
     openCreateAgentModal(nodeId)
   }
 
+  // 获取创建 Agent 高级选项的候选列表（工具名/规则名），供弹窗内「快速过滤 + 勾选」。
+  // 走节点 HTTP 代理（跨节点自动转发到目标节点），失败时置空（弹窗仍可手输/取消勾选）。
+  async function fetchAgentOptions(nodeId = '') {
+    try {
+      const { host, port } = getGatewayAddress()
+      const targetNodeId = String(nodeId || '').trim() || 'master'
+      const response = await fetchWithAuth(buildNodeHttpUrl(host, port, targetNodeId, 'agent-options'))
+      if (!response.ok) {
+        console.warn('[AGENT OPTIONS] 获取候选列表失败:', response.status)
+        availableToolOptions.value = []
+        availableRuleOptions.value = []
+        return
+      }
+      const result = await response.json()
+      const data = result?.data || {}
+      availableToolOptions.value = Array.isArray(data.tools) ? data.tools : []
+      availableRuleOptions.value = Array.isArray(data.rules) ? data.rules : []
+    } catch (error) {
+      console.warn('[AGENT OPTIONS] 获取候选列表出错:', error)
+      availableToolOptions.value = []
+      availableRuleOptions.value = []
+    }
+  }
   // 获取模型组列表
   async function fetchModelGroups(nodeId = 'master', autoSelect = true) {
     try {
@@ -2893,6 +2921,8 @@ export function useAgents({
   return {
     // 域内 ref（App.vue 解构共享）
     dirDialogContext,
+    availableToolOptions,
+    availableRuleOptions,
     showToolsModal,
     toolsContent,
     toolsLoading,
@@ -2920,6 +2950,7 @@ export function useAgents({
     openCreateAgentModal,
     onLobbyCreateAgentOnNode,
     fetchModelGroups,
+    fetchAgentOptions,
     fetchUserAccessibleNodes,
     fetchUserPermissions,
     matchPermissionPattern,
