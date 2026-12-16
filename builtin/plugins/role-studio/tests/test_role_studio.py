@@ -592,6 +592,52 @@ class TestPluginCreateAgentFromRole:
         assert captured["additional_args"] == {"role": "r1"}
         assert captured["task"] == "review"
 
+    def test_passes_owner_id_from_user_info(self, api, monkeypatch):
+        api.save_role({"id": "r1", "name": "reviewer"})
+        captured = {}
+
+        class FakeGW:
+            def _create_agent(self, **kwargs):
+                captured.update(kwargs)
+                return {
+                    "success": True,
+                    "stdout": json.dumps({"agent_id": "a1"}),
+                    "stderr": "",
+                }
+
+        monkeypatch.setattr(
+            "jarvis.jarvis_tools.gateway_manager.GatewayManagerTool",
+            lambda: FakeGW(),
+        )
+        r = api.create_agent_from_role(
+            role_id="r1",
+            working_dir="/tmp",
+            user_info={"user_id": "alice", "username": "alice"},
+        )
+        assert r["success"] is True
+        assert captured["owner_id"] == "alice"
+
+    def test_no_user_info_leaves_owner_none(self, api, monkeypatch):
+        api.save_role({"id": "r1"})
+        captured = {}
+
+        class FakeGW:
+            def _create_agent(self, **kwargs):
+                captured.update(kwargs)
+                return {
+                    "success": True,
+                    "stdout": json.dumps({"agent_id": "a1"}),
+                    "stderr": "",
+                }
+
+        monkeypatch.setattr(
+            "jarvis.jarvis_tools.gateway_manager.GatewayManagerTool",
+            lambda: FakeGW(),
+        )
+        r = api.create_agent_from_role(role_id="r1", working_dir="/tmp")
+        assert r["success"] is True
+        assert captured.get("owner_id") is None
+
     def test_gateway_failure_reported(self, api, monkeypatch):
         api.save_role({"id": "r1"})
 

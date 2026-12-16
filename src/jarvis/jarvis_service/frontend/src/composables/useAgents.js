@@ -167,6 +167,8 @@ export function useAgents({
   defaultProxyNode,
   newAgentAccessAclRead,
   newAgentAccessAclInteract,
+  newAgentRoleId,
+  newAgentRoleName,
   availableUserOptions,
   availableNodeOptions,
   userAccessibleNodes,
@@ -685,7 +687,10 @@ export function useAgents({
   // 打开创建 Agent 弹窗（可指定初始节点，如从大厅双击某节点进入）。
   // prefill 支持预填表单参数（供插件等调用方把预设参数带进弹窗让用户确认/编辑）：
   //   { nodeId, agentType, agentName, workDir, taskDescription, modelGroup, proxyNode,
-  //     quickMode, restoreSession, noInteractionMode, accessAclRead, accessAclInteract, worktree }
+  //     quickMode, restoreSession, noInteractionMode, accessAclRead, accessAclInteract, worktree,
+  //     role, roleName }
+  // role: 角色 id（role-studio 插件用），创建时写入 additional_args={"role": id}；
+  // roleName: 角色显示名（仅用于弹窗内提示，不提交）。
   // 填充顺序遵循 copyAgent：先设 nodeId（会触发 watch 重置目录），再设其余字段（含 workDir）。
   async function openCreateAgentModal(initialNodeId = '', prefill = {}) {
     // 先刷新模型组列表，确保获取最新的配置
@@ -732,6 +737,9 @@ export function useAgents({
     if (typeof prefill.worktree === 'boolean') newCodeAgentWorktree.value = prefill.worktree
     if (Array.isArray(prefill.accessAclRead)) newAgentAccessAclRead.value = [...prefill.accessAclRead]
     if (Array.isArray(prefill.accessAclInteract)) newAgentAccessAclInteract.value = [...prefill.accessAclInteract]
+    // 角色（role-studio 插件）：预填角色 id 与显示名，创建时写入 additional_args={"role": id}
+    newAgentRoleId.value = typeof prefill.role === 'string' ? prefill.role.trim() : ''
+    newAgentRoleName.value = typeof prefill.roleName === 'string' ? prefill.roleName.trim() : ''
     newAgentCreateError.value = ''
     resetDirectorySelectionState()
     showCreateAgentModal.value = true
@@ -1166,6 +1174,8 @@ export function useAgents({
       proxyNode: newAgentProxyNode.value,
       accessAclRead: newAgentAccessAclRead.value,
       accessAclInteract: newAgentAccessAclInteract.value,
+      // 角色（role-studio 插件）：写入 additional_args={"role": id}，网关转成 --role <id>
+      additionalArgs: newAgentRoleId.value ? JSON.stringify({ role: newAgentRoleId.value }) : '',
     })
     if (!result.ok) {
       // 工作目录冲突提示走弹窗内错误区，其余走 alert（保持原有表现）
@@ -1188,6 +1198,8 @@ export function useAgents({
     newAgentNodeId.value = getDefaultCreateAgentNodeId()
     newAgentAccessAclRead.value = []
     newAgentAccessAclInteract.value = []
+    newAgentRoleId.value = ''
+    newAgentRoleName.value = ''
     // 重置为默认名称（根据当前选中的 agent 类型）
     newAgentName.value = generateAgentName(newAgentType.value)
     await afterAgentCreated(result.agent)
@@ -1614,6 +1626,9 @@ export function useAgents({
     // 填充表单变量
     newAgentType.value = agent.agent_type || 'code_agent'
     newAgentModelGroup.value = agent.llm_group || 'default'
+    // 复制 Agent 时不继承角色（角色是创建时的预设，避免无意中套用旧角色）
+    newAgentRoleId.value = ''
+    newAgentRoleName.value = ''
     newCodeAgentWorktree.value = agent.agent_type === 'code_agent' ? Boolean(agent.worktree) : false
     newAgentQuickMode.value = Boolean(agent.quick_mode)
     newAgentRestoreSession.value = Boolean(agent.restore_session)

@@ -469,6 +469,41 @@ def test_call_plugin_function_via_node_proxy_not_in_whitelist(
     assert body["error"]["code"] == "FUNCTION_NOT_ALLOWED"
 
 
+def test_call_plugin_function_passes_user_info(client, isolated_data_dir):
+    """插件函数声明了 user_info 参数时，调用者认证信息被注入（用于 owner 归属）。"""
+    from jarvis.jarvis_web_gateway.jwt_utils import generate_jwt_token
+
+    plugins_dir = Path(isolated_data_dir) / "plugins"
+    _make_plugin_with_api(plugins_dir / "fn-plugin", "fn-plugin")
+    api_file = plugins_dir / "fn-plugin" / "plugin" / "api.py"
+    api_file.write_text(
+        """def whoami(user_info=None):
+    return {"success": True, "user_id": (user_info or {}).get("user_id")}
+PUBLIC_FUNCTIONS = ["whoami"]
+""",
+        encoding="utf-8",
+    )
+    token = generate_jwt_token("alice", "alice", False)
+    resp = client.post(
+        "/api/plugins/master/function-call",
+        json={"plugin": "fn-plugin", "function": "whoami", "arguments": {}},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is True
+    assert body["result"]["user_id"] == "alice"
+    resp = client.post(
+        "/api/node/master/plugins/master/function-call",
+        json={"plugin": "fn-plugin", "function": "whoami", "arguments": {}},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is True
+    assert body["result"]["user_id"] == "alice"
+
+
 def test_call_plugin_function_plugin_not_found(client, isolated_data_dir):
     resp = client.post(
         "/api/plugins/master/function-call",

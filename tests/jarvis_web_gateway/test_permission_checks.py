@@ -215,3 +215,41 @@ def test_gateway_system_token_can_create_timer(
     timer_id = body["data"]["task_id"]
     resp_del = client.delete(f"/api/timers/{timer_id}", headers=headers)
     assert resp_del.json()["success"] is True
+
+
+# ---------------------------------------------------------------------------
+# additional_args 解析（前端以 JSON 字符串提交，后端需转成 dict）
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ('{"role": "reviewer"}', {"role": "reviewer"}),
+        ({"role": "reviewer"}, {"role": "reviewer"}),
+        ("not-json", None),
+        ("[1, 2]", None),
+        (None, None),
+    ],
+)
+def test_create_agent_parses_additional_args(
+    perm_client_factory, monkeypatch, raw, expected
+):
+    """POST /api/agents 的 additional_args 字符串应被解析为 dict 后传给 agent_manager。"""
+    monkeypatch.setenv("JARVIS_ADMIN_PASSWORD", "AdminStrongPass1!")
+
+    client, _, _ = perm_client_factory()
+    headers = _login(client, "admin", "AdminStrongPass1!")
+    fake_agent = {
+        "agent_id": "test-agent-args",
+        "status": "running",
+        "node_id": "local",
+        "working_dir": "/tmp",
+    }
+    payload = dict(_agent_payload())
+    payload["additional_args"] = raw
+    with patch.object(
+        client.app.state.agent_manager, "create_agent", return_value=fake_agent
+    ) as mock_create:
+        resp = client.post("/api/agents", headers=headers, json=payload)
+    body = resp.json()
+    assert body["success"] is True, body
+    assert mock_create.call_args.kwargs["additional_args"] == expected

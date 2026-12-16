@@ -75,3 +75,17 @@ describe("CreateAgentModal 工作目录历史下拉", () => {
   // 该监听在 watch(visible) 中注册，jsdom 下事件派发与监听注册时序难以稳定复现，
   // 故此处不做该用例；真实浏览器中下拉收起时 Enter 仍走全局监听创建，行为未改变。
 });
+
+describe("CreateAgentModal 角色提示", () => {
+  test("传入 role 时展示角色提示（roleName + role）", () => {
+    wrapper = mountModal({ role: "reviewer", roleName: "评审" });
+    const hint = wrapper.find(".create-agent-role-hint");
+    expect(hint.exists()).toBe(true);
+    expect(hint.text()).toContain("评审");
+    expect(hint.text()).toContain("reviewer");
+  });
+  test("role 为空时不展示角色提示", () => {
+    wrapper = mountModal({ role: "", roleName: "" });
+    expect(wrapper.find(".create-agent-role-hint").exists()).toBe(false);
+  });
+});

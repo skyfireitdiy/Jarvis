@@ -646,6 +646,8 @@
       :accessAclRead="newAgentAccessAclRead"
       @update:accessAclRead="newAgentAccessAclRead = $event"
       :accessAclInteract="newAgentAccessAclInteract"
+      :role="newAgentRoleId"
+      :roleName="newAgentRoleName"
       :userOptions="availableUserOptions.filter(u => !u.is_admin && u.user_id !== auth.userInfo?.user_id)"
       :recentWorkDirs="recentWorkDirs"
       :currentNodeId="newAgentNodeId"
@@ -6667,6 +6669,8 @@ const newAgentProxyNode = ref('') // 新 Agent 代理节点
 const defaultProxyNode = ref('') // 配置文件中 default_proxy_node 指定的默认代理节点（创建 Agent 时默认选中）
 const newAgentAccessAclRead = ref([]) // 新 Agent ACL read用户ID数组
 const newAgentAccessAclInteract = ref([]) // 新 Agent ACL interact用户ID数组
+const newAgentRoleId = ref('') // 新 Agent 角色 id（role-studio 插件预填，创建时写入 additional_args）
+const newAgentRoleName = ref('') // 新 Agent 角色显示名（仅用于弹窗内提示）
 const availableUserOptions = ref([]) // 用户列表（用于ACL选择）
 // ACL用户列表：排除owner和admin用户（他们有完全控制权限，无需ACL授权）
 const filteredUserOptionsForAcl = computed(() => {
@@ -8536,6 +8540,8 @@ const {
   defaultProxyNode,
   newAgentAccessAclRead,
   newAgentAccessAclInteract,
+  newAgentRoleId,
+  newAgentRoleName,
   availableUserOptions,
   availableNodeOptions,
   userAccessibleNodes,

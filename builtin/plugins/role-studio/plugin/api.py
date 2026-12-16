@@ -215,6 +215,7 @@ def create_agent_from_role(
     node_id: str = "",
     quick_mode: bool = False,
     no_interaction_mode: bool = False,
+    user_info: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """从角色创建 Agent（经网关 POST /api/agents，透传 additional_args={"role": id}）。
 
@@ -227,6 +228,8 @@ def create_agent_from_role(
         llm_group/tool_group: 模型组/工具组（可选）
         node_id: 目标节点（可选）
         quick_mode/no_interaction_mode: 透传开关
+        user_info: 调用者的认证信息（gateway 在插件函数声明该参数时自动注入），
+            用于把新 Agent 的 owner_id 设为当前登录用户，使其拥有权限管理与无损重生能力
     """
     err = _validate_id(role_id, "角色 id")
     if err:
@@ -242,6 +245,9 @@ def create_agent_from_role(
         return {"success": False, "error": "working_dir 不能为空"}
     agent_name = str(name or role.get("name") or role_id).strip()
     additional_args: Dict[str, Any] = {"role": role_id}
+    owner_id = None
+    if isinstance(user_info, dict):
+        owner_id = str(user_info.get("user_id") or "").strip() or None
     try:
         from jarvis.jarvis_tools.gateway_manager import GatewayManagerTool
 
@@ -257,6 +263,7 @@ def create_agent_from_role(
             quick_mode=bool(quick_mode),
             no_interaction_mode=bool(no_interaction_mode),
             node_id=node_id or None,
+            owner_id=owner_id,
         )
     except Exception as e:  # pylint: disable=broad-except
         return {"success": False, "error": f"创建 Agent 失败: {e}"}

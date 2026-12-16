@@ -89,6 +89,11 @@
           </div>
         </div>
 
+        <!-- 角色提示：由插件（如 role-studio）预填角色时显示，创建时写入 additional_args={"role": id} -->
+        <div class="form-group create-agent-role-hint" v-if="role">
+          <label>角色</label>
+          <div class="role-hint-text">{{ roleName || role }} <span class="role-hint-id">({{ role }})</span></div>
+        </div>
         <!-- 中间：需求输入区（视觉重点） -->
         <div class="form-group create-agent-task-group">
           <label>任务描述 <span v-if="noInteractionMode" class="required">*</span></label>
@@ -223,6 +228,8 @@ const props = defineProps({
   createError: { type: String, default: '' },
   accessAclRead: { type: Array, default: () => [] },
   accessAclInteract: { type: Array, default: () => [] },
+  role: { type: String, default: '' },
+  roleName: { type: String, default: '' },
   userOptions: { type: Array, default: () => [] },
   recentWorkDirs: { type: Array, default: () => [] },
   currentNodeId: { type: String, default: '' },
@@ -552,6 +559,29 @@ onUnmounted(() => {
   grid-column: span 1;
 }
 
+/* 角色提示（插件预填角色时显示） */
+.create-agent-modal .create-agent-role-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--tile-radius-xs);
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border-subtle);
+  font-size: 13px;
+}
+.create-agent-modal .create-agent-role-hint > label {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+.create-agent-modal .create-agent-role-hint .role-hint-text {
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+.create-agent-modal .create-agent-role-hint .role-hint-id {
+  color: var(--color-text-tertiary);
+  font-weight: 400;
+}
 /* 中间需求输入区：视觉重点 */
 .create-agent-modal .create-agent-task-group {
   margin-bottom: 0;

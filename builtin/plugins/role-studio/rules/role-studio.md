@@ -57,8 +57,11 @@ license: MIT
   过滤框（按名称子串过滤）。
 - 保存后数据写入 `plugin_context`（`<data_dir>/plugin_context/role-studio/data.json`）。
 ### 2. 从角色创建 Agent
-- 管理页角色行点「创建 Agent」：选 agent 类型（`agent`=jvs / `code_agent`=jca）、
-  名称、工作目录、目标节点、初始任务。
+- 管理页角色行点「创建 Agent」：复用宿主统一「创建 Agent」弹窗，自动预填角色
+  （名称默认取角色名，可在弹窗内改 agent 类型、工作目录、目标节点、初始任务）；
+  创建成功后自动切换到新 Agent。宿主钩子不可用时回退到插件自建表单。
+- 新 Agent 的 `owner_id` 取当前登录用户（经 `user_info` 透传），创建者拥有权限管理
+  与无损重生能力。
 - 等价命令行：`jvs --role reviewer` / `jca --role reviewer`。
 - 角色在 Agent 初始化完成后应用：覆盖 system_prompt → 裁剪工具 → 裁剪规则。
 ### 3. 编排工作流

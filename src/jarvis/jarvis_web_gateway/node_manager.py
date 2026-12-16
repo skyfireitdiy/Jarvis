@@ -952,6 +952,7 @@ class NodeConnectionManager:
                     name = str(payload.get("name") or "")
                     function = str(payload.get("function") or "")
                     arguments = payload.get("arguments") or {}
+                    user_info = payload.get("user_info") or {}
                     api = self._load_plugin_api(name)
                     if api is None:
                         return build_node_message(
@@ -981,7 +982,19 @@ class NodeConnectionManager:
                             request_id=request_id,
                         )
                     try:
-                        result = getattr(api, function)(**dict(arguments or {}))
+                        call_kwargs = dict(arguments or {})
+                        try:
+                            import inspect
+
+                            sig = inspect.signature(getattr(api, function))
+                            if (
+                                "user_info" in sig.parameters
+                                and "user_info" not in call_kwargs
+                            ):
+                                call_kwargs["user_info"] = dict(user_info or {})
+                        except (TypeError, ValueError):
+                            pass
+                        result = getattr(api, function)(**call_kwargs)
                     except TypeError as te:
                         result = {"success": False, "error": f"参数错误: {te}"}
                     except Exception as exc:

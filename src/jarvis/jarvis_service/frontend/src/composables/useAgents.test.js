@@ -128,6 +128,8 @@ function makeHarness(overrides = {}) {
   const defaultProxyNode = ref('')
   const newAgentAccessAclRead = ref([])
   const newAgentAccessAclInteract = ref([])
+  const newAgentRoleId = ref('')
+  const newAgentRoleName = ref('')
   const availableUserOptions = ref([])
   const availableNodeOptions = ref([])
   const userAccessibleNodes = ref([])
@@ -281,6 +283,8 @@ function makeHarness(overrides = {}) {
     defaultProxyNode,
     newAgentAccessAclRead,
     newAgentAccessAclInteract,
+    newAgentRoleId,
+    newAgentRoleName,
     availableUserOptions,
     availableNodeOptions,
     userAccessibleNodes,
@@ -437,6 +441,8 @@ function makeHarness(overrides = {}) {
     defaultProxyNode,
     newAgentAccessAclRead,
     newAgentAccessAclInteract,
+    newAgentRoleId,
+    newAgentRoleName,
     availableUserOptions,
     availableNodeOptions,
     userAccessibleNodes,
@@ -1559,6 +1565,65 @@ describe('useAgents', () => {
     expect(newAgentDir.value).toBe('/w2')
     expect(newAgentTaskDescription.value).toBe('内部任务')
     expect(newAgentName.value).toBe('内部Agent')
+  })
+  it('openCreateAgentModal：预填 role / roleName（role-studio 插件）', async () => {
+    const { api, fetchWithAuth, newAgentRoleId, newAgentRoleName } = makeHarness()
+    fetchWithAuth.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: [] }),
+    })
+    await api.openCreateAgentModal('', {
+      role: 'reviewer',
+      roleName: '评审',
+      name: '评审',
+      nodeId: 'master',
+    })
+    expect(newAgentRoleId.value).toBe('reviewer')
+    expect(newAgentRoleName.value).toBe('评审')
+  })
+  it('openCreateAgentModal：未传 role 时清空上一次的角色预填', async () => {
+    const { api, fetchWithAuth, newAgentRoleId, newAgentRoleName } = makeHarness()
+    fetchWithAuth.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: [] }),
+    })
+    await api.openCreateAgentModal('', { role: 'reviewer', roleName: '评审' })
+    await api.openCreateAgentModal('', { nodeId: 'master' })
+    expect(newAgentRoleId.value).toBe('')
+    expect(newAgentRoleName.value).toBe('')
+  })
+  it('createAgent：role 预填时 additional_args 写入 {"role": id}', async () => {
+    const { api, fetchWithAuth, newAgentRoleId, newAgentRoleName, newAgentDir, newAgentName } = makeHarness()
+    newAgentRoleId.value = 'reviewer'
+    newAgentRoleName.value = '评审'
+    newAgentDir.value = '/tmp/work'
+    newAgentName.value = '评审'
+    fetchWithAuth.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: { agent_id: 'a1', name: '评审', node_id: 'master' } }),
+    })
+    await api.createAgent()
+    const postCall = fetchWithAuth.mock.calls.find(([, opts]) => opts && opts.method === 'POST')
+    expect(postCall).toBeTruthy()
+    const body = JSON.parse(postCall[1].body)
+    expect(body.additional_args).toBe(JSON.stringify({ role: 'reviewer' }))
+    // 创建成功后重置角色预填，避免影响下一次创建
+    expect(newAgentRoleId.value).toBe('')
+    expect(newAgentRoleName.value).toBe('')
+  })
+  it('createAgent：未预填 role 时不传 additional_args', async () => {
+    const { api, fetchWithAuth, newAgentDir, newAgentName } = makeHarness()
+    newAgentDir.value = '/tmp/work'
+    newAgentName.value = '普通Agent'
+    fetchWithAuth.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: { agent_id: 'a2', name: '普通Agent', node_id: 'master' } }),
+    })
+    await api.createAgent()
+    const postCall = fetchWithAuth.mock.calls.find(([, opts]) => opts && opts.method === 'POST')
+    expect(postCall).toBeTruthy()
+    const body = JSON.parse(postCall[1].body)
+    expect(body.additional_args).toBeUndefined()
   })
   it('openDirDialog：创建场景打开目录弹窗', async () => {
     const { api, fetchWithAuth, showDirDialog, newAgentDir, selectedDir } = makeHarness()

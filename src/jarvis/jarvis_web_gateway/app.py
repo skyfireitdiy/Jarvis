@@ -7361,6 +7361,20 @@ def create_app(
             config_file = request_body.get("config_file")
             task = request_body.get("task")
             additional_args = request_body.get("additional_args")
+            # 前端以 JSON 字符串形式提交 additional_args（如 {"role": "id"}），
+            # 统一解析为 dict，供 agent_manager._build_command 转成 --key value。
+            if isinstance(additional_args, str):
+                try:
+                    parsed_additional_args = json.loads(additional_args)
+                    additional_args = (
+                        parsed_additional_args
+                        if isinstance(parsed_additional_args, dict)
+                        else None
+                    )
+                except (json.JSONDecodeError, TypeError):
+                    additional_args = None
+            elif not isinstance(additional_args, dict):
+                additional_args = None
             worktree = bool(request_body.get("worktree", False))
             quick_mode = bool(request_body.get("quick_mode", False))
             restore_session = request_body.get("restore_session")
@@ -10162,9 +10176,16 @@ def create_app(
         return result
 
     def _call_plugin_function(
-        plugin: str, function: str, arguments: Dict[str, Any]
+        plugin: str,
+        function: str,
+        arguments: Dict[str, Any],
+        user_info: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """在本地执行插件私有功能（白名单校验，不经过 ToolRegistry）。"""
+        """在本地执行插件私有功能（白名单校验，不经过 ToolRegistry）。
+
+        user_info 为调用者的认证信息（来自 verify_token）。仅当插件函数显式
+        声明了 ``user_info`` 参数时才透传，避免破坏既有插件函数签名。
+        """
         api = NodeConnectionManager._load_plugin_api(plugin)
         if api is None:
             return {
@@ -10184,7 +10205,16 @@ def create_app(
                 },
             }
         try:
-            result = getattr(api, function)(**dict(arguments or {}))
+            call_kwargs = dict(arguments or {})
+            try:
+                import inspect
+
+                sig = inspect.signature(getattr(api, function))
+                if "user_info" in sig.parameters and "user_info" not in call_kwargs:
+                    call_kwargs["user_info"] = dict(user_info or {})
+            except (TypeError, ValueError):
+                pass
+            result = getattr(api, function)(**call_kwargs)
             if isinstance(result, dict):
                 return {"success": True, "result": result}
             return {"success": True, "result": {"success": True, "data": result}}
@@ -10195,14 +10225,18 @@ def create_app(
             }
 
     async def _run_plugin_function(
-        node_id: str, plugin: str, function: str, arguments: Dict[str, Any]
+        node_id: str,
+        plugin: str,
+        function: str,
+        arguments: Dict[str, Any],
+        user_info: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """在指定节点上执行插件私有功能（本地/master 直接执行，子节点转发）。"""
         if node_id in (node_runtime.local_node_id, "master"):
             # 插件私有功能是同步阻塞调用（如行情抓取可能耗时 10s+），
             # 必须放入线程池执行，否则会阻塞 gateway 事件循环，导致整个网关无响应。
             return await asyncio.to_thread(
-                _call_plugin_function, plugin, function, arguments
+                _call_plugin_function, plugin, function, arguments, user_info
             )
         node_info = node_runtime.node_registry.get(node_id)
         if node_info is None:
@@ -10229,6 +10263,7 @@ def create_app(
                 "name": plugin,
                 "function": function,
                 "arguments": arguments or {},
+                "user_info": dict(user_info or {}),
             },
             timeout=60.0,
         )
@@ -10291,7 +10326,13 @@ def create_app(
                         "message": "plugin and function are required",
                     },
                 }
-            result = await _run_plugin_function(node_id, plugin, function, arguments)
+            result = await _run_plugin_function(
+                node_id,
+                plugin,
+                function,
+                arguments,
+                getattr(request.state, "user_info", None),
+            )
             return result
         except Exception as e:
             return {
@@ -12976,6 +13017,7 @@ def create_app(
                     _fn_plugin,
                     _fn_name,
                     _fn_args,
+                    getattr(_mock_req.state, "user_info", None),
                 )
             # 插件函数失败属于业务级失败（如路径校验未通过），仍以 HTTP 200 返回
             # {success:false, error}，与 /api/plugins/{node_id}/function-call 行为一致，

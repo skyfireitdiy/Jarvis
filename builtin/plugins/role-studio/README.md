@@ -125,12 +125,13 @@ flow:
 ## 插件私有功能（`plugin/api.py`）
 
 gateway 通过 `POST /api/plugins/{node_id}/function-call` 调用，仅允许
-`PUBLIC_FUNCTIONS` 白名单内函数：
+`PUBLIC_FUNCTIONS` 白名单内函数。插件函数若声明了 `user_info` 参数，gateway 会把
+当前调用者的认证信息（含 `user_id`）注入该参数：
 
 | 函数 | 说明 |
 |---|---|
 | `list_roles` / `get_role` / `save_role` / `delete_role` | 角色 CRUD |
-| `create_agent_from_role` | 从角色创建 Agent（透传 `additional_args={"role": id}`） |
+| `create_agent_from_role` | 从角色创建 Agent（透传 `additional_args={"role": id}`；声明 `user_info` 参数，取 `user_id` 作为新 Agent 的 `owner_id`） |
 | `list_workflows` / `get_workflow` / `save_workflow` / `delete_workflow` | 工作流 CRUD |
 | `export_workflow` | 导出编排 YAML 文件 |
 | `run_workflow` | 导出后同步运行（阻塞至 DAG 完成；前端优先用 `/api/run-orchestration`） |

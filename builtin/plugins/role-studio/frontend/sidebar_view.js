@@ -7,7 +7,9 @@
 //
 // 功能：
 //   1. 角色管理：角色列表 + 新建/编辑表单（system_prompt、工具白/黑名单、规则白/黑名单）
-//   2. 从角色创建 Agent（jvs / jca，经插件 function-call -> create_agent_from_role）
+//   2. 从角色创建 Agent：复用宿主统一的「创建 Agent」弹窗（window.__jarvisOpenCreateAgentModal，
+//      预填 role/roleName），创建成功后切换到新 Agent（window.__jarvisSwitchToAgentByName）；
+//      宿主钩子不可用时回退到插件 function-call -> create_agent_from_role。
 //   3. 可视化工作流编排：阶段（stage + 角色 + 依赖 + 任务 + 输出）+ 保存/导出/运行
 //
 // 后端调用统一走插件私有功能代理端点：
@@ -498,7 +500,8 @@ export default {
     const ruleAllowFilter = ref("");
     const ruleDenyFilter = ref("");
 
-    // 从角色创建 Agent
+    // 从角色创建 Agent：优先复用宿主统一弹窗（__jarvisOpenCreateAgentModal），
+    // 宿主钩子不可用时回退到插件自建表单（createAgentRole 非 null 时显示）。
     const createAgentRole = ref(null);
     const createAgentForm = reactive({
       working_dir: ".",
@@ -661,15 +664,54 @@ export default {
     }
 
     // ---------------- 从角色创建 Agent ----------------
-    function openCreateAgent(role) {
-      createAgentRole.value = role;
-      createAgentForm.working_dir = ".";
-      createAgentForm.agent_type = "agent";
-      createAgentForm.name = role.name || role.id || "";
-      createAgentForm.task = "";
-      createAgentForm.node_id = "master";
-      createAgentForm.quick_mode = false;
-      createAgentForm.no_interaction_mode = false;
+    // 优先复用宿主统一的「创建 Agent」弹窗（与宿主入口体验一致：节点/模型组/代理/ACL 等全量字段），
+    // 预填 role / roleName，创建时由宿主写入 additional_args={"role": id}。
+    // 宿主钩子不存在时（旧版宿主）回退到插件自建表单。
+    function getHostCreateAgentModal() {
+      if (typeof window === "undefined") return null;
+      return typeof window.__jarvisOpenCreateAgentModal === "function"
+        ? window.__jarvisOpenCreateAgentModal
+        : null;
+    }
+    async function openCreateAgent(role) {
+      if (!role) return;
+      const openModal = getHostCreateAgentModal();
+      if (!openModal) {
+        createAgentRole.value = role;
+        createAgentForm.working_dir = ".";
+        createAgentForm.agent_type = "agent";
+        createAgentForm.name = role.name || role.id || "";
+        createAgentForm.task = "";
+        createAgentForm.node_id = "master";
+        createAgentForm.quick_mode = false;
+        createAgentForm.no_interaction_mode = false;
+        return;
+      }
+      try {
+        const result = await openModal({
+          role: role.id,
+          roleName: role.name || role.id,
+          name: role.name || role.id,
+          agentType: "agent",
+          workDir: ".",
+          nodeId: "master",
+        });
+        if (!result || !result.confirmed || !result.agent) return;
+        const agent = result.agent;
+        const agentName = agent.name || agent.agent_id || "";
+        toast(`已从角色「${role.name || role.id}」创建 Agent`, "success");
+        // 切换到新 Agent：宿主 afterAgentCreated 在编辑器已打开时已自动切换，
+        // 这里兜底（如从大厅创建、或切换被其它面板抢占），按名称精确匹配，找不到则忽略。
+        if (agentName && typeof window.__jarvisSwitchToAgentByName === "function") {
+          try {
+            window.__jarvisSwitchToAgentByName(agentName);
+          } catch (e) {
+            /* ignore */
+          }
+        }
+      } catch (e) {
+        toast(`创建 Agent 失败: ${e && e.message ? e.message : e}`, "error");
+      }
     }
 
     function closeCreateAgent() {
@@ -711,6 +753,15 @@ export default {
         });
         toast(`已从角色「${role.name || role.id}」创建 Agent`, "success");
         closeCreateAgent();
+        // 回退路径创建成功后同样切换到新 Agent（按名称匹配，找不到则忽略）
+        const fallbackAgentName = createAgentForm.name || role.name || role.id || "";
+        if (fallbackAgentName && typeof window.__jarvisSwitchToAgentByName === "function") {
+          try {
+            window.__jarvisSwitchToAgentByName(fallbackAgentName);
+          } catch (e) {
+            /* ignore */
+          }
+        }
       } catch (e) {
         toast(`创建 Agent 失败: ${e.message}`, "error");
       }
