@@ -1760,6 +1760,7 @@ import AboutModal from './components/AboutModal.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import TopologyOverlay from './components/TopologyOverlay.vue'
 import OrchestrationView from './components/OrchestrationView.vue'
+import DagEditorComponent from './components/DagEditor.vue'
 import OrchestrationOverlay from './components/OrchestrationOverlay.vue'
 import { PipelineStore } from './stores/pipelineStore.js'
 import PetLobby from './components/PetLobby.vue'
@@ -2622,6 +2623,55 @@ try {
       host,
       port,
       protocol: getHttpProtocol(),
+    }
+  }
+} catch (e) {
+  /* ignore */
+}
+
+// 通用 DAG 编辑器（宿主组件 DagEditor 的插件入口）。
+// 插件 JS 经 Blob URL 加载，无法 import 宿主模块，宿主通过本工厂把组件
+// 暴露给插件：window.__jarvisDagEditor() 返回 Vue 组件定义（无参数），
+// 插件可在模板中 <component :is="..."> 使用（或直接在渲染函数里 h(...)）。
+// props: { nodes: [{id,label,sublabel?,dependsOn?}], selected: '', nodeWidth?, nodeHeight? }
+// 事件：update:nodes / update:selected / node-click / node-add / node-remove / edge-add
+// 用法示例：
+//   const DagEditor = window.__jarvisDagEditor()
+//   // 在 Vue 模板中：<component :is="DagEditor" :nodes="nodes" @update:nodes="onNodes" />
+try {
+  window.__jarvisDagEditor = () => {
+    const { h } = window.Vue || {}
+    if (!h) return null
+    const DagEditor = DagEditorComponent
+    // 包装组件：把 props 透传给宿主 DagEditor，并把事件原样向上 emit
+    return {
+      name: 'JarvisDagEditorWrapper',
+      props: {
+        nodes: { type: Array, default: () => [] },
+        selected: { type: String, default: '' },
+        nodeWidth: { type: Number, default: 0 },
+        nodeHeight: { type: Number, default: 0 },
+      },
+      emits: ['update:nodes', 'update:selected', 'node-click', 'node-add', 'node-remove', 'edge-add'],
+      setup(p, { emit, attrs }) {
+        const innerProps = () => {
+          const out = { nodes: p.nodes, selected: p.selected }
+          if (p.nodeWidth) out.nodeWidth = p.nodeWidth
+          if (p.nodeHeight) out.nodeHeight = p.nodeHeight
+          return out
+        }
+        return () =>
+          h(DagEditor, {
+            ...innerProps(),
+            ...attrs,
+            'onUpdate:nodes': (v) => emit('update:nodes', v),
+            'onUpdate:selected': (v) => emit('update:selected', v),
+            'onNode-click': (v) => emit('node-click', v),
+            'onNode-add': (v) => emit('node-add', v),
+            'onNode-remove': (v) => emit('node-remove', v),
+            'onEdge-add': (v) => emit('edge-add', v),
+          })
+      },
     }
   }
 } catch (e) {

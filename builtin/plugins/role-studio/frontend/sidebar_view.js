@@ -882,6 +882,51 @@ export default {
     function onWhenTextInput() {
       syncWhenBuilderFromText(stageDraft.when);
     }
+    // 宿主 DAG 编辑器组件（window.__jarvisDagEditor 由宿主暴露；不存在时回退内联 SVG 画布）
+    const hostDagEditor = typeof window !== "undefined" && typeof window.__jarvisDagEditor === "function"
+      ? window.__jarvisDagEditor()
+      : null;
+    // 传给宿主编辑器的节点列表（stage/id 双字段兼容，sublabel 显示角色）
+    const dagNodes = computed(() => {
+      const wf = editingWorkflow.value;
+      if (!wf) return [];
+      return (wf.stages || []).map((st) => ({
+        id: String(st.stage),
+        label: String(st.stage),
+        sublabel: roleLabel(st.role),
+        dependsOn: (st.depends_on || []).map(String),
+      }));
+    });
+    // 宿主编辑器节点变更：回写 wf.stages（保留 role/task/output/when 等业务字段）
+    function onHostDagNodes(nextNodes) {
+      const wf = editingWorkflow.value;
+      if (!wf) return;
+      const byId = new Map((wf.stages || []).map((st) => [String(st.stage), st]));
+      const next = (nextNodes || []).map((n) => {
+        const id = String(n.id != null ? n.id : n.stage);
+        const deps = Array.isArray(n.dependsOn) ? n.dependsOn.map(String) : [];
+        const old = byId.get(id);
+        if (old) {
+          old.depends_on = deps;
+          return old;
+        }
+        return { stage: id, role: "", task: "", depends_on: deps, output: "", when: "" };
+      });
+      // 若阶段被删/改名，同步清理 selectedStage
+      const ids = new Set(next.map((st) => String(st.stage)));
+      if (selectedStage.value && !ids.has(String(selectedStage.value))) {
+        resetStageDraft();
+      }
+      wf.stages = next;
+    }
+    function onHostDagEdgeAdd(ev) {
+      if (!ev) return;
+      if (ev.ok === false) {
+        toast(`会形成循环依赖: ${ev.from} 已依赖 ${ev.to}`, "error");
+      } else {
+        toast(`已添加依赖: ${ev.to} -> ${ev.from}`, "success");
+      }
+    }
     // 图形化画布：当前选中的阶段（null 表示新增模式）
     const selectedStage = ref(null);
     const stageLayout = computed(() => {
@@ -1512,6 +1557,10 @@ export default {
       applyWhenTemplate,
       onWhenTextInput,
       selectedStage,
+      hostDagEditor,
+      dagNodes,
+      onHostDagNodes,
+      onHostDagEdgeAdd,
       stageLayout,
       RS_DAG_NODE_W: RS_DAG_LAYOUT.NODE_W,
       RS_DAG_NODE_H: RS_DAG_LAYOUT.NODE_H,
@@ -1781,7 +1830,17 @@ export default {
           </div>
 
           <div class="rs-filter-title">工作流画布（DAG 图形化编排）</div>
-          <div class="rs-dag-wrap">
+          <component
+            v-if="hostDagEditor"
+            :is="hostDagEditor"
+            :nodes="dagNodes"
+            :selected="selectedStage || ''"
+            @update:nodes="onHostDagNodes"
+            @update:selected="selectStage"
+            @edge-add="onHostDagEdgeAdd"
+            @node-remove="resetStageDraft"
+          />
+          <div v-else class="rs-dag-wrap">
             <div v-if="(editingWorkflow.stages || []).length === 0" class="rs-hint rs-dag-empty">
               暂无阶段。在下方填写阶段信息并点击「添加阶段」，或点击画布空白处新建。
             </div>

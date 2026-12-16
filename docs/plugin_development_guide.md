@@ -541,6 +541,7 @@ export default {
 | `__jarvisOpenPane` | `(view) => {success}` | 在工作区打开插件 pane（`view` 为 `plugin-pane:<id>`）。已存在则复用激活，否则在当前区域承载或分割出新 pane |
 | `__jarvisOpenFile` | `(path, options) => Promise<{success, path, agentId}>` | 在工作区编辑器中打开文件。`options` 可选 `{agentId}` 或 `{nodeId, workingDir}`（未指定时按路径反查已打开目录，或按节点+目录建立虚拟会话） |
 | `__jarvisGetGatewayInfo` | `() => {host, port, protocol}` | 获取当前网关信息 |
+| `__jarvisDagEditor` | `() => Component` | 获取宿主通用 DAG 编辑器组件（无参数）。props：`nodes: [{id, label, sublabel?, dependsOn?}]`、`selected: string`、`nodeWidth?`、`nodeHeight?`；事件：`update:nodes`、`update:selected`、`node-click`、`node-add`、`node-remove`、`edge-add`（成环时 `{ok:false, reason:'cycle'}`）。插件在模板中用 `<component :is="DagEditor" :nodes="nodes" :selected="sel" @update:nodes="onNodes" @update:selected="onSelect" @edge-add="onEdgeAdd" />` 即可获得点击选中、拖拽建依赖（防环）、节点删除能力；宿主不可用时返回 `null`，插件应保留自身回退实现 |
 
 #### 6.7 事件订阅
 

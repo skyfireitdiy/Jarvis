@@ -1244,6 +1244,22 @@ class TestFrontendExtension:
         assert ".rs-dag-node.is-selected" in src
         # 不再使用旧的阶段表格作为主编辑区
         assert "阶段列表（DAG 节点）" not in src
+
+    def test_sidebar_view_uses_host_dag_editor(self):
+        """优先使用宿主 DAG 编辑器（window.__jarvisDagEditor），缺失时回退内联画布。"""
+        src = (_PLUGIN_DIR / "frontend" / "sidebar_view.js").read_text(encoding="utf-8")
+        assert "window.__jarvisDagEditor" in src
+        assert "hostDagEditor" in src
+        assert "dagNodes" in src
+        assert "function onHostDagNodes" in src
+        assert "function onHostDagEdgeAdd" in src
+        assert ':is="hostDagEditor"' in src
+        assert '@update:nodes="onHostDagNodes"' in src
+        assert '@update:selected="selectStage"' in src
+        assert '@edge-add="onHostDagEdgeAdd"' in src
+        # 回退：宿主编辑器不可用时仍渲染内联 SVG 画布
+        assert 'v-else class="rs-dag-wrap"' in src
+
     def test_sidebar_view_stage_when_input(self):
         """阶段表单支持条件分支 when 输入，并随草稿读写。"""
         src = (_PLUGIN_DIR / "frontend" / "sidebar_view.js").read_text(encoding="utf-8")
