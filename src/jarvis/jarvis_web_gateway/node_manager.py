@@ -1104,27 +1104,24 @@ class NodeConnectionManager:
             pass
 
         safe_rel = str(rel_path or "").lstrip("/")
+        root_exts = (".js", ".mjs", ".css", ".svg", ".json", ".html")
         target = None
         for plugin_dir in candidate_dirs:
             plugin_root = plugin_dir.resolve()
             fe_root = (plugin_root / "frontend").resolve()
-            # 优先 frontend/ 子目录（entry 可写 frontend/xxx.js 或 xxx.js），
-            # 其次插件根目录（仅限前端扩展名）。
-            for base in (fe_root, plugin_root):
+            # rel_path 可相对插件根目录（如 frontend/icon.svg），也可相对
+            # frontend/ 子目录（如 icon.svg）：两种基准都尝试。
+            for base in (plugin_root, fe_root):
                 candidate = (base / safe_rel).resolve()
                 if not str(candidate).startswith(str(plugin_root)):
                     raise ValueError("invalid frontend path")
-                if base == plugin_root and candidate.parent != plugin_root:
-                    continue
-                if base == plugin_root and candidate.suffix not in (
-                    ".js",
-                    ".mjs",
-                    ".css",
-                    ".svg",
-                    ".json",
-                    ".html",
-                ):
-                    continue
+                # 只允许 frontend/ 子目录下的内容，或插件根目录的前端扩展名文件
+                if not str(candidate).startswith(str(fe_root) + os.sep):
+                    if (
+                        candidate.parent != plugin_root
+                        or candidate.suffix not in root_exts
+                    ):
+                        continue
                 if candidate.is_file():
                     target = candidate
                     break

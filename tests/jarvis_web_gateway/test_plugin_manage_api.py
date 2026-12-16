@@ -1157,3 +1157,29 @@ def test_serve_plugin_frontend_rejects_plugin_root_files(client, isolated_data_d
     body = resp.json()
     assert body["success"] is True
     assert body["data"]["content"] == "export default {};"
+
+    # 插件 config.yaml 里的 icon 写成 frontend/icon.svg（相对插件根目录），
+    # 必须能读到；相对 frontend/ 子目录的 icon.svg 同样可读
+    (fe_dir / "icon.svg").write_text("<svg></svg>", encoding="utf-8")
+    for icon_path in ("frontend/icon.svg", "icon.svg"):
+        resp = client.get(
+            f"/api/plugins/master/fe-plugin/frontend/{icon_path}",
+            headers=_auth_headers(),
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["success"] is True, body
+        assert body["data"]["content"] == "<svg></svg>"
+
+    # plugin/api.py 同样不是前端资源，应被拒绝
+    api_dir = plugin_dir / "plugin"
+    api_dir.mkdir(exist_ok=True)
+    (api_dir / "api.py").write_text("secret = 1", encoding="utf-8")
+    resp = client.get(
+        "/api/plugins/master/fe-plugin/frontend/plugin/api.py",
+        headers=_auth_headers(),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is False
+    assert body["error"]["code"] == "FRONTEND_NOT_FOUND"
