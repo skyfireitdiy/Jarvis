@@ -1181,6 +1181,38 @@ class TestFrontendExtension:
         assert ":disabled=\"isBuiltinRole(role)\"" in src
         assert "内置默认角色不可删除" in src
 
+    def test_sidebar_view_workflow_dag_canvas(self):
+        """工作流编排为图形化 DAG 画布：SVG 节点 + 依赖连线 + 点击编辑 + 拖拽建依赖。"""
+        src = (_PLUGIN_DIR / "frontend" / "sidebar_view.js").read_text(encoding="utf-8")
+        # 内联布局算法（Blob URL 加载无法 import 宿主 dagLayout.js）
+        for fn in ("function rsComputeLevels", "function rsLayoutDag", "function rsEdgePath"):
+            assert fn in src, f"缺少内联 DAG 布局函数: {fn}"
+        # 画布与节点渲染
+        assert 'class="rs-dag"' in src
+        assert 'class="rs-dag-edge"' in src
+        assert 'class="rs-dag-node"' in src
+        assert 'class="rs-dag-node-bg"' in src
+        assert "stageLayout" in src
+        assert "stageEdgePath" in src
+        assert "nodeTransform" in src
+        # 交互：点击选中、拖拽建依赖
+        assert "function selectStage" in src
+        assert "selectStage," in src
+        assert "function connectStages" in src
+        assert "function onNodeDragStart" in src
+        assert "function onNodeDrop" in src
+        assert '@click="selectStage(st.stage)"' in src
+        assert '@drop.prevent="onNodeDrop(st.stage)"' in src
+        # 选中后可编辑保存
+        assert "function saveStageDraft" in src
+        assert "saveStageDraft" in src
+        assert "取消选中" in src
+        # 画布样式
+        assert ".rs-dag-wrap" in src
+        assert ".rs-dag-node.is-selected" in src
+        # 不再使用旧的阶段表格作为主编辑区
+        assert "阶段列表（DAG 节点）" not in src
+
     def test_plugin_list_exposes_sidebar_views(self):
         from jarvis.jarvis_agent.utils import list_plugins_info
 

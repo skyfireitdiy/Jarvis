@@ -321,6 +321,72 @@ const SIDEBAR_CSS = `
   flex: 1 1 140px;
   width: auto;
 }
+.role-studio-tab .rs-dag-wrap {
+  width: 100%;
+  overflow: auto;
+  border: 1px solid var(--color-border-subtle, rgba(32, 200, 255, 0.15));
+  border-radius: var(--tile-radius-xs, 6px);
+  background: var(--color-bg-secondary, rgba(11, 20, 36, 0.78));
+  padding: 4px;
+}
+.role-studio-tab .rs-dag-empty {
+  padding: 10px;
+}
+.role-studio-tab .rs-dag {
+  display: block;
+  min-width: 100%;
+}
+.role-studio-tab .rs-dag-edge {
+  fill: none;
+  stroke: var(--color-border, rgba(120, 150, 190, 0.55));
+  stroke-width: 1.6;
+}
+.role-studio-tab .rs-dag-node {
+  cursor: pointer;
+}
+.role-studio-tab .rs-dag-node-bg {
+  fill: var(--color-bg-tertiary, rgba(22, 32, 48, 0.95));
+  stroke: var(--color-border, rgba(90, 120, 160, 0.45));
+  stroke-width: 1.2;
+  transition: stroke 0.15s, stroke-width 0.15s;
+}
+.role-studio-tab .rs-dag-node:hover .rs-dag-node-bg {
+  stroke: var(--color-border-active, #20c8ff);
+}
+.role-studio-tab .rs-dag-node.is-selected .rs-dag-node-bg {
+  stroke: var(--color-accent, #20c8ff);
+  stroke-width: 2;
+}
+.role-studio-tab .rs-dag-node-accent {
+  fill: var(--color-accent, #5a6b80);
+}
+.role-studio-tab .rs-dag-node-stage {
+  fill: var(--color-text-primary, #eaf2ff);
+  font-size: 12px;
+  font-weight: 600;
+}
+.role-studio-tab .rs-dag-node-role {
+  fill: var(--color-text-secondary, #8b9cb3);
+  font-size: 10px;
+}
+.role-studio-tab .rs-dag-node-del {
+  cursor: pointer;
+}
+.role-studio-tab .rs-dag-node-del circle {
+  fill: var(--color-bg-secondary, rgba(11, 20, 36, 0.78));
+  stroke: var(--color-border, rgba(90, 120, 160, 0.45));
+  stroke-width: 1;
+}
+.role-studio-tab .rs-dag-node-del text {
+  fill: var(--color-text-secondary, #8b9cb3);
+  font-size: 11px;
+}
+.role-studio-tab .rs-dag-node-del:hover circle {
+  stroke: var(--color-error, #ff3c48);
+}
+.role-studio-tab .rs-dag-node-del:hover text {
+  fill: var(--color-error, #ff3c48);
+}
 .role-studio-tab .rs-panel > .rs-actions {
   padding-top: 4px;
   justify-content: flex-end;
@@ -398,6 +464,92 @@ function emptyStage() {
     depends_on: [],
     output: "",
   };
+}
+// 工作流 DAG 布局（内联简化版，逻辑同宿主 dagLayout.js）。
+// 插件 JS 经 Blob URL 加载，无法 import 宿主相对路径模块，故内联。
+const RS_DAG_LAYOUT = {
+  NODE_W: 170,
+  NODE_H: 56,
+  GAP_X: 70,
+  GAP_Y: 24,
+  PAD_X: 20,
+  PAD_Y: 20,
+};
+function rsComputeLevels(stages) {
+  const list = (stages || []).filter((s) => s && s.stage);
+  const byStage = new Map(list.map((s) => [String(s.stage), s]));
+  const cache = new Map();
+  function levelOf(stage, visiting) {
+    if (cache.has(stage)) return cache.get(stage);
+    if (visiting.has(stage)) return 0; // 环防御
+    const node = byStage.get(stage);
+    if (!node) return 0;
+    visiting.add(stage);
+    let maxDep = -1;
+    for (const d of node.depends_on || []) {
+      const key = String(d);
+      if (!byStage.has(key)) continue;
+      maxDep = Math.max(maxDep, levelOf(key, visiting));
+    }
+    visiting.delete(stage);
+    const level = maxDep < 0 ? 0 : maxDep + 1;
+    cache.set(stage, level);
+    return level;
+  }
+  const levels = new Map();
+  for (const s of list) levels.set(String(s.stage), levelOf(String(s.stage), new Set()));
+  return levels;
+}
+function rsLayoutDag(stages) {
+  const list = (stages || []).filter((s) => s && s.stage);
+  const levels = rsComputeLevels(list);
+  const columns = new Map();
+  for (const s of list) {
+    const lv = levels.get(String(s.stage)) || 0;
+    if (!columns.has(lv)) columns.set(lv, []);
+    columns.get(lv).push(String(s.stage));
+  }
+  const maxLevel = columns.size ? Math.max(...columns.keys()) : 0;
+  const maxRows = columns.size ? Math.max(...[...columns.values()].map((c) => c.length)) : 0;
+  const positions = {};
+  for (const [lv, names] of columns.entries()) {
+    const colH = names.length * RS_DAG_LAYOUT.NODE_H + (names.length - 1) * RS_DAG_LAYOUT.GAP_Y;
+    const totalH = maxRows * RS_DAG_LAYOUT.NODE_H + Math.max(maxRows - 1, 0) * RS_DAG_LAYOUT.GAP_Y;
+    const startY = RS_DAG_LAYOUT.PAD_Y + (totalH - colH) / 2;
+    names.forEach((name, i) => {
+      positions[name] = {
+        x: RS_DAG_LAYOUT.PAD_X + lv * (RS_DAG_LAYOUT.NODE_W + RS_DAG_LAYOUT.GAP_X),
+        y: startY + i * (RS_DAG_LAYOUT.NODE_H + RS_DAG_LAYOUT.GAP_Y),
+        level: lv,
+      };
+    });
+  }
+  const edges = [];
+  for (const s of list) {
+    for (const d of s.depends_on || []) {
+      const key = String(d);
+      if (positions[key] && positions[String(s.stage)]) {
+        edges.push({ from: key, to: String(s.stage) });
+      }
+    }
+  }
+  const width =
+    RS_DAG_LAYOUT.PAD_X * 2 +
+    (maxLevel + 1) * RS_DAG_LAYOUT.NODE_W +
+    maxLevel * RS_DAG_LAYOUT.GAP_X;
+  const height =
+    RS_DAG_LAYOUT.PAD_Y * 2 +
+    Math.max(maxRows, 1) * RS_DAG_LAYOUT.NODE_H +
+    Math.max(maxRows - 1, 0) * RS_DAG_LAYOUT.GAP_Y;
+  return { width, height, positions, edges, levels };
+}
+function rsEdgePath(fromPos, toPos) {
+  const x1 = fromPos.x + RS_DAG_LAYOUT.NODE_W;
+  const y1 = fromPos.y + RS_DAG_LAYOUT.NODE_H / 2;
+  const x2 = toPos.x;
+  const y2 = toPos.y + RS_DAG_LAYOUT.NODE_H / 2;
+  const dx = Math.max((x2 - x1) / 2, 20);
+  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 }
 
 // 把逗号分隔/数组文本规整为去重字符串数组
@@ -518,6 +670,117 @@ export default {
     const editingWorkflow = ref(null);
     const isNewWorkflow = ref(false);
     const stageDraft = reactive(emptyStage());
+    // 图形化画布：当前选中的阶段（null 表示新增模式）
+    const selectedStage = ref(null);
+    const stageLayout = computed(() => {
+      const wf = editingWorkflow.value;
+      if (!wf) return { width: 0, height: 0, positions: {}, edges: [], levels: new Map() };
+      return rsLayoutDag(wf.stages || []);
+    });
+    function stageEdgePath(edge) {
+      const pos = stageLayout.value.positions;
+      const from = pos[edge.from];
+      const to = pos[edge.to];
+      if (!from || !to) return "";
+      return rsEdgePath(from, to);
+    }
+    const dagViewBox = computed(() => {
+      const l = stageLayout.value;
+      return `0 0 ${l.width || 1} ${l.height || 1}`;
+    });
+    function nodeTransform(stageName) {
+      const pos = stageLayout.value.positions[String(stageName)];
+      const x = pos ? pos.x : 0;
+      const y = pos ? pos.y : 0;
+      return `translate(${x}, ${y})`;
+    }
+    function stageIndex(stageName) {
+      const wf = editingWorkflow.value;
+      if (!wf) return -1;
+      return (wf.stages || []).findIndex((s) => String(s.stage) === String(stageName));
+    }
+    function selectStage(stageName) {
+      const wf = editingWorkflow.value;
+      if (!wf) return;
+      const st = (wf.stages || []).find((s) => String(s.stage) === String(stageName));
+      if (!st) return;
+      selectedStage.value = String(st.stage);
+      Object.assign(stageDraft, {
+        stage: String(st.stage),
+        role: st.role || "",
+        task: st.task || "",
+        depends_on: (st.depends_on || []).slice(),
+        output: st.output || "",
+      });
+    }
+    function resetStageDraft() {
+      selectedStage.value = null;
+      Object.assign(stageDraft, emptyStage());
+    }
+    // 画布拖拽连线：dragFrom 记录被拖拽的源阶段
+    const dragFrom = ref(null);
+    function onNodeDragStart(stageName, ev) {
+      dragFrom.value = String(stageName);
+      if (ev && ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = "link";
+        try {
+          ev.dataTransfer.setData("text/plain", String(stageName));
+        } catch (e) {
+          // 忽略：部分浏览器在 draggable 元素上限制 setData
+        }
+      }
+    }
+    function onNodeDrop(targetStage) {
+      const from = dragFrom.value;
+      dragFrom.value = null;
+      if (!from) return;
+      connectStages(from, targetStage);
+    }
+    // 在画布上拖拽：从 fromStage 拖到 toStage 建立依赖（to 依赖 from）
+    function connectStages(fromStage, toStage) {
+      const wf = editingWorkflow.value;
+      if (!wf) return;
+      const from = String(fromStage || "");
+      const to = String(toStage || "");
+      if (!from || !to) return;
+      if (from === to) {
+        toast("阶段不能依赖自身", "error");
+        return;
+      }
+      const target = (wf.stages || []).find((s) => String(s.stage) === to);
+      if (!target) return;
+      const deps = (target.depends_on || []).map(String);
+      if (deps.includes(from)) {
+        toast(`${to} 已依赖 ${from}`, "info");
+        return;
+      }
+      // 防环：若 from 已（传递）依赖 to，则不能再让 to 依赖 from
+      if (dependsTransitively(wf.stages, from, to)) {
+        toast(`会形成循环依赖: ${from} 已依赖 ${to}`, "error");
+        return;
+      }
+      target.depends_on = [...deps, from];
+      if (selectedStage.value === to) {
+        stageDraft.depends_on = [...deps, from];
+      }
+      toast(`已添加依赖: ${to} -> ${from}`, "success");
+    }
+    function dependsTransitively(stages, from, target) {
+      // from 是否（直接或间接）依赖 target
+      const byStage = new Map((stages || []).map((s) => [String(s.stage), s]));
+      const seen = new Set();
+      const stack = [String(from)];
+      while (stack.length) {
+        const cur = stack.pop();
+        if (cur === String(target)) return true;
+        if (seen.has(cur)) continue;
+        seen.add(cur);
+        const node = byStage.get(cur);
+        if (!node) continue;
+        for (const d of node.depends_on || []) stack.push(String(d));
+      }
+      return false;
+    }
 
     // ---------------- 角色加载与 CRUD ----------------
     async function loadRoles() {
@@ -783,7 +1046,7 @@ export default {
     function openNewWorkflow() {
       editingWorkflow.value = emptyWorkflow();
       isNewWorkflow.value = true;
-      Object.assign(stageDraft, emptyStage());
+      resetStageDraft();
     }
 
     function openEditWorkflow(wf) {
@@ -798,15 +1061,17 @@ export default {
         stages: Array.isArray(copy.stages) ? copy.stages : [],
       };
       isNewWorkflow.value = false;
-      Object.assign(stageDraft, emptyStage());
+      resetStageDraft();
     }
 
     function closeWorkflowForm() {
       editingWorkflow.value = null;
       isNewWorkflow.value = false;
+      resetStageDraft();
     }
 
-    function addStage() {
+    // 保存当前阶段草稿：selectedStage 为 null 时新增，否则更新选中阶段
+    function saveStageDraft() {
       const wf = editingWorkflow.value;
       if (!wf) return;
       const name = String(stageDraft.stage || "").trim();
@@ -814,7 +1079,9 @@ export default {
         toast("阶段名不能为空", "error");
         return;
       }
-      if (wf.stages.some((s) => String(s.stage) === name)) {
+      const editing = selectedStage.value;
+      const others = wf.stages.filter((s) => String(s.stage) !== String(editing));
+      if (others.some((s) => String(s.stage) === name)) {
         toast(`阶段名已存在: ${name}`, "error");
         return;
       }
@@ -829,14 +1096,44 @@ export default {
         toast(`阶段不能依赖自身: ${name}`, "error");
         return;
       }
-      wf.stages.push({
+      // 防环：不能依赖（传递）依赖自己的阶段
+      if (editing && deps.some((d) => dependsTransitively(wf.stages, d, editing))) {
+        toast(`会形成循环依赖: ${editing}`, "error");
+        return;
+      }
+      const payload = {
         stage: name,
         role: String(stageDraft.role || "").trim(),
         task: String(stageDraft.task || ""),
         depends_on: deps,
         output: String(stageDraft.output || "").trim(),
-      });
-      Object.assign(stageDraft, emptyStage());
+      };
+      if (editing) {
+        const idx = wf.stages.findIndex((s) => String(s.stage) === String(editing));
+        if (idx >= 0) {
+          wf.stages.splice(idx, 1, payload);
+          // 阶段改名时同步其它阶段的依赖引用
+          if (String(editing) !== name) {
+            for (const st of wf.stages) {
+              if (st === payload) continue;
+              st.depends_on = (st.depends_on || []).map((d) =>
+                String(d) === String(editing) ? name : d
+              );
+            }
+          }
+          selectedStage.value = name;
+          Object.assign(stageDraft, { ...payload, depends_on: deps.slice() });
+          toast(`阶段已更新: ${name}`, "success");
+          return;
+        }
+      }
+      wf.stages.push(payload);
+      resetStageDraft();
+    }
+
+    function addStage() {
+      selectedStage.value = null;
+      saveStageDraft();
     }
 
     function removeStage(index) {
@@ -848,6 +1145,9 @@ export default {
       if (removed) {
         for (const st of wf.stages) {
           st.depends_on = (st.depends_on || []).filter((d) => d !== removed.stage);
+        }
+        if (String(selectedStage.value) === String(removed.stage)) {
+          resetStageDraft();
         }
       }
     }
@@ -987,6 +1287,20 @@ export default {
       editingWorkflow,
       isNewWorkflow,
       stageDraft,
+      selectedStage,
+      stageLayout,
+      RS_DAG_NODE_W: RS_DAG_LAYOUT.NODE_W,
+      RS_DAG_NODE_H: RS_DAG_LAYOUT.NODE_H,
+      onNodeDragStart,
+      onNodeDrop,
+      stageEdgePath,
+      dagViewBox,
+      nodeTransform,
+      stageIndex,
+      selectStage,
+      resetStageDraft,
+      connectStages,
+      saveStageDraft,
       nodeOptions,
       stageNameOptions,
       toggleStageDep,
@@ -1242,32 +1556,56 @@ export default {
             </select>
           </div>
 
-          <div class="rs-filter-title">阶段列表（DAG 节点）</div>
-          <div class="rs-table-wrap">
-          <table class="rs-table">
-            <thead>
-              <tr><th>阶段名</th><th>角色</th><th>依赖</th><th>任务</th><th>输出</th><th>操作</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="(st, idx) in editingWorkflow.stages" :key="st.stage">
-                <td>{{ st.stage }}</td>
-                <td>{{ roleLabel(st.role) }}</td>
-                <td>{{ (st.depends_on || []).join(', ') || '-' }}</td>
-                <td>{{ st.task || '-' }}</td>
-                <td>{{ st.output || '-' }}</td>
-                <td><button class="rs-btn sm danger" @click="removeStage(idx)">移除</button></td>
-              </tr>
-              <tr v-if="(editingWorkflow.stages || []).length === 0">
-                <td colspan="6" class="rs-empty">暂无阶段，在下方添加</td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="rs-filter-title">工作流画布（DAG 图形化编排）</div>
+          <div class="rs-dag-wrap">
+            <div v-if="(editingWorkflow.stages || []).length === 0" class="rs-hint rs-dag-empty">
+              暂无阶段。在下方填写阶段信息并点击「添加阶段」，或点击画布空白处新建。
+            </div>
+            <svg
+              v-else
+              class="rs-dag"
+              :width="stageLayout.width"
+              :height="stageLayout.height"
+              :viewBox="dagViewBox"
+              @dragover.prevent
+            >
+              <path
+                v-for="e in stageLayout.edges"
+                :key="'e-' + e.from + '-' + e.to"
+                class="rs-dag-edge"
+                :d="stageEdgePath(e)"
+              />
+              <g
+                v-for="st in editingWorkflow.stages"
+                :key="'n-' + st.stage"
+                class="rs-dag-node"
+                :class="{ 'is-selected': selectedStage === st.stage }"
+                :transform="nodeTransform(st.stage)"
+                draggable="true"
+                @click="selectStage(st.stage)"
+                @dragstart="onNodeDragStart(st.stage, $event)"
+                @dragover.prevent
+                @drop.prevent="onNodeDrop(st.stage)"
+              >
+                <rect class="rs-dag-node-bg" :width="RS_DAG_NODE_W" :height="RS_DAG_NODE_H" rx="8" />
+                <rect class="rs-dag-node-accent" x="0" y="0" width="4" :height="RS_DAG_NODE_H" rx="2" />
+                <text class="rs-dag-node-stage" x="12" y="22">{{ st.stage }}</text>
+                <text class="rs-dag-node-role" x="12" y="40">{{ roleLabel(st.role) }}</text>
+                <g class="rs-dag-node-del" @click.stop="removeStage(stageIndex(st.stage))">
+                  <circle :cx="RS_DAG_NODE_W - 12" cy="12" r="8" />
+                  <text :x="RS_DAG_NODE_W - 12" y="16" text-anchor="middle">×</text>
+                </g>
+              </g>
+            </svg>
+          </div>
+          <div class="rs-hint">
+            点击节点选中并在下方编辑；拖拽节点到另一个节点可建立依赖（被拖节点成为目标节点的前置依赖）。
           </div>
 
           <div class="rs-stage-form">
             <div class="rs-form-row">
               <label>阶段名</label>
-              <input v-model="stageDraft.stage" placeholder="如 plan" />
+              <input v-model="stageDraft.stage" :disabled="!!selectedStage" placeholder="如 plan" />
               <label>角色</label>
               <select v-model="stageDraft.role">
                 <option value="">（默认）</option>
@@ -1281,6 +1619,7 @@ export default {
                   <input
                     type="checkbox"
                     :checked="toList(stageDraft.depends_on).includes(name)"
+                    :disabled="selectedStage === name"
                     @change="toggleStageDep(name)"
                   />
                   <span>{{ name }}</span>
@@ -1297,7 +1636,9 @@ export default {
               <input v-model="stageDraft.output" placeholder="可选：产物路径（须唯一）" />
             </div>
             <div class="rs-actions">
-              <button class="rs-btn" @click="addStage">+ 添加阶段</button>
+              <button v-if="selectedStage" class="rs-btn primary" @click="saveStageDraft">保存阶段修改</button>
+              <button v-else class="rs-btn" @click="addStage">+ 添加阶段</button>
+              <button v-if="selectedStage" class="rs-btn" @click="resetStageDraft">取消选中 / 新增阶段</button>
             </div>
           </div>
 
