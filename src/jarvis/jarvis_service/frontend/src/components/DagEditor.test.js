@@ -90,22 +90,24 @@ describe("DagEditor", () => {
     await nextTick();
   }
 
-  test("拖拽建立依赖：被拖节点成为目标节点的前置依赖", async () => {
+  test("拖拽建立依赖：把节点拖到另一节点上表示该节点依赖目标节点", async () => {
     const wrapper = mount(DagEditor, {
       props: { nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }] },
     });
     const nodes = wrapper.findAll(".dag-editor-node");
     const svg = wrapper.find(".dag-editor-svg");
-    await firePointer(nodes[0], "pointerdown", 30, 30);
+    // 把 b 拖到 a 上 → b 依赖 a
+    await firePointer(nodes[1], "pointerdown", 30, 120);
     // 拖拽过程中显示临时连线
     await firePointer(svg, "pointermove", 100, 100);
     expect(wrapper.find(".dag-editor-edge-temp").exists()).toBe(true);
-    // 移到第二个节点上（同层纵向排列：y = PAD_Y + NODE_H + GAP_Y）
-    await firePointer(svg, "pointermove", 30, 120);
+    // 移到第一个节点上（同层纵向排列：a 在 y = PAD_Y）
+    await firePointer(svg, "pointermove", 30, 30);
     expect(wrapper.find(".dag-editor-node.is-drag-over").exists()).toBe(true);
-    await firePointer(svg, "pointerup", 30, 120);
+    await firePointer(svg, "pointerup", 30, 30);
     const next = wrapper.emitted("update:nodes")[0][0];
     expect(next.find((n) => n.id === "b").dependsOn).toEqual(["a"]);
+    expect(next.find((n) => n.id === "a").dependsOn).toEqual([]);
     expect(wrapper.find(".dag-editor-edge-temp").exists()).toBe(false);
   });
 
@@ -113,9 +115,10 @@ describe("DagEditor", () => {
     const wrapper = mount(DagEditor, { props: { nodes: makeNodes() } });
     const nodes = wrapper.findAll(".dag-editor-node");
     const svg = wrapper.find(".dag-editor-svg");
-    // b 已依赖 a，再拖 b 到 a 会成环（a 在 level 0，b 在 level 1）
-    await firePointer(nodes[1], "pointerdown", 250, 30);
-    await firePointer(svg, "pointerup", 30, 30);
+    // b 已依赖 a，再把 a 拖到 b 上 → a 依赖 b 会成环（a 在 level 0 x=24，b 在 level 1 x=294）
+    await firePointer(nodes[0], "pointerdown", 30, 30);
+    await firePointer(svg, "pointermove", 300, 30);
+    await firePointer(svg, "pointerup", 300, 30);
     expect(wrapper.emitted("update:nodes")).toBeFalsy();
     const ev = wrapper.emitted("edge-add")[0][0];
     expect(ev.ok).toBe(false);

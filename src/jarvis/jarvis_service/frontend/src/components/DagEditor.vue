@@ -17,7 +17,7 @@
         title="添加节点"
         @click="addNode"
       >+ 添加节点</button>
-      <span class="dag-editor-hint">点击节点选中；拖拽节点到另一节点建立依赖（被拖节点成为目标节点的前置依赖）</span>
+      <span class="dag-editor-hint">点击节点选中；把节点拖到另一节点上表示「该节点依赖目标节点」</span>
     </div>
     <div class="dag-editor-canvas">
       <div
@@ -336,21 +336,21 @@ const tempEdgePath = computed(() => {
   return buildEdgePath(from, pointer.value)
 })
 
-// 建立依赖：to 依赖 from
+// 建立依赖：把节点 fromId 拖到节点 toId 上，表示 fromId 依赖 toId（fromId 成为 toId 的下游）
 function connect(fromId, toId) {
   const from = String(fromId || '')
   const to = String(toId || '')
   if (!from || !to || from === to) return
-  const target = normalizedNodes.value.find((n) => n.id === to)
-  if (!target) return
-  if (target.dependsOn.includes(from)) return
-  // 防环：若 from 已（传递）依赖 to，则不能再让 to 依赖 from
-  if (dependsTransitively(from, to)) {
+  const source = normalizedNodes.value.find((n) => n.id === from)
+  if (!source) return
+  if (source.dependsOn.includes(to)) return
+  // 防环：若 to 已（传递）依赖 from，则不能再让 from 依赖 to
+  if (dependsTransitively(to, from)) {
     emit('edge-add', { from, to, ok: false, reason: 'cycle' })
     return
   }
   const next = normalizedNodes.value.map((n) =>
-    n.id === to ? { ...n, dependsOn: [...n.dependsOn, from] } : { ...n, dependsOn: n.dependsOn.slice() }
+    n.id === from ? { ...n, dependsOn: [...n.dependsOn, to] } : { ...n, dependsOn: n.dependsOn.slice() }
   )
   emitNodes(next)
   emit('edge-add', { from, to, ok: true })

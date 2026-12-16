@@ -1177,9 +1177,9 @@ export default {
     function onHostDagEdgeAdd(ev) {
       if (!ev) return;
       if (ev.ok === false) {
-        toast(`会形成循环依赖: ${ev.from} 已依赖 ${ev.to}`, "error");
+        toast(`会形成循环依赖: ${ev.to} 已依赖 ${ev.from}`, "error");
       } else {
-        toast(`已添加依赖: ${ev.to} -> ${ev.from}`, "success");
+        toast(`已添加依赖: ${ev.from} -> ${ev.to}`, "success");
       }
     }
     // 图形化画布：当前选中的阶段（null 表示新增模式）
@@ -1335,7 +1335,7 @@ export default {
       if (!pos) return "";
       return rsEdgePath({ x: pos.x + RS_DAG_LAYOUT.NODE_W, y: pos.y + RS_DAG_LAYOUT.NODE_H / 2 }, dragPointer.value);
     });
-    // 在画布上拖拽：从 fromStage 拖到 toStage 建立依赖（to 依赖 from）
+    // 在画布上拖拽：把 fromStage 拖到 toStage 上，表示 fromStage 依赖 toStage（fromStage 成为 toStage 的下游）
     function connectStages(fromStage, toStage) {
       const wf = editingWorkflow.value;
       if (!wf) return;
@@ -1346,23 +1346,23 @@ export default {
         toast("阶段不能依赖自身", "error");
         return;
       }
-      const target = (wf.stages || []).find((s) => String(s.stage) === to);
-      if (!target) return;
-      const deps = (target.depends_on || []).map(String);
-      if (deps.includes(from)) {
-        toast(`${to} 已依赖 ${from}`, "info");
+      const source = (wf.stages || []).find((s) => String(s.stage) === from);
+      if (!source) return;
+      const deps = (source.depends_on || []).map(String);
+      if (deps.includes(to)) {
+        toast(`${from} 已依赖 ${to}`, "info");
         return;
       }
-      // 防环：若 from 已（传递）依赖 to，则不能再让 to 依赖 from
-      if (dependsTransitively(wf.stages, from, to)) {
-        toast(`会形成循环依赖: ${from} 已依赖 ${to}`, "error");
+      // 防环：若 to 已（传递）依赖 from，则不能再让 from 依赖 to
+      if (dependsTransitively(wf.stages, to, from)) {
+        toast(`会形成循环依赖: ${to} 已依赖 ${from}`, "error");
         return;
       }
-      target.depends_on = [...deps, from];
-      if (selectedStage.value === to) {
-        stageDraft.depends_on = [...deps, from];
+      source.depends_on = [...deps, to];
+      if (selectedStage.value === from) {
+        stageDraft.depends_on = [...deps, to];
       }
-      toast(`已添加依赖: ${to} -> ${from}`, "success");
+      toast(`已添加依赖: ${from} -> ${to}`, "success");
     }
     function dependsTransitively(stages, from, target) {
       // from 是否（直接或间接）依赖 target
@@ -2289,7 +2289,7 @@ export default {
             </svg>
           </div>
           <div class="rs-hint">
-            点击节点弹出配置面板；拖拽节点到另一个节点可建立依赖（被拖节点成为目标节点的前置依赖）。
+            点击节点弹出配置面板；把节点拖到另一个节点上表示「该节点依赖目标节点」。
           </div>
           <div class="rs-filter-title rs-dag-title">
             <span>循环（loop，可选）：把一组阶段整段重跑，直到 until 满足或达最大轮数</span>
