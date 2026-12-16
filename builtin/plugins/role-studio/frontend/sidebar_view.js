@@ -295,15 +295,50 @@ const SIDEBAR_CSS = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.role-studio-tab .rs-dag-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .role-studio-tab .rs-stage-form {
   display: flex;
   flex-direction: column;
   gap: 8px;
   margin-top: 10px;
   padding: 8px 10px;
-  border: 1px dashed var(--color-border, rgba(32, 200, 255, 0.25));
+  border: 1px solid var(--color-border, rgba(32, 200, 255, 0.25));
   border-radius: var(--tile-radius-xs, 6px);
   background: var(--color-bg-tertiary, rgba(18, 30, 50, 0.65));
+}
+.role-studio-tab .rs-stage-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-border-subtle, rgba(32, 200, 255, 0.15));
+}
+.role-studio-tab .rs-stage-form-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-accent, #20c8ff);
+}
+.role-studio-tab .rs-stage-advanced {
+  border: 1px dashed var(--color-border-subtle, rgba(32, 200, 255, 0.15));
+  border-radius: var(--tile-radius-xs, 6px);
+  padding: 6px 8px;
+}
+.role-studio-tab .rs-stage-advanced-title {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--color-text-secondary, #8ba3b8);
+}
+.role-studio-tab .rs-stage-advanced[open] > .rs-stage-advanced-title {
+  margin-bottom: 6px;
+}
+.role-studio-tab .rs-form-readonly {
+  padding: 2px 0;
 }
 .role-studio-tab .rs-stage-form .rs-form-row {
   flex-direction: row;
@@ -919,6 +954,15 @@ export default {
       }
       wf.stages = next;
     }
+    // 宿主编辑器新增节点后：该节点是空阶段（nodeN），打开配置面板让用户补全角色/任务，
+    // 并切到新增模式（selectedStage 置空，保存时按 stageDraft.stage 写入）。
+    function onHostDagNodeAdd(ev) {
+      const id = ev && ev.id ? String(ev.id) : "";
+      if (!id) return;
+      resetStageDraft();
+      stageDraft.stage = id;
+      showStageForm.value = true;
+    }
     function onHostDagEdgeAdd(ev) {
       if (!ev) return;
       if (ev.ok === false) {
@@ -929,6 +973,12 @@ export default {
     }
     // 图形化画布：当前选中的阶段（null 表示新增模式）
     const selectedStage = ref(null);
+    // 新增节点面板是否展开（Dify 风格：默认只显示画布，点节点/添加节点才弹配置面板）
+    const showStageForm = ref(false);
+    function openStageForm() {
+      resetStageDraft();
+      showStageForm.value = true;
+    }
     const stageLayout = computed(() => {
       const wf = editingWorkflow.value;
       if (!wf) return { width: 0, height: 0, positions: {}, edges: [], levels: new Map() };
@@ -962,6 +1012,7 @@ export default {
       const st = (wf.stages || []).find((s) => String(s.stage) === String(stageName));
       if (!st) return;
       selectedStage.value = String(st.stage);
+      showStageForm.value = true;
       Object.assign(stageDraft, {
         stage: String(st.stage),
         role: st.role || "",
@@ -974,6 +1025,7 @@ export default {
     }
     function resetStageDraft() {
       selectedStage.value = null;
+      showStageForm.value = false;
       Object.assign(stageDraft, emptyStage());
       syncWhenBuilderFromText("");
     }
@@ -1395,6 +1447,7 @@ export default {
     function addStage() {
       selectedStage.value = null;
       saveStageDraft();
+      showStageForm.value = false;
     }
 
     function removeStage(index) {
@@ -1557,9 +1610,12 @@ export default {
       applyWhenTemplate,
       onWhenTextInput,
       selectedStage,
+      showStageForm,
+      openStageForm,
       hostDagEditor,
       dagNodes,
       onHostDagNodes,
+      onHostDagNodeAdd,
       onHostDagEdgeAdd,
       stageLayout,
       RS_DAG_NODE_W: RS_DAG_LAYOUT.NODE_W,
@@ -1829,7 +1885,10 @@ export default {
             </select>
           </div>
 
-          <div class="rs-filter-title">工作流画布（DAG 图形化编排）</div>
+          <div class="rs-filter-title rs-dag-title">
+            <span>工作流画布（DAG 图形化编排）</span>
+            <button class="rs-btn sm" @click="openStageForm">+ 添加节点</button>
+          </div>
           <component
             v-if="hostDagEditor"
             :is="hostDagEditor"
@@ -1839,10 +1898,11 @@ export default {
             @update:selected="selectStage"
             @edge-add="onHostDagEdgeAdd"
             @node-remove="resetStageDraft"
+            @node-add="onHostDagNodeAdd"
           />
           <div v-else class="rs-dag-wrap">
             <div v-if="(editingWorkflow.stages || []).length === 0" class="rs-hint rs-dag-empty">
-              暂无阶段。在下方填写阶段信息并点击「添加阶段」，或点击画布空白处新建。
+              暂无阶段。点击「+ 添加节点」开始编排。
             </div>
             <svg
               v-else
@@ -1882,18 +1942,31 @@ export default {
             </svg>
           </div>
           <div class="rs-hint">
-            点击节点选中并在下方编辑；拖拽节点到另一个节点可建立依赖（被拖节点成为目标节点的前置依赖）。
+            点击节点弹出配置面板；拖拽节点到另一个节点可建立依赖（被拖节点成为目标节点的前置依赖）。
           </div>
 
-          <div class="rs-stage-form">
-            <div class="rs-form-row">
+          <div v-if="selectedStage || showStageForm" class="rs-stage-form">
+            <div class="rs-stage-form-head">
+              <span class="rs-stage-form-title">{{ selectedStage ? '节点配置：' + selectedStage : '新增节点' }}</span>
+              <button class="rs-btn sm" @click="resetStageDraft">关闭</button>
+            </div>
+            <div v-if="!selectedStage" class="rs-form-row">
               <label>阶段名</label>
-              <input v-model="stageDraft.stage" :disabled="!!selectedStage" placeholder="如 plan" />
+              <input v-model="stageDraft.stage" placeholder="如 plan" />
+            </div>
+            <div v-else class="rs-form-row rs-form-readonly">
+              <span class="rs-hint">阶段名：{{ selectedStage }}（节点上直接显示）</span>
+            </div>
+            <div class="rs-form-row">
               <label>角色</label>
               <select v-model="stageDraft.role">
                 <option value="">（默认）</option>
                 <option v-for="r in roles" :key="r.id" :value="r.id">{{ r.name || r.id }}{{ r.builtin ? '（内置，不可删除）' : '' }}</option>
               </select>
+            </div>
+            <div class="rs-form-row">
+              <label>任务</label>
+              <textarea v-model="stageDraft.task" rows="2" placeholder="该阶段的任务描述"></textarea>
             </div>
             <div class="rs-form-row">
               <label>依赖阶段</label>
@@ -1910,46 +1983,44 @@ export default {
               </div>
               <span v-else class="rs-hint">暂无其它阶段可选（先添加被依赖的阶段）</span>
             </div>
-            <div class="rs-form-row">
-              <label>任务</label>
-              <textarea v-model="stageDraft.task" rows="2" placeholder="该阶段的任务描述"></textarea>
-            </div>
-            <div class="rs-form-row">
-              <label>输出产物</label>
-              <input v-model="stageDraft.output" placeholder="可选：产物路径（须唯一）" />
-            </div>
-            <div class="rs-form-row">
-              <label>条件（when，可选）</label>
-              <input v-model="stageDraft.when" @input="onWhenTextInput" placeholder="如 verify.status == 'completed' && verify.pass_rate >= 0.9" />
-              <span class="rs-hint">引用上游阶段名.字段（status_file 或产物 JSON），支持 == != >= <= > < 与 && || !；不满足则跳过本阶段及其下游</span>
-            </div>
-            <div class="rs-when-builder">
-              <div class="rs-when-head">
-                <span class="rs-when-title">可视化条件（不懂表达式就用这里）</span>
-                <select class="rs-when-joiner" :value="whenBuilder.joiner" @change="whenBuilder.joiner = $event.target.value; onWhenJoinerChange()">
-                  <option value="&&">满足全部（且）</option>
-                  <option value="||">满足任一（或）</option>
-                </select>
+            <details class="rs-stage-advanced" :open="!!stageDraft.output || !!stageDraft.when">
+              <summary class="rs-stage-advanced-title">高级选项（输出产物 / 条件 when）</summary>
+              <div class="rs-form-row">
+                <label>输出产物</label>
+                <input v-model="stageDraft.output" placeholder="可选：产物路径（须唯一）" />
               </div>
-              <div v-for="(c, i) in whenBuilder.clauses" :key="'wc-' + i" class="rs-when-clause">
-                <input class="rs-when-ref" v-model="c.ref" @input="onWhenClauseChange" placeholder="上游阶段.字段，如 verify.status" />
-                <select class="rs-when-op" v-model="c.op" @change="onWhenClauseChange">
-                  <option v-for="op in ['==','!=','>=','<=','>','<','contains']" :key="op" :value="op">{{ op }}</option>
-                </select>
-                <input class="rs-when-val" v-model="c.value" @input="onWhenClauseChange" placeholder="值，如 completed 或 0.9" />
-                <button class="rs-btn sm icon" title="删除条件" aria-label="删除条件" @click="removeWhenClause(i)">×</button>
+              <div class="rs-form-row">
+                <label>条件（when，可选）</label>
+                <input v-model="stageDraft.when" @input="onWhenTextInput" placeholder="如 verify.status == 'completed' && verify.pass_rate >= 0.9" />
+                <span class="rs-hint">引用上游阶段名.字段（status_file 或产物 JSON），支持 == != >= <= > < 与 && || !；不满足则跳过本阶段及其下游</span>
               </div>
-              <div class="rs-when-actions">
-                <button class="rs-btn sm" @click="addWhenClause">+ 添加条件</button>
-                <span class="rs-hint">常用模板：</span>
-                <button v-for="(t, ti) in whenTemplates" :key="'wt-' + ti" class="rs-btn sm" @click="applyWhenTemplate(t)">{{ t.label }}</button>
+              <div class="rs-when-builder">
+                <div class="rs-when-head">
+                  <span class="rs-when-title">可视化条件（不懂表达式就用这里）</span>
+                  <select class="rs-when-joiner" :value="whenBuilder.joiner" @change="whenBuilder.joiner = $event.target.value; onWhenJoinerChange()">
+                    <option value="&&">满足全部（且）</option>
+                    <option value="||">满足任一（或）</option>
+                  </select>
+                </div>
+                <div v-for="(c, i) in whenBuilder.clauses" :key="'wc-' + i" class="rs-when-clause">
+                  <input class="rs-when-ref" v-model="c.ref" @input="onWhenClauseChange" placeholder="上游阶段.字段，如 verify.status" />
+                  <select class="rs-when-op" v-model="c.op" @change="onWhenClauseChange">
+                    <option v-for="op in ['==','!=','>=','<=','>','<','contains']" :key="op" :value="op">{{ op }}</option>
+                  </select>
+                  <input class="rs-when-val" v-model="c.value" @input="onWhenClauseChange" placeholder="值，如 completed 或 0.9" />
+                  <button class="rs-btn sm icon" title="删除条件" aria-label="删除条件" @click="removeWhenClause(i)">×</button>
+                </div>
+                <div class="rs-when-actions">
+                  <button class="rs-btn sm" @click="addWhenClause">+ 添加条件</button>
+                  <span class="rs-hint">常用模板：</span>
+                  <button v-for="(t, ti) in whenTemplates" :key="'wt-' + ti" class="rs-btn sm" @click="applyWhenTemplate(t)">{{ t.label }}</button>
+                </div>
+                <span class="rs-hint">字段来源：上游阶段的 status_file 或产物 JSON 中的字段（如 status、output）；可在该阶段任务里要求 Agent 输出对应字段。</span>
               </div>
-              <span class="rs-hint">字段来源：上游阶段的 status_file 或产物 JSON 中的字段（如 status、output）；可在该阶段任务里要求 Agent 输出对应字段。</span>
-            </div>
+            </details>
             <div class="rs-actions">
               <button v-if="selectedStage" class="rs-btn primary" @click="saveStageDraft">保存阶段修改</button>
-              <button v-else class="rs-btn" @click="addStage">+ 添加阶段</button>
-              <button v-if="selectedStage" class="rs-btn" @click="resetStageDraft">取消选中 / 新增阶段</button>
+              <button v-else class="rs-btn primary" @click="addStage">+ 添加阶段</button>
             </div>
           </div>
 

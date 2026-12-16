@@ -1238,7 +1238,7 @@ class TestFrontendExtension:
         # 选中后可编辑保存
         assert "function saveStageDraft" in src
         assert "saveStageDraft" in src
-        assert "取消选中" in src
+        assert "resetStageDraft" in src
         # 画布样式
         assert ".rs-dag-wrap" in src
         assert ".rs-dag-node.is-selected" in src
@@ -1257,8 +1257,22 @@ class TestFrontendExtension:
         assert '@update:nodes="onHostDagNodes"' in src
         assert '@update:selected="selectStage"' in src
         assert '@edge-add="onHostDagEdgeAdd"' in src
+        assert '@node-add="onHostDagNodeAdd"' in src
         # 回退：宿主编辑器不可用时仍渲染内联 SVG 画布
         assert 'v-else class="rs-dag-wrap"' in src
+
+    def test_sidebar_view_stage_form_collapsed_by_default(self):
+        """节点配置面板默认收起（Dify 风格）：点节点/点添加节点才弹出，高级项折叠。"""
+        src = (_PLUGIN_DIR / "frontend" / "sidebar_view.js").read_text(encoding="utf-8")
+        assert "const showStageForm = ref(false)" in src
+        assert 'v-if="selectedStage || showStageForm" class="rs-stage-form"' in src
+        assert '@click="openStageForm"' in src
+        assert "function openStageForm" in src
+        assert "function onHostDagNodeAdd" in src
+        assert 'class="rs-stage-advanced"' in src
+        assert "高级选项（输出产物 / 条件 when）" in src
+        assert ".role-studio-tab .rs-stage-form-head" in src
+        assert ".role-studio-tab .rs-stage-advanced" in src
 
     def test_sidebar_view_stage_when_input(self):
         """阶段表单支持条件分支 when 输入，并随草稿读写。"""
