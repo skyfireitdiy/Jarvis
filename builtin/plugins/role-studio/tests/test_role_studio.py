@@ -797,6 +797,43 @@ class TestPluginWorkflow:
     def test_export_workflow_missing(self, api):
         assert api.export_workflow("nope")["success"] is False
 
+    def test_save_workflow_rejects_unknown_dependency(self, api):
+        r = api.save_workflow(
+            {
+                "id": "wf-bad-dep",
+                "stages": [
+                    {"stage": "plan", "task": "x"},
+                    {"stage": "review", "task": "y", "depends_on": ["nope"]},
+                ],
+            }
+        )
+        assert r["success"] is False
+        assert "不存在" in r["error"]
+        assert api.get_workflow("wf-bad-dep")["success"] is False
+
+    def test_save_workflow_rejects_self_dependency(self, api):
+        r = api.save_workflow(
+            {
+                "id": "wf-self",
+                "stages": [{"stage": "plan", "task": "x", "depends_on": ["plan"]}],
+            }
+        )
+        assert r["success"] is False
+        assert "自身" in r["error"]
+
+    def test_save_workflow_rejects_dependency_cycle(self, api):
+        r = api.save_workflow(
+            {
+                "id": "wf-cycle",
+                "stages": [
+                    {"stage": "a", "task": "x", "depends_on": ["b"]},
+                    {"stage": "b", "task": "y", "depends_on": ["a"]},
+                ],
+            }
+        )
+        assert r["success"] is False
+        assert "环" in r["error"]
+
     def test_exported_yaml_accepted_by_pipeline_dag(self, api, tmp_path):
         from jarvis.jarvis_tools.pipeline_runner import PipelineRunnerTool
 

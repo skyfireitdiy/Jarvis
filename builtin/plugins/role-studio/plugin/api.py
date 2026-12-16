@@ -344,6 +344,41 @@ def get_workflow(workflow_id: str = "") -> Dict[str, Any]:
     return {"success": True, "data": {"workflow": wf}}
 
 
+def _validate_workflow_deps(stages: List[Dict[str, Any]]) -> Optional[str]:
+    """校验阶段依赖：不得引用不存在的阶段、不得依赖自身、不得成环。"""
+    names = [str(st.get("stage") or "") for st in stages]
+    name_set = set(names)
+    if len(name_set) != len(names):
+        return "阶段名重复"
+    deps_map: Dict[str, List[str]] = {}
+    for st in stages:
+        stage_name = str(st.get("stage") or "")
+        deps = [str(d) for d in (st.get("depends_on") or [])]
+        for d in deps:
+            if d not in name_set:
+                return f"阶段 '{stage_name}' 依赖了不存在的阶段 '{d}'"
+            if d == stage_name:
+                return f"阶段 '{stage_name}' 不能依赖自身"
+        deps_map[stage_name] = deps
+    # 环检测（DFS 三色标记）
+    state: Dict[str, int] = {}
+
+    def _has_cycle(node: str) -> bool:
+        state[node] = 1
+        for dep in deps_map.get(node, []):
+            if state.get(dep) == 1:
+                return True
+            if state.get(dep) is None and _has_cycle(dep):
+                return True
+        state[node] = 2
+        return False
+
+    for name in names:
+        if state.get(name) is None and _has_cycle(name):
+            return "阶段依赖存在环"
+    return None
+
+
 def save_workflow(workflow: Optional[Dict[str, Any]] = None, **kwargs: Any) -> Dict[str, Any]:
     """新增或更新工作流（按 id upsert）。"""
     payload: Dict[str, Any] = dict(workflow or {})
@@ -353,6 +388,9 @@ def save_workflow(workflow: Optional[Dict[str, Any]] = None, **kwargs: Any) -> D
     if err:
         return {"success": False, "error": err}
     normalized = _normalize_workflow(payload, wf_id)
+    dep_err = _validate_workflow_deps(normalized["stages"])
+    if dep_err:
+        return {"success": False, "error": dep_err}
     ok = _set_data(f"{WORKFLOW_KEY_PREFIX}{wf_id}", normalized)
     if not ok:
         return {"success": False, "error": "工作流保存失败"}

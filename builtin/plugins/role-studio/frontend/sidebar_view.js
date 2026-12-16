@@ -818,11 +818,22 @@ export default {
         toast(`阶段名已存在: ${name}`, "error");
         return;
       }
+      const deps = toList(stageDraft.depends_on);
+      const existingNames = wf.stages.map((s) => String(s.stage));
+      const missing = deps.filter((d) => !existingNames.includes(d));
+      if (missing.length) {
+        toast(`依赖阶段不存在: ${missing.join(", ")}`, "error");
+        return;
+      }
+      if (deps.includes(name)) {
+        toast(`阶段不能依赖自身: ${name}`, "error");
+        return;
+      }
       wf.stages.push({
         stage: name,
         role: String(stageDraft.role || "").trim(),
         task: String(stageDraft.task || ""),
-        depends_on: toList(stageDraft.depends_on),
+        depends_on: deps,
         output: String(stageDraft.output || "").trim(),
       });
       Object.assign(stageDraft, emptyStage());
@@ -846,6 +857,19 @@ export default {
       if (!wf) return;
       if (!String(wf.id || "").trim()) {
         toast("工作流 id 不能为空", "error");
+        return;
+      }
+      const stageNames = (wf.stages || []).map((s) => String(s.stage));
+      const badDeps = [];
+      for (const st of wf.stages || []) {
+        for (const d of st.depends_on || []) {
+          if (!stageNames.includes(String(d))) {
+            badDeps.push(`${st.stage} -> ${d}`);
+          }
+        }
+      }
+      if (badDeps.length) {
+        toast(`依赖阶段不存在: ${badDeps.join(", ")}`, "error");
         return;
       }
       try {
@@ -940,6 +964,14 @@ export default {
       return (wf.stages || []).map((s) => s.stage).filter(Boolean);
     });
 
+    function toggleStageDep(name) {
+      const list = toList(stageDraft.depends_on);
+      const idx = list.indexOf(name);
+      if (idx >= 0) list.splice(idx, 1);
+      else list.push(name);
+      stageDraft.depends_on = list.join(", ");
+    }
+
     return {
       // 状态
       activeSection,
@@ -957,6 +989,7 @@ export default {
       stageDraft,
       nodeOptions,
       stageNameOptions,
+      toggleStageDep,
       // 方法
       loadRoles,
       loadWorkflows,
@@ -1243,7 +1276,17 @@ export default {
             </div>
             <div class="rs-form-row">
               <label>依赖阶段</label>
-              <input v-model="stageDraft.depends_on" placeholder="逗号分隔阶段名（如 plan, review）" />
+              <div v-if="stageNameOptions.length" class="rs-check-grid">
+                <label v-for="name in stageNameOptions" :key="name" class="rs-check">
+                  <input
+                    type="checkbox"
+                    :checked="toList(stageDraft.depends_on).includes(name)"
+                    @change="toggleStageDep(name)"
+                  />
+                  <span>{{ name }}</span>
+                </label>
+              </div>
+              <span v-else class="rs-hint">暂无其它阶段可选（先添加被依赖的阶段）</span>
             </div>
             <div class="rs-form-row">
               <label>任务</label>
