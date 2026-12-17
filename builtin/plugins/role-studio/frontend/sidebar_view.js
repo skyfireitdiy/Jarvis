@@ -2233,7 +2233,7 @@ export default {
 
           <div class="rs-filter-title rs-dag-title">
             <span>工作流画布（DAG 图形化编排）</span>
-            <button class="rs-btn sm" @click="addStageNode">+ 添加节点</button>
+            <button v-if="!hostDagEditor" class="rs-btn sm" @click="addStageNode">+ 添加节点</button>
           </div>
           <component
             v-if="hostDagEditor"

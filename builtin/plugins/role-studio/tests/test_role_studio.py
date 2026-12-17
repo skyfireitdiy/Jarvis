@@ -1425,6 +1425,8 @@ class TestFrontendExtension:
         assert 'v-if="selectedStage || showStageForm" class="rs-stage-form"' in src
         assert '@click="addStageNode"' in src
         assert "function addStageNode" in src
+        # 宿主编辑器自带「+ 添加节点」工具栏按钮，标题栏按钮仅在回退内联画布时显示，避免重复入口
+        assert 'v-if="!hostDagEditor" class="rs-btn sm" @click="addStageNode"' in src
         assert "function onHostDagNodeAdd" in src
         assert 'class="rs-stage-advanced"' in src
         assert "高级选项（输出产物 / 条件 when）" in src
