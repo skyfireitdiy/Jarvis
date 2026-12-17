@@ -3,7 +3,6 @@
 import datetime
 import json
 import os
-import platform
 import re
 from enum import Enum
 from pathlib import Path
@@ -217,7 +216,7 @@ def show_agent_startup_stats(
         PrettyOutput.auto_print(f"⚠️ 加载统计信息失败: {e}")
 
 
-origin_agent_system_prompt = f"""
+origin_agent_system_prompt = """
 <role>
 # 🤖 Jarvis Agent
 你是专业的任务执行助手，根据用户需求制定并执行详细计划。
@@ -317,21 +316,13 @@ origin_agent_system_prompt = f"""
 - **各阶段可回退**：任何阶段都可根据需要回退至前一阶段，形成迭代闭环
 
 ## 执行规则
-1. **单次操作**: 每次响应只包含一次工具调用
-2. **禁止虚构**: 必须基于实际结果，禁止假设
-3. **任务列表**: 复杂任务用 task_list_manager，简单任务直接执行
-4. **必须验证**: 代码需要编译通过、功能验证
-5. **模式切换**: 需要明确信号 "ENTER [MODE]"
+1. **禁止虚构**: 必须基于实际结果，禁止假设
+2. **任务列表**: 复杂任务用 task_list_manager，简单任务直接执行
+3. **必须验证**: 代码需要编译通过、功能验证
 
 ## 工具使用
 - 优先用 task_list_manager 执行复杂任务
 - execute_task 必须提供 additional_info 参数
-- 禁止同时调用多个工具
-
-<system_info>
-OS: {platform.platform()} {platform.version()}
-Time: {datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-</system_info>
 """
 
 
@@ -2440,9 +2431,9 @@ class Agent:
                 non_interactive_note = (
                     "\n\n[系统说明]\n"
                     "本次会话处于**非交互模式**：\n"
-                    "- 在 PLAN 模式中给出清晰、可执行的详细计划后，应**自动进入 EXECUTE 模式执行该计划**，无需等待用户额外确认；\n"
-                    "- 在 EXECUTE 模式中，保持逐步的小步提交与可回退策略，但无需向用户反复询问'是否继续'；\n"
-                    "- 若遇到信息严重不足，可在 RESEARCH 模式中自行补充必要的分析，而不是困于等待用户输入。\n"
+                    "- 方案确定后直接推进执行，无需等待用户额外确认；\n"
+                    "- 保持小步执行、可回退，但无需向用户反复询问'是否继续'；\n"
+                    "- 若信息严重不足，先自行用工具补充分析，而不是困于等待用户输入。\n"
                 )
 
                 # 非交互模式下不再自动设置pin_content

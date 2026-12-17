@@ -58,37 +58,7 @@ class PromptManager:
             if task_list_tool:
                 task_list_manager_note = """
 <task_list_manager_guide>
-# 任务列表管理工具使用指南
-**要点：开始处理任务的第一步，先判断是否需要建立任务列表**
-开始执行任务前，先评估任务的复杂程度。**强烈建议：凡需要两步或以上的任务，都应该用 `task_list_manager` 建立任务列表**。即使任务看起来简单，使用任务列表也有助于跟踪进度、记录结果、方便调整。
-
-**应该预先规划的任务类型（符合任一情况即应如此）：**
-- **多步任务**：需要两步或以上才能完成的任务（如：实现完整功能模块、重构大型代码库、修改多个文件）
-- **有依赖的任务**：任务之间相互依赖，必须按顺序执行（如：先设置数据库表，再实现 API 接口）
-- **可并行的任务**：可以同时进行的独立任务（如：并行开发多个功能模块）
-- **需要跟踪进度的长期任务**：需要分阶段完成、跟踪进度的长期项目
-- **需要不同 Agent 类型的任务**：部分任务需要代码 Agent，部分需要通用 Agent（如：代码实现 + 文档撰写）
-- **需要分阶段验证的任务**：每个阶段完成后必须验证，再继续下一步（如：先实现基础功能，测试通过后再添加高级特性）
-
-**🚨 强烈使用的场景：**
-1. **第一步：判断是否需要拆分** - 若任务符合上述类型，立即用 `add_tasks` 建立任务列表
-2. **同时拆分任务** - 在 `add_tasks` 时一并提供 `main_goal` 与 `tasks_info`，一次建立并添加全部子任务
-3. **强制提供 additional_info** - 每次用 `execute_task` 前必须提供详细的 additional_info 参数
-4. **执行任务** - 用 `execute_task` 逐个执行任务，系统会自动创建子 Agent
-
-**核心功能：**
-- 建立任务列表并添加任务：用 `add_tasks` 操作，可一并提供 `tasks_info` 一次建立并添加全部任务
-- 管理任务执行：通过 `execute_task` 自动创建子 Agent 执行任务
-- 跟踪任务状态：查看任务执行过程与结果
-
-**使用建议：**
-- **关键原则**：开始处理任务的第一步就判断是否需要拆分，若需要则立即建立任务列表，避免先执行部分步骤后才发现需要拆分
-- **简单任务不要拆**：若任务可在 1-3 步内完成、只涉及单个文件的修改、或只需单次工具调用，绝不建立任务列表，直接由主 Agent 执行
-- **避免过度拆分**：任务拆分应当保持合理的粒度，避免将简单任务拆成过多过细的子任务，这会增加信息传递负担且可能降低效率
-- **评估拆分要点**：凡可在 1-2 步内完成的任务，优先由主 Agent 直接执行，不要建立子 Agent
-- 建议在 `add_tasks` 时一并提供 `tasks_info`，一次建立并添加全部任务
-- 任务之间的依赖可以用任务名引用（系统自动匹配）
-- 通过任务列表可以更好地组织和管理任务执行过程，确保任务按正确顺序执行
+任务需要 2 步以上（跨多文件/多阶段）时，先用 `task_list_manager` 的 `add_tasks` 一次建好任务清单（含 `main_goal` 与 `tasks_info`），再用 `execute_task` 逐项推进（每次必须提供 `additional_info`）；简单任务直接做，不要拆。
 </task_list_manager_guide>
 """
 
@@ -154,10 +124,8 @@ class PromptManager:
         """
         import os
         import platform
-        from datetime import datetime
 
         current_work_dir = os.getcwd()
-        current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         os_type = platform.system()  # Linux, Darwin, Windows
         os_release = (
             platform.freedesktop_os_release().get("PRETTY_NAME", platform.release())
@@ -165,10 +133,10 @@ class PromptManager:
             else platform.version()
         )
 
+        # 当前时间由 run_loop._augment_round_prompt 每轮前置注入，此处不再重复
         return f"""
 <system_info>
 - 当前工作目录: {current_work_dir}
-- 当前时间: {current_time}
 - 系统类型: {os_type}
 - 系统发行版: {os_release}
 </system_info>"""

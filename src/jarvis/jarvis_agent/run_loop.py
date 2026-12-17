@@ -1265,7 +1265,9 @@ class AgentRunLoop:
             ag = self.agent
             try:
                 current_round = self.agent.model.get_conversation_turn()
-                # 原生 function calling 激活时不注入文本工具清单/提醒（工具由 API tools 提供）
+                # 原生 function calling 激活时不注入文本工具清单/提醒（工具由 API tools 提供）。
+                # 完整工具清单已在系统提示词 <actions> 中，这里只发轻量提醒，避免每
+                # tool_reminder_rounds 轮重复注入整份清单。
                 if (
                     current_round <= 1 or current_round % self.tool_reminder_rounds == 0
                 ) and not self.agent._native_active():
@@ -1273,8 +1275,7 @@ class AgentRunLoop:
                         join_prompts(
                             [
                                 self.agent.session.addon_prompt,
-                                self.agent.get_tool_usage_prompt(),
-                                "请使用工具来推进当前任务。",
+                                "工具名、参数与调用格式见系统提示词中的 <actions> 清单。请使用工具来推进当前任务。",
                             ]
                         )
                     )
