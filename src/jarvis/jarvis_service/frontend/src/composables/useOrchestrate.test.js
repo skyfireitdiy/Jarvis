@@ -34,6 +34,9 @@ function makeHarness(overrides = {}) {
   const defaultProxyNode = ref('')
   const modelGroups = ref([])
   const fetchModelGroups = vi.fn()
+  const availableToolOptions = ref([])
+  const availableRuleOptions = ref([])
+  const fetchAgentOptions = vi.fn()
   const api = useOrchestrate({
     agentList,
     availableNodeOptions,
@@ -59,6 +62,9 @@ function makeHarness(overrides = {}) {
     defaultProxyNode,
     modelGroups,
     fetchModelGroups,
+    availableToolOptions,
+    availableRuleOptions,
+    fetchAgentOptions,
     ...overrides,
   })
   return {
@@ -87,6 +93,9 @@ function makeHarness(overrides = {}) {
     defaultProxyNode,
     modelGroups,
     fetchModelGroups,
+    availableToolOptions,
+    availableRuleOptions,
+    fetchAgentOptions,
   }
 }
 describe('useOrchestrate', () => {
@@ -157,6 +166,11 @@ describe('useOrchestrate', () => {
       proxyNode: 'p1',
       accessAclRead: ['u1'],
       accessAclInteract: ['u2'],
+      systemPrompt: '',
+      toolAllow: '',
+      toolDeny: '',
+      ruleAllow: '',
+      ruleDeny: '',
     })
     // 空 raw 时用 fallbackNodeId
     const empty = api.buildOrchestrateAgentForm({}, 'fb-node')
@@ -188,6 +202,136 @@ describe('useOrchestrate', () => {
     defaultProxyNode.value = 'worker-1' // 不在可选列表中
     const form = api.buildOrchestrateAgentForm({}, 'master')
     expect(form.proxyNode).toBe('')
+  })
+  it('buildOrchestrateAgentForm：高级选项字段映射（兼容数组与字符串）', () => {
+    const { api } = makeHarness()
+    const form = api.buildOrchestrateAgentForm({
+      system_prompt: 'you are a bot',
+      tool_allow: ['a', 'b'],
+      tool_deny: 'c, d',
+      rule_allow: [],
+      rule_deny: 'r1',
+    }, 'master')
+    expect(form.systemPrompt).toBe('you are a bot')
+    expect(form.toolAllow).toBe('a,b')
+    expect(form.toolDeny).toBe('c, d')
+    expect(form.ruleAllow).toBe('')
+    expect(form.ruleDeny).toBe('r1')
+  })
+  it('createAllOrchestrateAgents：高级选项 5 字段透传给 createAgentWithOptions', async () => {
+    const { api, createAgentWithOptions } = makeHarness()
+    api.orchestrateAgents.value = [
+      {
+        name: 'a1', workingDir: '/w1', task: '', noInteractionMode: false, llmGroup: 'default',
+        quickMode: false, restoreSession: false, nodeId: 'master', proxyNode: '',
+        accessAclRead: [], accessAclInteract: [], toolGroup: 'default', additionalArgs: '',
+        systemPrompt: 'sys', toolAllow: 't1,t2', toolDeny: 't3', ruleAllow: 'r1', ruleDeny: 'r2',
+      },
+    ]
+    createAgentWithOptions.mockResolvedValue({ ok: true, agent: { agent_id: 'ag1' } })
+    await api.createAllOrchestrateAgents()
+    expect(createAgentWithOptions).toHaveBeenCalledTimes(1)
+    const opts = createAgentWithOptions.mock.calls[0][0]
+    expect(opts.systemPrompt).toBe('sys')
+    expect(opts.toolAllow).toBe('t1,t2')
+    expect(opts.toolDeny).toBe('t3')
+    expect(opts.ruleAllow).toBe('r1')
+    expect(opts.ruleDeny).toBe('r2')
+  })
+  it('createAllOrchestrateAgents：高级选项缺省时传空字符串', async () => {
+    const { api, createAgentWithOptions } = makeHarness()
+    api.orchestrateAgents.value = [
+      {
+        name: 'a1', workingDir: '/w1', task: '', noInteractionMode: false, llmGroup: 'default',
+        quickMode: false, restoreSession: false, nodeId: 'master', proxyNode: '',
+        accessAclRead: [], accessAclInteract: [], toolGroup: 'default', additionalArgs: '',
+      },
+    ]
+    createAgentWithOptions.mockResolvedValue({ ok: true, agent: { agent_id: 'ag1' } })
+    await api.createAllOrchestrateAgents()
+    const opts = createAgentWithOptions.mock.calls[0][0]
+    expect(opts.systemPrompt).toBe('')
+    expect(opts.toolAllow).toBe('')
+    expect(opts.toolDeny).toBe('')
+    expect(opts.ruleAllow).toBe('')
+    expect(opts.ruleDeny).toBe('')
+  })
+  it('openOrchestrateModal / onOrchestrateNodeChange：拉取工具/规则候选列表', async () => {
+    const { api, fetchAgentOptions } = makeHarness()
+    await api.openOrchestrateModal()
+    expect(fetchAgentOptions).toHaveBeenCalledWith(api.orchestrateNodeId.value)
+    fetchAgentOptions.mockClear()
+    await api.onOrchestrateNodeChange()
+    expect(fetchAgentOptions).toHaveBeenCalledWith(api.orchestrateNodeId.value)
+  })
+  it('parseOrchestrateFilterValue：去空白、去重、忽略空项', () => {
+    const { api } = makeHarness()
+    expect(api.parseOrchestrateFilterValue('a, b ,a,, c')).toEqual(['a', 'b', 'c'])
+    expect(api.parseOrchestrateFilterValue('')).toEqual([])
+    expect(api.parseOrchestrateFilterValue(null)).toEqual([])
+  })
+  it('orchestrateFilterCandidates：按字段取候选、带勾选状态、关键词过滤、已选不在候选仍展示', () => {
+    const { api, availableToolOptions, availableRuleOptions } = makeHarness()
+    availableToolOptions.value = ['read_file', 'write_file', 'grep']
+    availableRuleOptions.value = ['r1', 'r2']
+    api.orchestrateAgents.value = [
+      { name: 'a1', toolAllow: 'grep,legacy_tool', ruleAllow: 'r2' },
+    ]
+    api.orchestrateActiveIndex.value = 0
+    const tools = api.orchestrateFilterCandidates('toolAllow')
+    expect(tools).toEqual([
+      { name: 'read_file', checked: false },
+      { name: 'write_file', checked: false },
+      { name: 'grep', checked: true },
+      { name: 'legacy_tool', checked: true },
+    ])
+    const rules = api.orchestrateFilterCandidates('ruleAllow')
+    expect(rules).toEqual([
+      { name: 'r1', checked: false },
+      { name: 'r2', checked: true },
+    ])
+    // 关键词过滤：子串、不区分大小写
+    api.orchestrateFilterKeywords.value.toolAllow = 'FILE'
+    expect(api.orchestrateFilterCandidates('toolAllow')).toEqual([
+      { name: 'read_file', checked: false },
+      { name: 'write_file', checked: false },
+    ])
+    // 无候选且无已选 → 空数组（模板据此显示空态提示）
+    api.orchestrateFilterKeywords.value.ruleDeny = ''
+    expect(api.orchestrateFilterCandidates('ruleDeny')).toEqual([
+      { name: 'r1', checked: false },
+      { name: 'r2', checked: false },
+    ])
+  })
+  it('orchestrateFilterCandidates：无候选列表时返回空数组', () => {
+    const { api } = makeHarness()
+    api.orchestrateAgents.value = [{ name: 'a1' }]
+    api.orchestrateActiveIndex.value = 0
+    expect(api.orchestrateFilterCandidates('toolAllow')).toEqual([])
+  })
+  it('toggleOrchestrateFilterValue：勾选/取消写回当前标签页的逗号分隔字符串', () => {
+    const { api } = makeHarness()
+    api.orchestrateAgents.value = [
+      { name: 'a1', toolAllow: 'a' },
+      { name: 'a2', toolAllow: '' },
+    ]
+    api.orchestrateActiveIndex.value = 0
+    api.toggleOrchestrateFilterValue('toolAllow', 'b', true)
+    expect(api.orchestrateAgents.value[0].toolAllow).toBe('a,b')
+    // 重复勾选不重复追加
+    api.toggleOrchestrateFilterValue('toolAllow', 'a', true)
+    expect(api.orchestrateAgents.value[0].toolAllow).toBe('a,b')
+    // 取消勾选
+    api.toggleOrchestrateFilterValue('toolAllow', 'a', false)
+    expect(api.orchestrateAgents.value[0].toolAllow).toBe('b')
+    // 只影响当前激活标签页
+    expect(api.orchestrateAgents.value[1].toolAllow).toBe('')
+  })
+  it('toggleOrchestrateFilterValue：无激活标签页时不报错', () => {
+    const { api } = makeHarness()
+    api.orchestrateAgents.value = []
+    api.orchestrateActiveIndex.value = 0
+    expect(() => api.toggleOrchestrateFilterValue('toolAllow', 'a', true)).not.toThrow()
   })
   it('openOrchestrateModal：打开弹窗、初始化状态、加载模板与最近历史', async () => {
     const { api, fetchNodeStatus, getDefaultCreateAgentNodeId, loadOrchestratePluginTemplates, fetchModelGroups } = makeHarness()

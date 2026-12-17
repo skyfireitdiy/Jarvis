@@ -45,6 +45,10 @@ export function useOrchestrate({
   // 模型组列表与刷新（来自 useAgents，供模型组下拉框使用）
   modelGroups,
   fetchModelGroups,
+  // 高级选项候选列表（来自 useAgents，供工具/规则白黑名单「快速过滤 + 勾选」）
+  availableToolOptions,
+  availableRuleOptions,
+  fetchAgentOptions,
 }) {
   const showOrchestrateModal = ref(false)          // 编排弹窗
   const orchestrateNodeId = ref('master')          // 编排文件所在节点（也是创建 Agent 的默认节点）
@@ -76,6 +80,69 @@ export function useOrchestrate({
   const orchestrateSelectedIndex = ref(-1)         // 浏览面板键盘导航选中项索引（-1 未选中）
   // 编排文件允许的扩展名（仅展示这些文件供选择）：.yaml/.yml=组织编排，.flow=流程编排
   const ORCHESTRATE_FILE_EXTENSIONS = ['.yaml', '.yml', '.flow']
+  // ---- 高级选项：工具/规则白黑名单的「快速过滤 + 勾选」（与 CreateAgentModal 一致）----
+  // 四个字段共用一套逻辑：勾选结果仍以逗号分隔字符串写回表单（与后端契约一致）。
+  // 工具/规则白黑名单四个字段的元数据（与 CreateAgentModal 一致；App.vue 模板据此渲染）
+  const orchestrateFilterFields = [
+    { prop: 'toolAllow', label: '工具白名单（勾选即只保留；不勾选则全部可用）', placeholder: '快速过滤工具...', emptyHint: '无可用工具', noMatchHint: '无匹配工具' },
+    { prop: 'toolDeny', label: '工具黑名单（勾选即从结果中剔除）', placeholder: '快速过滤工具...', emptyHint: '无可用工具', noMatchHint: '无匹配工具' },
+    { prop: 'ruleAllow', label: '规则白名单（勾选即只加载；不勾选则按默认）', placeholder: '快速过滤规则...', emptyHint: '无可用规则', noMatchHint: '无匹配规则' },
+    { prop: 'ruleDeny', label: '规则黑名单（勾选即从结果中剔除）', placeholder: '快速过滤规则...', emptyHint: '无可用规则', noMatchHint: '无匹配规则' },
+  ]
+  // 每个字段的快速过滤关键词（弹窗内共享，切换标签页时保留）
+  const orchestrateFilterKeywords = ref({ toolAllow: '', toolDeny: '', ruleAllow: '', ruleDeny: '' })
+  // 把表单上的逗号分隔字符串解析为已选名称数组（去重、去空白）
+  function parseOrchestrateFilterValue(value) {
+    const seen = new Set()
+    const result = []
+    for (const part of String(value || '').split(',')) {
+      const name = part.trim()
+      if (name && !seen.has(name)) {
+        seen.add(name)
+        result.push(name)
+      }
+    }
+    return result
+  }
+  // 当前激活标签页的表单（无则返回 null）
+  function activeOrchestrateAgent() {
+    return orchestrateAgents.value[orchestrateActiveIndex.value] || null
+  }
+  // 候选视图：候选列表按关键词过滤（名称子串、不区分大小写），并带上勾选状态；
+  // 已选但不在候选列表中的值（如编排文件预填/候选未加载）也一并展示，便于取消勾选。
+  function orchestrateFilterCandidates(prop) {
+    const form = activeOrchestrateAgent()
+    const options = prop.startsWith('rule') ? availableRuleOptions.value : availableToolOptions.value
+    const picked = parseOrchestrateFilterValue(form ? form[prop] : '')
+    const pickedSet = new Set(picked)
+    const kw = String(orchestrateFilterKeywords.value[prop] || '').trim().toLowerCase()
+    const names = []
+    const seen = new Set()
+    for (const name of options || []) {
+      if (typeof name !== 'string' || !name || seen.has(name)) continue
+      seen.add(name)
+      names.push(name)
+    }
+    for (const name of picked) {
+      if (!seen.has(name)) {
+        seen.add(name)
+        names.push(name)
+      }
+    }
+    return names
+      .filter(name => !kw || name.toLowerCase().includes(kw))
+      .map(name => ({ name, checked: pickedSet.has(name) }))
+  }
+  // 勾选/取消勾选：写回当前标签页表单的逗号分隔字符串（保持已选顺序，新勾选的追加到末尾）
+  function toggleOrchestrateFilterValue(prop, name, checked) {
+    const form = activeOrchestrateAgent()
+    if (!form) return
+    const picked = parseOrchestrateFilterValue(form[prop])
+    const idx = picked.indexOf(name)
+    if (checked && idx === -1) picked.push(name)
+    if (!checked && idx > -1) picked.splice(idx, 1)
+    form[prop] = picked.join(',')
+  }
 
   // 把编排文件里的单个 agent 配置映射为可编辑表单对象（字段缺失时按后端默认值兜底）
   function buildOrchestrateAgentForm(raw = {}, fallbackNodeId = 'master') {
@@ -100,7 +167,19 @@ export function useOrchestrate({
       proxyNode,
       accessAclRead: Array.isArray(acl.read) ? acl.read.map(String) : [],
       accessAclInteract: Array.isArray(acl.interact) ? acl.interact.map(String) : [],
+      // 高级选项（可选）：显式覆盖角色档案/默认配置，空值不传
+      systemPrompt: String(raw.system_prompt || ''),
+      toolAllow: normalizeFilterValue(raw.tool_allow),
+      toolDeny: normalizeFilterValue(raw.tool_deny),
+      ruleAllow: normalizeFilterValue(raw.rule_allow),
+      ruleDeny: normalizeFilterValue(raw.rule_deny),
     }
+  }
+
+  // 工具/规则白黑名单字段归一化为逗号分隔字符串（兼容编排文件写数组或字符串）
+  function normalizeFilterValue(value) {
+    if (Array.isArray(value)) return value.map(String).filter(Boolean).join(',')
+    return String(value || '')
   }
 
   // 打开编排弹窗：加载节点选项并初始化默认节点
@@ -122,6 +201,8 @@ export function useOrchestrate({
       : (getDefaultCreateAgentNodeId() || 'master')
     // 拉取当前节点上的模型组列表（供模型组下拉框使用）
     fetchModelGroups(orchestrateNodeId.value)
+    // 拉取当前节点上的工具/规则候选列表（供高级选项「快速过滤 + 勾选」使用）
+    fetchAgentOptions(orchestrateNodeId.value)
     // 拉取当前节点上插件声明的编排模板，供用户直接选择
     loadOrchestratePluginTemplates()
     // 加载最近使用过的编排文件历史
@@ -339,6 +420,12 @@ export function useOrchestrate({
           accessAclInteract: form.accessAclInteract,
           toolGroup: form.toolGroup,
           additionalArgs: form.additionalArgs,
+          // 高级选项（可选）：系统提示词与工具/规则白黑名单，空值由 createAgentWithOptions 忽略
+          systemPrompt: form.systemPrompt || '',
+          toolAllow: form.toolAllow || '',
+          toolDeny: form.toolDeny || '',
+          ruleAllow: form.ruleAllow || '',
+          ruleDeny: form.ruleDeny || '',
         })
         orchestrateResults.value.push({
           name: form.name || form.workingDir || '未命名',
@@ -712,6 +799,8 @@ export function useOrchestrate({
     orchestrateSelectedIndex.value = -1
     // 节点切换后重新拉取该节点上的模型组列表（供模型组下拉框使用）
     fetchModelGroups(orchestrateNodeId.value)
+    // 节点切换后重新拉取该节点上的工具/规则候选列表（供高级选项使用）
+    fetchAgentOptions(orchestrateNodeId.value)
     // 节点切换后重新拉取该节点上的插件编排模板
     loadOrchestratePluginTemplates()
     if (orchestrateShowBrowser.value) {
@@ -750,8 +839,13 @@ export function useOrchestrate({
     orchestrateNavItems,
     orchestrateHighlightedDir,
     orchestrateHighlightedFile,
+    orchestrateFilterFields,
+    orchestrateFilterKeywords,
     // 函数
     buildOrchestrateAgentForm,
+    parseOrchestrateFilterValue,
+    orchestrateFilterCandidates,
+    toggleOrchestrateFilterValue,
     openOrchestrateModal,
     closeOrchestrateModal,
     loadOrchestrateRecentFiles,

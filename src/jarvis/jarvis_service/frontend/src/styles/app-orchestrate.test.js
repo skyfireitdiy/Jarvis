@@ -28,4 +28,10 @@ describe('app-orchestrate.css 布局约束', () => {
   it('来源行允许换行，窄视口下不溢出弹窗', () => {
     expect(ruleBody('.orchestrate-source-row {')).toMatch(/flex-wrap:\s*wrap/)
   })
+  it('高级选项折叠区：复选网格自适应列数并限高滚动，名称省略不撑开', () => {
+    expect(ruleBody('.orchestrate-advanced .advanced-check-grid {')).toMatch(/grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(140px,\s*1fr\)\)/)
+    expect(ruleBody('.orchestrate-advanced .advanced-check-grid {')).toMatch(/max-height:\s*160px/)
+    expect(ruleBody('.orchestrate-advanced .advanced-check-grid {')).toMatch(/overflow-y:\s*auto/)
+    expect(ruleBody('.orchestrate-advanced .advanced-check span {')).toMatch(/text-overflow:\s*ellipsis/)
+  })
 })

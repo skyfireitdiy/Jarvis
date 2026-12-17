@@ -1618,6 +1618,43 @@
               <label class="orchestrate-check"><input v-model="orchestrateAgents[orchestrateActiveIndex].restoreSession" type="checkbox"> 恢复会话</label>
               <label class="orchestrate-check"><input v-model="orchestrateAgents[orchestrateActiveIndex].noInteractionMode" type="checkbox"> 无交互模式</label>
             </div>
+            <!-- 高级选项（可选，默认折叠）：显式覆盖角色档案/默认配置，与「新建 Agent」弹窗一致 -->
+            <details class="orchestrate-field orchestrate-field-wide orchestrate-advanced">
+              <summary>高级选项（可选）</summary>
+              <div class="advanced-section">
+                <div class="advanced-field">
+                  <label class="advanced-label">系统提示词（覆盖默认/角色）</label>
+                  <textarea
+                    v-model="orchestrateAgents[orchestrateActiveIndex].systemPrompt"
+                    class="orchestrate-textarea advanced-textarea"
+                    rows="4"
+                    placeholder="留空则使用默认或角色档案的提示词"></textarea>
+                </div>
+                <div class="advanced-field" v-for="f in orchestrateFilterFields" :key="f.prop">
+                  <label class="advanced-label">{{ f.label }}</label>
+                  <input
+                    v-model="orchestrateFilterKeywords[f.prop]"
+                    type="text"
+                    class="orchestrate-input advanced-quick-filter"
+                    :placeholder="f.placeholder"
+                    autocomplete="off" />
+                  <div class="advanced-check-grid">
+                    <label
+                      v-for="c in orchestrateFilterCandidates(f.prop)"
+                      :key="f.prop + '-' + c.name"
+                      class="advanced-check">
+                      <input
+                        type="checkbox"
+                        :checked="c.checked"
+                        @change="toggleOrchestrateFilterValue(f.prop, c.name, $event.target.checked)" />
+                      <span>{{ c.name }}</span>
+                    </label>
+                    <span v-if="(f.prop.startsWith('rule') ? availableRuleOptions : availableToolOptions).length === 0" class="advanced-hint">{{ f.emptyHint }}</span>
+                    <span v-else-if="orchestrateFilterCandidates(f.prop).length === 0" class="advanced-hint">{{ f.noMatchHint }}</span>
+                  </div>
+                </div>
+              </div>
+            </details>
           </div>
           <div v-else class="orchestrate-empty">选择编排文件并解析，或点击 ＋ 新增 Agent</div>
 
@@ -8431,6 +8468,7 @@ const {
   openCreateAgentModal,
   onLobbyCreateAgentOnNode,
   fetchModelGroups,
+  fetchAgentOptions,
   fetchUserAccessibleNodes,
   fetchUserPermissions,
   matchPermissionPattern,
@@ -8744,8 +8782,13 @@ const {
   orchestrateNavItems,
   orchestrateHighlightedDir,
   orchestrateHighlightedFile,
+  orchestrateFilterFields,
+  orchestrateFilterKeywords,
   ORCHESTRATE_FILE_EXTENSIONS,
   buildOrchestrateAgentForm,
+  parseOrchestrateFilterValue,
+  orchestrateFilterCandidates,
+  toggleOrchestrateFilterValue,
   openOrchestrateModal,
   closeOrchestrateModal,
   loadOrchestrateRecentFiles,
@@ -8801,6 +8844,9 @@ const {
   defaultProxyNode,
   modelGroups,
   fetchModelGroups,
+  availableToolOptions,
+  availableRuleOptions,
+  fetchAgentOptions,
 })
 // 切换当前工作的 Agent
 
