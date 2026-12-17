@@ -1382,12 +1382,12 @@ class PrettyOutput:
             first_tok_time: float = 0.0,
         ) -> None:
             current_time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            threshold = get_conversation_turn_threshold()
             try:
                 usage_percent, percent_color, progress_bar = _get_token_usage_info(
                     response
                 )
                 max_tokens = get_platform_max_input_token_count()
+                threshold = get_conversation_turn_threshold(max_tokens)
                 total_tokens = get_used_token_count() + get_context_token_count(
                     response
                 )
@@ -1424,6 +1424,12 @@ class PrettyOutput:
                     else:
                         pnl.subtitle = f"[yellow]{current_time_str} | ({get_conversation_turn()}/{threshold}) | 正在回答... (按 Ctrl+C 中断)[/yellow]"
             except Exception:
+                try:
+                    threshold = get_conversation_turn_threshold(
+                        get_platform_max_input_token_count()
+                    )
+                except Exception:
+                    threshold = get_conversation_turn_threshold()
                 if is_completed:
                     pnl.subtitle = f"[bold green]✓ {current_time_str} | ({get_conversation_turn()}/{threshold}) | 对话完成耗时: {duration:.2f}秒[/bold green]"
                 else:

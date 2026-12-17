@@ -322,7 +322,8 @@ class BasePlatform(ABC):
             usage_percent, percent_color, progress_bar = self._get_token_usage_info(
                 response + tool_calls_text
             )
-            threshold = get_conversation_turn_threshold()
+            max_tokens = self._get_platform_max_input_token_count()
+            threshold = get_conversation_turn_threshold(max_tokens)
             # 计算当前使用的token数和总token数（含工具调用部分）
             used_tokens = (
                 self.get_used_token_count()
@@ -330,14 +331,18 @@ class BasePlatform(ABC):
                 + get_context_token_count(reasoning_content)
                 + get_context_token_count(tool_calls_text)
             )
-            max_tokens = self._get_platform_max_input_token_count()
             PrettyOutput.auto_print(
                 f"✅ {self.name()}模型响应完成: {duration:.2f}秒 | 轮次: {self.get_conversation_turn()}/{threshold} | "
                 f"首token: {first_token_time:.2f}秒 | 速度: {tokens_per_second:.1f} tokens/s | "
                 f"Token: {used_tokens}/{max_tokens} ({usage_percent:.1f}%)"
             )
         except Exception:
-            threshold = get_conversation_turn_threshold()
+            try:
+                threshold = get_conversation_turn_threshold(
+                    self._get_platform_max_input_token_count()
+                )
+            except Exception:
+                threshold = get_conversation_turn_threshold()
             PrettyOutput.auto_print(
                 f"✅ {self.name()}模型响应完成: {duration:.2f}秒 | 轮次: {self.get_conversation_turn()}/{threshold} | "
                 f"首token: {first_token_time:.2f}秒 | 速度: {tokens_per_second:.1f} tokens/s"
@@ -512,10 +517,6 @@ class BasePlatform(ABC):
                     )
                 )
 
-            # 计算响应时间并打印总结（与原生工具路径共用 _print_response_stats）
-            self._print_response_stats(
-                response, reasoning_content, first_token_time, start_time
-            )
         else:
             response, reasoning_content = self._chat_with_suppressed_output(
                 message, max_output, raise_on_error=True

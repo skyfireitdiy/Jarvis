@@ -640,15 +640,6 @@ class ClaudeModel(BasePlatform):
                 if tool_calls:
                     assistant_msg["tool_calls"] = tool_calls
                 self.messages.append(assistant_msg)
-                # 与文本协议 _chat 对齐：打印模型响应统计信息（含工具调用 token）
-                if not self.suppress_output:
-                    self._print_response_stats(
-                        content or "",
-                        _reasoning or "",
-                        _ft,
-                        start_time,
-                        tool_calls=tool_calls or None,
-                    )
                 # 原生请求成功返回，说明该端点确实支持 tools：记录该模型支持原生，
                 # 之后即使遇到临时错误也不再降级为纯文本协议。
                 self.mark_native_supported()

@@ -24,7 +24,7 @@
 
 ### 3. **对话轮次阈值**
 - **实现位置**: `AgentRunLoop.run()`
-- **配置**: `conversation_turn_threshold`
+- **阈值**: 按上下文大小动态计算，`max_input_tokens / 1000`（如 200000 token → 200 轮）
 - **优点**: 防止对话过长，定期清理
 
 ### 4. **Git Diff截断**

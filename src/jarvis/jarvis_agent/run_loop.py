@@ -461,7 +461,10 @@ class AgentRunLoop:
             )
 
             # 条件2：对话轮次超过阈值（检查当前轮次+1，因为本次调用会增加一轮）
-            conversation_turn_threshold = get_conversation_turn_threshold()
+            # 阈值按当前模型上下文大小动态计算：max_input_tokens / 1000
+            conversation_turn_threshold = get_conversation_turn_threshold(
+                max_input_tokens
+            )
             turn_limit_triggered = (conversation_turn + 1) > conversation_turn_threshold
 
             # 预压缩触发条件：剩余token低于25%（即已使用超过75%）

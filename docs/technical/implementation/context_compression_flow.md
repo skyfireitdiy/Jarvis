@@ -261,7 +261,7 @@ def _summarize_and_clear_history():
 - `sliding_window_size`: 滑动窗口大小（默认9条：用户/工具消息4条+助手消息5条，奇数以避免连续的同role消息）
 - `importance_score_threshold`: 重要性评分阈值（默认3.0）
 - `incremental_summary_chunk_size`: 增量摘要chunk大小（默认20轮）
-- `conversation_turn_threshold`: 对话轮次阈值（默认200轮）
+- `conversation_turn_threshold`: 对话轮次阈值，按上下文大小动态计算：`max_input_tokens / 1000`（如 200000 token → 200 轮）
 
 ### 内置配置
 

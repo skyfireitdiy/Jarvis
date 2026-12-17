@@ -2647,14 +2647,26 @@ def is_enable_autonomous() -> bool:
     return GLOBAL_CONFIG_DATA.get("enable_autonomous", False) is True
 
 
-def get_conversation_turn_threshold() -> int:
+def get_conversation_turn_threshold(max_input_tokens: Optional[int] = None) -> int:
     """
     获取对话轮次阈值，用于触发总结。
 
+    阈值根据上下文大小动态计算：max_input_tokens / 1000。
+    例如 200000 token 的上下文窗口对应 200 轮。
+
+    参数:
+        max_input_tokens: 上下文窗口大小（token 数）。未传入时取当前默认模型配置。
+
     返回:
-        int: 对话轮次阈值（200轮）
+        int: 对话轮次阈值（至少为 1）
     """
-    return 200
+    if max_input_tokens is None:
+        max_input_tokens = get_max_input_token_count()
+    try:
+        threshold = int(max_input_tokens) // 1000
+    except (TypeError, ValueError):
+        threshold = 0
+    return max(1, threshold)
 
 
 def get_sliding_window_size() -> int:
