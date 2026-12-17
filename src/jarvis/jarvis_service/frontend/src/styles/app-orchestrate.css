@@ -54,6 +54,7 @@
 .orchestrate-source-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 /* 编排文件浏览面板：内嵌 DirectoryDialog，固定高度以承载滚动列表 */
@@ -251,13 +252,14 @@
 .orchestrate-tab-add:hover { color: #e6edf3; border-color: #8ba3b8; }
 .orchestrate-form {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
 }
 .orchestrate-field {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
 }
 .orchestrate-field-wide {
   grid-column: 1 / -1;
@@ -268,6 +270,7 @@
 .orchestrate-dir-row {
   display: flex;
   gap: 8px;
+  min-width: 0;
 }
 .orchestrate-checks {
   flex-direction: row;
@@ -331,7 +334,6 @@
   border-top: 1px solid #30363d;
 }
 @media (max-width: 640px) {
-  .orchestrate-form { grid-template-columns: 1fr; }
-  .orchestrate-source-row { flex-wrap: wrap; }
+  .orchestrate-form { grid-template-columns: minmax(0, 1fr); }
 }
 /* ========== 编排弹窗样式结束 ========== */
