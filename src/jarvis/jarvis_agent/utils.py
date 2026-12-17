@@ -112,7 +112,7 @@ def build_fix_prompt(content: str, error_msg: str, tool_usage: str) -> str:
 
 请修正上述工具调用内容，确保：
 一、输出纯 JSON 对象，包含 name 与 arguments 字段
-二、JSON 格式正确，包含 name、arguments、want 三个字段
+二、JSON 格式正确，包含 name、arguments 两个字段
 三、若使用多行字符串，直接换行即可
 
 直接返回修正后的完整工具调用内容，不要添加其他文字。"""

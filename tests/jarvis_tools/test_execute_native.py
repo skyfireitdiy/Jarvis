@@ -59,7 +59,7 @@ def test_execute_native_strips_and_executes_want(monkeypatch):
         "read_code", {"path": "a.py", "want": "看看文件内容"}, agent
     )
     assert "ok" in out
-    # want 只用于提示，不应下发给工具
+    # 兼容旧模型：want 应被静默剥离，不下发给工具
     assert captured["args"] == {"path": "a.py"}
 
 

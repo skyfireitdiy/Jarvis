@@ -67,7 +67,6 @@ tool_call_help = """
 **工具调用格式（Json）**
 ```json
 {
-  "want": "想要从执行结果中获取到的信息",
   "name": "工具名称",
   "arguments": {
     "param1": "值1",
@@ -299,7 +298,7 @@ class ToolRegistry(OutputHandlerProtocol):
                                     return True
 
         # 条件5：扁平格式工具调用——JSON中没有name字段，但顶层key与已注册工具的参数名匹配
-        # 例如：{"files": [...]} 匹配 read_code，{"interpreter": "bash", "content": "..."} 匹配 execute_script
+        # 例如：{"files": [...]} 匹配 read_code，{"content": "..."} 匹配 execute_script
         if self.tools:
             for i, ch in enumerate(response):
                 if ch == "{":
@@ -2141,10 +2140,8 @@ class ToolRegistry(OutputHandlerProtocol):
             # 命中定时参数则创建定时任务而非立即执行
             if isinstance(arguments, dict):
                 effective_args = dict(arguments)
-                # 若模型在实参里带上 want（文本协议的意图说明），打印出来并从执行参数中剥离
-                want_text = effective_args.pop("want", None)
-                if want_text:
-                    PrettyOutput.auto_print(f"💡 {str(want_text)[:500]}")
+                # 兼容旧模型在实参里带上 want 的情况，静默剥离，不下发给工具
+                effective_args.pop("want", None)
                 timer_params: Dict[str, Any] = {}
                 if "after" in effective_args:
                     timer_params["time_type"] = "relative"
@@ -2505,7 +2502,6 @@ class ToolRegistry(OutputHandlerProtocol):
         try:
             name = tool_call["name"]  # 确保name是str类型
             args = tool_call["arguments"]  # 原始参数（来自外部协议）
-            want = tool_call.get("want", "")
 
             from jarvis.jarvis_agent import Agent
 
@@ -2619,10 +2615,6 @@ class ToolRegistry(OutputHandlerProtocol):
                         for part in summary_parts
                     ]
                     param_summary = " | ".join(cleaned_parts)
-
-            # 如果有want字段，先打印出Agent的意图
-            if want:
-                PrettyOutput.auto_print(f"💡 {want}")
 
             # 合并为一行输出：执行工具调用和参数摘要
             if param_summary:

@@ -106,7 +106,6 @@ def get_task_analysis_prompt(
 2. 创建工具（若需要新建工具）:
 ```json
 {
-  "want": "创建新工具以解决XXX问题",
   "name": "meta_agent",
   "arguments": {
     "tool_name": "工具名",

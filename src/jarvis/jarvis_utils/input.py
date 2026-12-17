@@ -116,33 +116,6 @@ def _gen_shell_cmd_for_terminal() -> str:
     return "env terminal=1 bash"
 
 
-def _detect_shell_interpreter(script: str) -> str:
-    """根据终端命令内容检测合适的解释器。
-
-    参数:
-        script: 终端命令内容
-
-    返回:
-        解释器名称：'bash'、'powershell'、'cmd' 等
-    """
-    lines = script.strip().splitlines()
-    if not lines:
-        return "bash"
-    first_line = lines[0].strip()
-    if _os.name == "nt":
-        if first_line.startswith("powershell ") or first_line.startswith("pwsh "):
-            return "powershell"
-        if first_line.startswith("cmd "):
-            return "cmd"
-    else:
-        if first_line.startswith("env "):
-            parts = first_line.split()
-            for part in parts:
-                if part in ("bash", "zsh", "fish", "sh"):
-                    return "bash"
-    return "bash"
-
-
 def execute_shell_in_terminal(agent: Any) -> None:
     """为用户打开一个交互式 Shell 终端。
 
@@ -160,9 +133,7 @@ def execute_shell_in_terminal(agent: Any) -> None:
         ToolRegistry().handle_tool_calls(
             {
                 "name": "execute_script",
-                "want": "用户在交互式终端中执行命令",
                 "arguments": {
-                    "interpreter": _detect_shell_interpreter(script),
                     "content": script,
                     "execution_mode": "interactive",
                 },

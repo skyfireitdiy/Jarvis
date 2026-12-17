@@ -2053,7 +2053,6 @@ def builtin_input_handler(user_input: str, agent_: Any) -> Tuple[str, bool]:
                 from jarvis.jarvis_tools.execute_script import ScriptTool
 
                 if sys.platform == "win32":
-                    interpreter = "powershell"
                     content = (
                         "$remotes = git remote; "
                         "if (-not $remotes) { Write-Output 'NO_REMOTE'; exit 0 }; "
@@ -2072,7 +2071,6 @@ def builtin_input_handler(user_input: str, agent_: Any) -> Tuple[str, bool]:
                         "else { Write-Output 'ALL_PUSH_OK' }"
                     )
                 else:
-                    interpreter = "bash"
                     content = (
                         "remotes=$(git remote); "
                         "if [ -z \"$remotes\" ]; then echo 'NO_REMOTE'; exit 0; fi; "
@@ -2093,7 +2091,6 @@ def builtin_input_handler(user_input: str, agent_: Any) -> Tuple[str, bool]:
                 script_tool = ScriptTool()
                 result = script_tool.execute(
                     {
-                        "interpreter": interpreter,
                         "content": content,
                         "execution_mode": "interactive",
                     }

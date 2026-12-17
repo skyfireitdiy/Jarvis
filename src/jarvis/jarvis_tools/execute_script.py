@@ -3,6 +3,7 @@ import base64
 import os
 import re
 import select
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -145,14 +146,10 @@ class ScriptTool:
     """
 
     name = "execute_script"
-    description = "在指定的解释器/终端执行脚本并返回结果。默认解释器：Unix 用 bash，Windows 用 powershell。输出可能很长，请主动用 grep/Select-String 过滤、head/tail 限行，避免一次打爆上下文。\n\n常用写法（Unix）：\n• 查错：content='grep -i \"error\" app.log'\n• 只看前 N 行：content='head -n 30 large_file.txt'\n• 跑 Python：interpreter='python', content='print(1+1)'\n\nWindows 查错：interpreter='powershell', content='Select-String -Pattern \"error\" app.log'"
+    description = "在默认终端执行脚本并返回结果。默认解释器：Unix 用 bash（没有则用 sh），Windows 用 powershell。输出可能很长，请主动用 grep/Select-String 过滤、head/tail 限行，避免一次打爆上下文。\n\n常用写法（Unix）：\n• 查错：content='grep -i \"error\" app.log'\n• 只看前 N 行：content='head -n 30 large_file.txt'\n• 跑 Python：content='python -c \"print(1+1)\"'\n\nWindows 查错：content='Select-String -Pattern \"error\" app.log'"
     parameters = {
         "type": "object",
         "properties": {
-            "interpreter": {
-                "type": "string",
-                "description": "脚本解释器。Windows 荐 powershell 或 python；Unix 荐 bash 或 python3。",
-            },
             "content": {
                 "type": "string",
                 "description": "要执行的脚本内容。注意控制输出量：多用 grep/head/tail 或命令管道限行，避免长输出打爆上下文。",
@@ -205,6 +202,13 @@ class ScriptTool:
     def _is_macos() -> bool:
         """检测是否为 macOS 系统（macOS 的 script 命令语法与 Linux 不同）"""
         return sys.platform == "darwin"
+
+    @classmethod
+    def _default_interpreter(cls) -> str:
+        """默认解释器：Windows 用 powershell，Unix 优先 bash，没有 bash 则用 sh。"""
+        if cls._is_windows():
+            return "powershell"
+        return "bash" if shutil.which("bash") else "sh"
 
     # 执行脚本时强制覆盖的分页器相关环境变量（所有模式统一注入）。
     # 子进程运行在 PTY 中，git/man 等会因检测到 TTY 而拉起分页器并等待按键，
@@ -1313,11 +1317,7 @@ class ScriptTool:
                     "stderr": "缺少或为空：content（脚本内容）",
                 }
 
-            # Get interpreter: Windows 默认 powershell，Unix 默认 bash
-            interpreter = (
-                args.get("interpreter")
-                or ("powershell" if self._is_windows() else "bash")
-            )
+            interpreter = self._default_interpreter()
             execution_mode = str(args.get("execution_mode", "auto"))
             session_id = args.get("session_id")
             stream_publisher = args.get("stream_publisher")
