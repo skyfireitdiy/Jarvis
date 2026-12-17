@@ -337,9 +337,6 @@ const SIDEBAR_CSS = `
 .role-studio-tab .rs-stage-advanced[open] > .rs-stage-advanced-title {
   margin-bottom: 6px;
 }
-.role-studio-tab .rs-form-readonly {
-  padding: 2px 0;
-}
 .role-studio-tab .rs-stage-form .rs-form-row {
   flex-direction: row;
   flex-wrap: wrap;
@@ -1170,9 +1167,23 @@ export default {
     function onHostDagNodeAdd(ev) {
       const id = ev && ev.id ? String(ev.id) : "";
       if (!id) return;
-      resetStageDraft();
-      stageDraft.stage = id;
-      showStageForm.value = true;
+      // 画布新增的节点已写入 wf.stages（空阶段），按「编辑该节点」打开面板：
+      // 阶段名输入框可改，保存时按改名逻辑同步依赖引用。
+      selectStage(id);
+    }
+    // 内联画布的新增节点：生成不重名的 nodeN，push 进 wf.stages 后同样按编辑模式打开面板
+    function addStageNode() {
+      const wf = editingWorkflow.value;
+      if (!wf) return;
+      const used = new Set((wf.stages || []).map((s) => String(s.stage)));
+      let i = 1;
+      let id = "node" + i;
+      while (used.has(id)) {
+        i += 1;
+        id = "node" + i;
+      }
+      wf.stages.push({ stage: id, role: "", task: "", depends_on: [], output: "", when: "" });
+      selectStage(id);
     }
     function onHostDagEdgeAdd(ev) {
       if (!ev) return;
@@ -1186,10 +1197,6 @@ export default {
     const selectedStage = ref(null);
     // 新增节点面板是否展开（Dify 风格：默认只显示画布，点节点/添加节点才弹配置面板）
     const showStageForm = ref(false);
-    function openStageForm() {
-      resetStageDraft();
-      showStageForm.value = true;
-    }
     const stageLayout = computed(() => {
       const wf = editingWorkflow.value;
       if (!wf) return { width: 0, height: 0, positions: {}, edges: [], levels: new Map() };
@@ -1943,7 +1950,7 @@ export default {
       onWhenTextInput,
       selectedStage,
       showStageForm,
-      openStageForm,
+      addStageNode,
       hostDagEditor,
       dagNodes,
       onHostDagNodes,
@@ -2226,7 +2233,7 @@ export default {
 
           <div class="rs-filter-title rs-dag-title">
             <span>工作流画布（DAG 图形化编排）</span>
-            <button class="rs-btn sm" @click="openStageForm">+ 添加节点</button>
+            <button class="rs-btn sm" @click="addStageNode">+ 添加节点</button>
           </div>
           <component
             v-if="hostDagEditor"
@@ -2351,12 +2358,9 @@ export default {
               <span class="rs-stage-form-title">{{ selectedStage ? '节点配置：' + selectedStage : '新增节点' }}</span>
               <button class="rs-btn sm" @click="resetStageDraft">关闭</button>
             </div>
-            <div v-if="!selectedStage" class="rs-form-row">
+            <div class="rs-form-row">
               <label>阶段名</label>
               <input v-model="stageDraft.stage" placeholder="如 plan" />
-            </div>
-            <div v-else class="rs-form-row rs-form-readonly">
-              <span class="rs-hint">阶段名：{{ selectedStage }}（节点上直接显示）</span>
             </div>
             <div class="rs-form-row">
               <label>角色</label>
@@ -2422,6 +2426,7 @@ export default {
             <div class="rs-actions">
               <button v-if="selectedStage" class="rs-btn primary" @click="saveStageDraft">保存阶段修改</button>
               <button v-else class="rs-btn primary" @click="addStage">+ 添加阶段</button>
+              <button v-if="selectedStage" class="rs-btn" @click="resetStageDraft">取消</button>
             </div>
           </div>
 

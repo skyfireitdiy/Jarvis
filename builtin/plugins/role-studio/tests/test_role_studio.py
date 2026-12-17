@@ -1423,13 +1423,24 @@ class TestFrontendExtension:
         src = (_PLUGIN_DIR / "frontend" / "sidebar_view.js").read_text(encoding="utf-8")
         assert "const showStageForm = ref(false)" in src
         assert 'v-if="selectedStage || showStageForm" class="rs-stage-form"' in src
-        assert '@click="openStageForm"' in src
-        assert "function openStageForm" in src
+        assert '@click="addStageNode"' in src
+        assert "function addStageNode" in src
         assert "function onHostDagNodeAdd" in src
         assert 'class="rs-stage-advanced"' in src
         assert "高级选项（输出产物 / 条件 when）" in src
         assert ".role-studio-tab .rs-stage-form-head" in src
         assert ".role-studio-tab .rs-stage-advanced" in src
+
+    def test_sidebar_view_stage_name_editable(self):
+        """阶段名可编辑：画布新增节点按编辑模式打开面板，编辑时改名同步依赖引用。"""
+        src = (_PLUGIN_DIR / "frontend" / "sidebar_view.js").read_text(encoding="utf-8")
+        # 画布新增节点（宿主 / 内联）都走 selectStage，面板以编辑模式打开（阶段名输入框可改）
+        assert "selectStage(id);" in src
+        assert 'v-model="stageDraft.stage"' in src
+        # 不再有只读阶段名分支
+        assert "rs-form-readonly" not in src
+        # 改名时同步其它阶段的依赖引用（既有逻辑）
+        assert "阶段改名时同步其它阶段的依赖引用" in src
 
     def test_sidebar_view_workflow_loop(self):
         """工作流编辑器支持 loop：循环列表 + 表单（循环体/until/最大轮数）+ 校验。"""
