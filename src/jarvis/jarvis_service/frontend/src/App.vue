@@ -10225,7 +10225,15 @@ function bindNewTerminalToTerminalPane(nodeId, workingDir = '', paneId = null) {
   if (!pane || pane.type !== 'leaf' || pane.view !== 'terminal') {
     pane = findWorkspacePaneByView('terminal')
   }
-  if (!pane) return false
+  // 树上还没有 terminal pane（首次打开终端 / 关闭标签后 pane 已降级）：
+  // 先走 showWorkspaceHostView('terminal') 让 ensurePaneForView 建出承载 pane（空则原地、否则分割），
+  // 再继续走绑定路径。否则这里返回 false 会让调用方走 createTerminalForNode/Agent 兜底 ——
+  // 那条路径不登记 pane 绑定，回包后终端没有 pane 承载，表现为「第一次只开面板不建终端」。
+  if (!pane) {
+    showWorkspaceHostView('terminal')
+    pane = findWorkspacePaneByView('terminal')
+    if (!pane) return false
+  }
   // 该 pane 已有未兑现的创建请求：避免重复登记导致回包错绑
   if (pendingTerminalPaneIds.has(pane.id)) return true
   // 未指定工作目录时，沿用该 pane 已绑定终端的工作目录（同一 pane 内新终端延续上下文）

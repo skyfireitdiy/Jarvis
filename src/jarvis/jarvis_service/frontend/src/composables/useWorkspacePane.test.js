@@ -2264,4 +2264,45 @@ describe('useWorkspacePane', () => {
     api.addTerminalTabToPane('pane-1', 't1')
     expect(api.paneTerminalTabsOf('pane-1').map(t => t.terminal_id)).toEqual(['t1'])
   })
+  // ===== 首次打开终端：树上没有 terminal pane 时 ensurePaneForView 必须建出承载 pane =====
+  // 回归背景：右键 Agent / 节点「打开终端」首次点击只开面板不建终端，需二次操作。
+  // 根因是 bindNewTerminalToTerminalPane 找不到 terminal pane 时直接返回 false，
+  // 调用方兜底走 createTerminalForNode/Agent（不登记 pane 绑定）→ 回包终端无 pane 承载。
+  // 修复后该函数先 showWorkspaceHostView('terminal') → ensurePaneForView('terminal') 建出 pane 再绑定。
+  it('ensurePaneForView：无 terminal pane 且当前区域为空 → 原地建出 terminal pane', () => {
+    const { api } = makeHarness()
+    expect(api.findWorkspacePaneByView('terminal')).toBeNull()
+    const paneId = api.ensurePaneForView('terminal')
+    expect(paneId).toBeTruthy()
+    expect(api.workspacePaneCount.value).toBe(1)
+    const pane = api.findWorkspacePaneById(api.workspacePaneTree.value, paneId)
+    expect(pane.view).toBe('terminal')
+    // 建出的 pane 可被 findWorkspacePaneByView 再次定位（绑定路径依赖它取 pane）
+    expect(api.findWorkspacePaneByView('terminal').id).toBe(paneId)
+  })
+  it('ensurePaneForView：无 terminal pane 且当前区域已被会话占用 → 分割出新 terminal pane', () => {
+    const { api } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.workspacePaneTree.value.view = 'session'
+    api.workspacePaneTree.value.sessionPanelId = 'panel-1'
+    const paneId = api.ensurePaneForView('terminal')
+    expect(paneId).toBeTruthy()
+    expect(paneId).not.toBe(rootId)
+    expect(api.workspacePaneCount.value).toBe(2)
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, paneId).view).toBe('terminal')
+    // 原会话 pane 保留（终端与会话并排共存）
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, rootId).view).toBe('session')
+  })
+  it('ensurePaneForView：terminal pane 被降级为 empty 后再次打开终端 → 原地复用该 pane', () => {
+    const { api } = makeHarness()
+    const rootId = api.workspacePaneTree.value.id
+    api.setActivePaneViewForPane(api.workspacePaneTree.value, 'terminal')
+    // 关闭最后一个终端标签后 pane 降级为空区域
+    api.setActivePaneViewForPane(api.workspacePaneTree.value, 'empty')
+    expect(api.findWorkspacePaneByView('terminal')).toBeNull()
+    const paneId = api.ensurePaneForView('terminal')
+    expect(paneId).toBe(rootId)
+    expect(api.workspacePaneCount.value).toBe(1)
+    expect(api.findWorkspacePaneById(api.workspacePaneTree.value, paneId).view).toBe('terminal')
+  })
 })
