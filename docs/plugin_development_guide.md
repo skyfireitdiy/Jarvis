@@ -879,7 +879,7 @@ agent_types:
 - `DELETE /api/acp/sessions/{id}`：关闭会话（owner/admin）；
 - `WS /api/acp/sessions/{id}/ws`：订阅 `session_update` 事件并回填 `permission_response` 权限决策。
 
-会话带 `owner_id`/`access_acl`（`read`/`interact`），语义与 `AgentInfo` 一致；文件系统能力（`fs/read_text_file`/`fs/write_text_file`）默认由网关侧回退执行（`fs_forwarder` 预留了转发到 Agent 子进程的扩展点）。
+会话带 `owner_id`/`access_acl`（`read`/`interact`），语义与 `AgentInfo` 一致；文件系统能力（`fs/read_text_file`/`fs/write_text_file`）按 ACP 协议由 client（网关）提供，网关侧直接读写并限制在会话 `working_dir` 内（相对路径按 `working_dir` 解析，越界或符号链接逃逸一律拒绝）。
 
 ### 14. 网关扩展（gateway/，可选）
 

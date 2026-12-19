@@ -30,10 +30,10 @@ from jarvis.jarvis_web_gateway.acp_bridge import (
 
 
 def _session(session_id="s1", owner_id="u1", acl=None, **kwargs):
+    kwargs.setdefault("working_dir", "/tmp")
     return AcpSession(
         session_id=session_id,
         agent_type="claude",
-        working_dir="/tmp",
         owner_id=owner_id,
         access_acl=acl or {},
         **kwargs,
@@ -280,58 +280,42 @@ async def test_request_permission_allows_when_decision_resolved():
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_read_text_file_local_fallback(tmp_path):
-    session = _session()
-    session.process = None  # 无子进程 -> 走网关侧回退
+    session = _session(working_dir=str(tmp_path))
     bridge = AcpClientBridge(session)
     p = tmp_path / "a.txt"
     p.write_text("line1\nline2\nline3\n", encoding="utf-8")
 
+    # 绝对路径（位于工作目录内）
     resp = await bridge.read_text_file("acp-1", str(p))
     assert resp.content == "line1\nline2\nline3\n"
 
-    resp = await bridge.read_text_file("acp-1", str(p), line=2, limit=1)
+    # 相对路径按 working_dir 解析
+    resp = await bridge.read_text_file("acp-1", "a.txt", line=2, limit=1)
     assert resp.content == "line2\n"
 
 
 @pytest.mark.asyncio
 async def test_write_text_file_local_fallback(tmp_path):
-    session = _session()
-    session.process = None
+    session = _session(working_dir=str(tmp_path))
     bridge = AcpClientBridge(session)
-    p = tmp_path / "sub" / "b.txt"
-    resp = await bridge.write_text_file("acp-1", str(p), "hello")
-    assert resp is not None
-    assert p.read_text(encoding="utf-8") == "hello"
+    # 相对路径，自动创建子目录
+    await bridge.write_text_file("acp-1", "sub/b.txt", "hello")
+    assert (tmp_path / "sub" / "b.txt").read_text(encoding="utf-8") == "hello"
 
 
 @pytest.mark.asyncio
-async def test_fs_forwarder_used_when_present():
-    session = _session()
-    session.process = object()  # 非 None，进入转发分支
-
-    async def forwarder(payload, response_type, field):
-        assert payload["type"] == "fs_read_request"
-        assert response_type == "fs_read_response"
-        assert field == "content"
-        return "forwarded-content"
-
-    session.fs_forwarder = forwarder
+async def test_fs_path_escape_rejected(tmp_path):
+    session = _session(working_dir=str(tmp_path))
     bridge = AcpClientBridge(session)
-    resp = await bridge.read_text_file("acp-1", "/whatever")
-    assert resp.content == "forwarded-content"
 
-
-@pytest.mark.asyncio
-async def test_fs_forwarder_error_falls_back(tmp_path):
-    session = _session()
-    session.process = object()
-
-    async def bad_forwarder(payload, response_type, field):
-        raise RuntimeError("forward failed")
-
-    session.fs_forwarder = bad_forwarder
-    bridge = AcpClientBridge(session)
-    p = tmp_path / "c.txt"
-    p.write_text("local", encoding="utf-8")
-    resp = await bridge.read_text_file("acp-1", str(p))
-    assert resp.content == "local"
+    # 相对路径越界
+    with pytest.raises(ValueError):
+        await bridge.read_text_file("acp-1", "../outside.txt")
+    # 绝对路径越界
+    with pytest.raises(ValueError):
+        await bridge.write_text_file("acp-1", "/etc/passwd", "x")
+    # 符号链接逃逸
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path.parent)
+    with pytest.raises(ValueError):
+        await bridge.read_text_file("acp-1", "link/outside.txt")

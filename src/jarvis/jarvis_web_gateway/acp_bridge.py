@@ -68,8 +68,6 @@ class AcpSession:
     status: str = "starting"
     created_at: float = 0.0
     closed: bool = False
-    # fs 能力转发器：async (payload, response_type, field) -> Any
-    fs_forwarder: Optional[Any] = None
     # spawn_agent_process 的异步上下文管理器（用于关闭时 __aexit__）
     _ctx: Optional[Any] = None
     # 当前进行中的 prompt 任务（用于取消与并发保护）
@@ -281,80 +279,49 @@ class AcpClientBridge:
         limit: Optional[int] = None,
         **kwargs: Any,
     ) -> Any:
-        """把 fs/read_text_file 转发到 Agent 子进程执行。
+        """实现 ACP client 的 fs/read_text_file 能力。
 
-        网关与 Agent 子进程的工作目录可能不同，由 Agent 侧（其 cwd 即工作目录）
-        执行读写最准确。转发失败时回退到网关侧直接读文件。
+        按 ACP 协议，文件系统能力由 **client（网关）** 提供、由 agent 调用，
+        不存在「转发到 agent 子进程」的通道（agent 的 stdio 已被 ACP 协议占用，
+        且外部 agent 不可改）。因此这里直接在网关侧读取，并限制在会话工作目录
+        内（相对路径按 working_dir 解析，越界拒绝）。
         """
         from acp.schema import ReadTextFileResponse
 
-        content = await self._forward_fs_read(path, line, limit)
-        if content is None:
-            content = await self._local_read_text_file(path, line, limit)
-        return ReadTextFileResponse(content=content)
+        resolved = self._resolve_session_path(path)
+        return ReadTextFileResponse(
+            content=await self._local_read_text_file(resolved, line, limit)
+        )
 
     async def write_text_file(
         self, session_id: str, path: str, content: str, **kwargs: Any
     ) -> Any:
-        """把 fs/write_text_file 转发到 Agent 子进程执行。"""
+        """实现 ACP client 的 fs/write_text_file 能力（网关侧写入，限制在工作目录内）。"""
         from acp.schema import WriteTextFileResponse
 
-        ok = await self._forward_fs_write(path, content)
-        if not ok:
-            await self._local_write_text_file(path, content)
+        resolved = self._resolve_session_path(path)
+        await self._local_write_text_file(resolved, content)
         return WriteTextFileResponse()
 
-    # --- 文件系统能力转发到 Agent 子进程 --------------------------------
-    async def _forward_fs_read(
-        self, path: str, line: Optional[int], limit: Optional[int]
-    ) -> Optional[str]:
-        """请求 Agent 子进程执行 fs/read_text_file；失败返回 None。"""
-        process = self.session.process
-        if process is None:
-            return None
-        request_id = uuid.uuid4().hex
-        payload = {
-            "type": "fs_read_request",
-            "request_id": request_id,
-            "path": path,
-            "line": line,
-            "limit": limit,
-        }
-        return await self._forward_fs(payload, "fs_read_response", "content")
+    def _resolve_session_path(self, path: str) -> str:
+        """把 agent 传来的路径解析为会话工作目录内的绝对路径。
 
-    async def _forward_fs_write(self, path: str, content: str) -> bool:
-        """请求 Agent 子进程执行 fs/write_text_file；失败返回 False。"""
-        process = self.session.process
-        if process is None:
-            return False
-        request_id = uuid.uuid4().hex
-        payload = {
-            "type": "fs_write_request",
-            "request_id": request_id,
-            "path": path,
-            "content": content,
-        }
-        result = await self._forward_fs(payload, "fs_write_response", "success")
-        return bool(result)
-
-    async def _forward_fs(
-        self, payload: Dict[str, Any], response_type: str, field: str
-    ) -> Any:
-        """把 fs 请求发给 Agent 子进程并等待响应。
-
-        通过 Agent 子进程的 stdin/stdout 之外的旁路？——这里采用「向子进程
-        写入一条 JSON 行」的约定：Agent 侧需实现对应的 fs 请求处理。
-        由于 ACP agent 自身的 stdio 被 ACP 协议占用，这里转发通过
-        ``AcpSessionManager`` 注入的 fs 转发器完成（见 ``fs_forwarder``）。
+        相对路径按 ``session.working_dir`` 解析；解析结果必须落在工作目录内，
+        否则拒绝（抛 ValueError，由 ACP 层转成错误响应）。
         """
-        forwarder = getattr(self.session, "fs_forwarder", None)
-        if forwarder is None:
-            return None
+        working_dir = os.path.realpath(self.session.working_dir or os.getcwd())
+        candidate = path if os.path.isabs(path) else os.path.join(working_dir, path)
+        # realpath 同时解析符号链接，防止通过链接逃出工作目录
+        resolved = os.path.realpath(candidate)
         try:
-            return await forwarder(payload, response_type, field)
-        except Exception as e:
-            logger.warning("[acp_bridge] 转发 fs 请求到 Agent 子进程失败: %s", e)
-            return None
+            common = os.path.commonpath([working_dir, resolved])
+        except ValueError:
+            common = ""
+        if common != working_dir:
+            raise ValueError(
+                f"path escapes session working_dir: {path} (working_dir={working_dir})"
+            )
+        return resolved
 
     async def auth_status_update(
         self, state: Any, accounts: Any = None, **kwargs: Any
@@ -436,7 +403,7 @@ class AcpClientBridge:
     async def _local_read_text_file(
         self, path: str, line: Optional[int], limit: Optional[int]
     ) -> str:
-        """网关侧直接读文件（转发失败时的回退）。"""
+        """网关侧直接读文件（路径已由 _resolve_session_path 校验）。"""
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
                 if line is not None and line > 1:
@@ -452,7 +419,7 @@ class AcpClientBridge:
             return ""
 
     async def _local_write_text_file(self, path: str, content: str) -> None:
-        """网关侧直接写文件（转发失败时的回退）。"""
+        """网关侧直接写文件（路径已由 _resolve_session_path 校验）。"""
         try:
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
@@ -512,7 +479,6 @@ class AcpSessionManager:
         working_dir: str,
         owner_id: Optional[str] = None,
         access_acl: Optional[Dict[str, List[str]]] = None,
-        fs_forwarder: Optional[Any] = None,
     ) -> AcpSession:
         """启动 ACP agent 子进程并建立会话。
 
@@ -545,7 +511,6 @@ class AcpSessionManager:
             access_acl=access_acl or {},
             status="starting",
             created_at=time.time(),
-            fs_forwarder=fs_forwarder,
         )
 
         bridge = AcpClientBridge(session)
