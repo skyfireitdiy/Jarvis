@@ -68,6 +68,13 @@ class SSEMcpClient(McpClient):
         self.event_lock = threading.Lock()
         self.request_id_counter = 0
 
+        # 请求超时（连接, 读取），可通过 config["timeout"] 覆盖
+        timeout_config = config.get("timeout", [10, 30])
+        if isinstance(timeout_config, list):
+            self.timeout: Any = tuple(timeout_config)
+        else:
+            self.timeout = timeout_config
+
         # 初始化连接
         self._initialize()
 
@@ -87,11 +94,10 @@ class SSEMcpClient(McpClient):
             if not self.messages_endpoint:
                 self.messages_endpoint = "/messages"  # 默认端点
                 PrettyOutput.auto_print(
-                    f"⚠️ 未获取到消息端点，使用默认值: {self.messages_endpoint}"
+                    f"⚠️ 未在5秒内获取到消息端点，使用默认端点: {self.messages_endpoint}"
                 )
-
             if not self.session_id:
-                PrettyOutput.auto_print("⚠️ 未获取到会话ID")
+                PrettyOutput.auto_print("⚠️ 未在5秒内获取到会话ID，继续初始化")
 
             # 发送初始化请求
             response = self._send_request(
@@ -131,8 +137,10 @@ class SSEMcpClient(McpClient):
 
             # 建立SSE连接
             sse_url = urljoin(self.base_url, "sse")
+            # SSE 是长连接：只给连接超时，读超时设为 None，
+            # 避免服务端心跳间隔 >30s 时 iter_lines 抛异常导致流断开
             self.sse_response = self.session.get(
-                sse_url, stream=True, headers=sse_headers, timeout=30
+                sse_url, stream=True, headers=sse_headers, timeout=(10, None)
             )
             if self.sse_response:
                 self.sse_response.raise_for_status()
@@ -154,43 +162,55 @@ class SSEMcpClient(McpClient):
             return
 
         buffer = ""
-        for line in self.sse_response.iter_lines(decode_unicode=True):
-            if line:
-                if line.startswith("data:"):
-                    data = line[5:].strip()
-                    # 检查是否包含消息端点信息
-                    if data.startswith("/"):
-                        # 这是消息端点信息，例如 "/messages/?session_id=xyz"
-                        try:
-                            # 提取消息端点路径和会话ID
-                            url_parts = data.split("?")
-                            self.messages_endpoint = url_parts[0]
+        try:
+            for line in self.sse_response.iter_lines(decode_unicode=True):
+                if line:
+                    if line.startswith("data:"):
+                        data = line[5:].strip()
+                        # 检查是否包含消息端点信息
+                        if data.startswith("/"):
+                            # 这是消息端点信息，例如 "/messages/?session_id=xyz"
+                            try:
+                                # 提取消息端点路径和会话ID
+                                url_parts = data.split("?")
+                                self.messages_endpoint = url_parts[0]
 
-                            # 如果有查询参数，尝试提取session_id
-                            if len(url_parts) > 1:
-                                query_string = url_parts[1]
-                                query_params = parse_qs(query_string)
-                                if "session_id" in query_params:
-                                    self.session_id = query_params["session_id"][0]
+                                # 如果有查询参数，尝试提取session_id
+                                if len(url_parts) > 1:
+                                    query_string = url_parts[1]
+                                    query_params = parse_qs(query_string)
+                                    if "session_id" in query_params:
+                                        self.session_id = query_params["session_id"][
+                                            0
+                                        ]
+                            except Exception as e:
+                                PrettyOutput.auto_print(
+                                    f"⚠️ 解析消息端点或会话ID失败: {e}"
+                                )
+                        else:
+                            buffer += data
+                    elif line.startswith(":"):  # 忽略注释行
+                        continue
+                    elif line.startswith("event:"):  # 事件类型
+                        continue  # 我们不使用事件类型
+                    elif line.startswith("id:"):  # 事件ID
+                        continue  # 我们不使用事件ID
+                    elif line.startswith("retry:"):  # 重连时间
+                        continue  # 我们自己管理重连
+                else:  # 空行表示事件结束
+                    if buffer:
+                        try:
+                            self._handle_sse_event(buffer)
                         except Exception as e:
-                            PrettyOutput.auto_print(f"⚠️ 解析消息端点或会话ID失败: {e}")
-                    else:
-                        buffer += data
-                elif line.startswith(":"):  # 忽略注释行
-                    continue
-                elif line.startswith("event:"):  # 事件类型
-                    continue  # 我们不使用事件类型
-                elif line.startswith("id:"):  # 事件ID
-                    continue  # 我们不使用事件ID
-                elif line.startswith("retry:"):  # 重连时间
-                    continue  # 我们自己管理重连
-            else:  # 空行表示事件结束
-                if buffer:
-                    try:
-                        self._handle_sse_event(buffer)
-                    except Exception as e:
-                        PrettyOutput.auto_print(f"❌ 处理SSE事件出错: {e}")
-                    buffer = ""
+                            PrettyOutput.auto_print(f"❌ 处理SSE事件出错: {e}")
+                        buffer = ""
+        except Exception as e:
+            PrettyOutput.auto_print(f"❌ SSE事件流读取失败: {e}")
+        finally:
+            # 流断开后唤醒所有等待中的请求，避免调用方一直等到超时
+            with self.event_lock:
+                for event in self.pending_requests.values():
+                    event.set()
 
         PrettyOutput.auto_print("⚠️ SSE连接已关闭")
 
@@ -202,7 +222,9 @@ class SSEMcpClient(McpClient):
             # 检查是请求响应还是通知
             if "id" in event_data:
                 # 这是一个请求的响应
-                req_id = event_data["id"]
+                # 统一转字符串：本地 pending_requests 的 key 始终是 str，
+                # 而服务端可能返回 int 类型的 id
+                req_id = str(event_data["id"])
                 with self.event_lock:
                     self.request_results[req_id] = event_data
                     if req_id in self.pending_requests:
@@ -295,7 +317,9 @@ class SSEMcpClient(McpClient):
 
                 # 尝试直接使用原始URL（不追加查询参数）
                 try:
-                    post_response = self.session.post(messages_url, json=request)
+                    post_response = self.session.post(
+                        messages_url, json=request, timeout=self.timeout
+                    )
                     post_response.raise_for_status()
                 except requests.HTTPError:
                     # 如果失败，尝试添加会话ID到查询参数
@@ -303,7 +327,9 @@ class SSEMcpClient(McpClient):
                         f"{messages_url}?{urlencode(query_params)}"
                     )
                     post_response = self.session.post(
-                        messages_url_with_session, json=request
+                        messages_url_with_session,
+                        json=request,
+                        timeout=self.timeout,
                     )
                     post_response.raise_for_status()
             else:
@@ -316,12 +342,16 @@ class SSEMcpClient(McpClient):
                 # 尝试直接使用messages端点而不带任何查询参数
                 try:
                     # 尝试1: 标准JSON-RPC格式
-                    post_response = self.session.post(messages_url, json=request)
+                    post_response = self.session.post(
+                        messages_url, json=request, timeout=self.timeout
+                    )
                     post_response.raise_for_status()
                 except requests.HTTPError:
                     # 尝试2: JSON字符串作为请求参数
                     post_response = self.session.post(
-                        messages_url, params={"request": json.dumps(request)}
+                        messages_url,
+                        params={"request": json.dumps(request)},
+                        timeout=self.timeout,
                     )
                     post_response.raise_for_status()
 
@@ -369,7 +399,9 @@ class SSEMcpClient(McpClient):
 
                 # 尝试直接使用原始URL（不追加查询参数）
                 try:
-                    post_response = self.session.post(messages_url, json=notification)
+                    post_response = self.session.post(
+                        messages_url, json=notification, timeout=self.timeout
+                    )
                     post_response.raise_for_status()
                 except requests.HTTPError:
                     # 如果失败，尝试添加会话ID到查询参数
@@ -377,7 +409,9 @@ class SSEMcpClient(McpClient):
                         f"{messages_url}?{urlencode(query_params)}"
                     )
                     post_response = self.session.post(
-                        messages_url_with_session, json=notification
+                        messages_url_with_session,
+                        json=notification,
+                        timeout=self.timeout,
                     )
                     post_response.raise_for_status()
             else:
@@ -390,12 +424,16 @@ class SSEMcpClient(McpClient):
                 # 尝试直接使用messages端点而不带任何查询参数
                 try:
                     # 尝试1: 标准JSON-RPC格式
-                    post_response = self.session.post(messages_url, json=notification)
+                    post_response = self.session.post(
+                        messages_url, json=notification, timeout=self.timeout
+                    )
                     post_response.raise_for_status()
                 except requests.HTTPError:
                     # 尝试2: JSON字符串作为请求参数
                     post_response = self.session.post(
-                        messages_url, params={"request": json.dumps(notification)}
+                        messages_url,
+                        params={"request": json.dumps(notification)},
+                        timeout=self.timeout,
                     )
                     post_response.raise_for_status()
 
@@ -561,16 +599,22 @@ class SSEMcpClient(McpClient):
     def __del__(self):
         """清理资源"""
         # 清理请求状态
-        with self.event_lock:
-            for event in self.pending_requests.values():
-                event.set()  # 释放所有等待的请求
-            self.pending_requests.clear()
-            self.request_results.clear()
+        event_lock = getattr(self, "event_lock", None)
+        pending_requests = getattr(self, "pending_requests", None)
+        request_results = getattr(self, "request_results", None)
+        if event_lock and pending_requests is not None:
+            with event_lock:
+                for event in pending_requests.values():
+                    event.set()  # 释放所有等待的请求
+                pending_requests.clear()
+                if request_results is not None:
+                    request_results.clear()
 
         # 关闭SSE响应
-        if self.sse_response:
+        sse_response = getattr(self, "sse_response", None)
+        if sse_response:
             try:
-                self.sse_response.close()
+                sse_response.close()
             except Exception as e:
                 save_exception(
                     e, module="jarvis_mcp.sse_mcp_client", function="__del__"
@@ -578,5 +622,6 @@ class SSEMcpClient(McpClient):
                 pass
 
         # 关闭HTTP会话
-        if self.session:
-            self.session.close()
+        session = getattr(self, "session", None)
+        if session:
+            session.close()

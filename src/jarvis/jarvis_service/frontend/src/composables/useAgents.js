@@ -5,7 +5,7 @@
 // - 目录选择：dirDialogContext / openDirDialog / fetchDirectories / selectDirectory / confirmDirectory / cancelDirDialog
 // - 创建 Agent：openCreateAgentModal / createAgentWithOptions / afterAgentCreated / createAgent / 一句话创建
 // - 补全：openCompletions / insertCompletion / 键盘导航
-// - 列表/增删改：fetchAgentList / copyAgent / 分组管理 / renameAgent / deleteAgent / regenerateAgent / switchAgent
+// - 列表/增删改：fetchAgentList / copyAgent / 分组管理 / renameAgent / deleteAgent / regenerateAgent / forkAgent / switchAgent
 //
 // 依赖注入（调用方在 setup 中传入，须在其定义之后调用）：
 // - 早期 ref（App.vue 顶层创建）：agentList / currentAgentId / agentStatuses / isStoppedAgent / currentAgent /
@@ -2426,6 +2426,47 @@ export function useAgents({
     )
   }
 
+  // 分叉 Agent - 调用后端 /api/agents/{id}/fork：保存会话 → 复制独立会话文件 → 按原配置新建，原 Agent 不删除、不退出
+  async function forkAgent(agent) {
+    if (!agent || !agent.agent_id) return
+    showConfirm(
+      `确认分叉 Agent「${agent.name || agent.agent_id}」？\n\n将保存当前会话后按原配置新建一个 Agent，原 Agent 保持运行不受影响。`,
+      async () => {
+        try {
+          const { host, port } = getGatewayAddress()
+          const targetNodeId = String(agent?.node_id || '').trim() || String(getCurrentAgentNodeId() || 'master').trim() || 'master'
+
+          // 后端 fork 接口：保存会话 → 复制一份独立会话文件 → 按原配置新建（不删除原 Agent）
+          const forkPath = `agents/${agent.agent_id}/fork?node_id=${encodeURIComponent(targetNodeId)}`
+          const forkResp = await fetchWithAuth(buildNodeHttpUrl(host, port, targetNodeId, forkPath), {
+            method: 'POST'
+          })
+          const forkResult = await forkResp.json()
+          if (!forkResp.ok || !forkResult.success) {
+            alert(`分叉失败：${forkResult.error?.message || forkResult.detail || '未知错误'}`)
+            return
+          }
+
+          showToast('Agent 分叉成功', 'success')
+          // 刷新列表
+          await fetchAgentList()
+          // 在新 Panel 中打开分叉出的 Agent（不占用原 Agent 的 Panel）
+          const forkedAgent = forkResult.data?.new_agent
+          if (forkedAgent) {
+            const newAgent = {
+              ...forkedAgent,
+              node_id: String(forkedAgent.node_id || '').trim() || 'master',
+            }
+            await openAgentInPanel(newAgent)
+          }
+        } catch (error) {
+          console.error('[FORK] Failed:', error)
+          alert(`分叉失败: ${error.message}`)
+        }
+      }
+    )
+  }
+
   // 批量删除 Agent
   async function batchDeleteAgents() {
     const selectedIds = Array.from(selectedAgents.value)
@@ -3005,6 +3046,7 @@ export function useAgents({
     saveAgentAccess,
     deleteAgent,
     regenerateAgent,
+    forkAgent,
     batchDeleteAgents,
     onLobbySelectAgent,
     getLobbyInputState,

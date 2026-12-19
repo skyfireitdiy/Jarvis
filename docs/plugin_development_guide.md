@@ -854,15 +854,32 @@ agent_types:
   - name: "chat_agent"
     entry_point: "my_plugin_chat_agent"   # 可执行入口（可执行文件/命令名）
     description: "专用对话 Agent"
+    args: ["--mode", "acp"]               # 可选：启动参数（拼在入口之后）
+    env:                                  # 可选：子进程环境变量
+      ACP_FOO: "1"
 ```
 
-`agent_types` 声明的是**对象数组**，每项含 `name`（类型名，创建 Agent 时 `agent_type` 使用）、`entry_point`（可执行入口，由 AgentManager 解析启动）与可选 `description`（类型描述）。与 `agent_definition_dirs`（定义 Agent 实例）互补：前者是「用现有类型配实例」，后者是「造新类型」。
+`agent_types` 声明的是**对象数组**，每项含 `name`（类型名，创建 Agent 时 `agent_type` 使用）、`entry_point`（可执行入口，由 AgentManager 解析启动）与可选 `description`（类型描述）、`args`（启动参数列表，拼在入口之后、网关 flag 之前）、`env`（子进程环境变量，合并到 Agent 子进程环境，不覆盖网关已注入的 `JARVIS_AUTH_TOKEN`/`JARVIS_LLM_GROUP`/`JARVIS_NODE_ID`）。与 `agent_definition_dirs`（定义 Agent 实例）互补：前者是「用现有类型配实例」，后者是「造新类型」。
 
-**消费方式**：`AgentManager` 创建 Agent 时会把插件注册的 Agent 类型合并到入口点解析（`_get_agent_entry_points`），`agent_type` 传入插件类型名即可启动对应入口。**内置类型（`agent`/`code_agent`）优先，插件类型不覆盖内置**。
+**主配置入口**：除插件 `config.yaml` 外，主配置 `~/.jarvis/config.yaml` 的顶层 `agent_types` 字段也可声明同构的类型列表（`plugin=None`，不参与插件卸载撤销）。**同名时插件优先**：已被插件声明的类型名，主配置同名项会被跳过。
+
+**消费方式**：`AgentManager` 创建 Agent 时会把插件/主配置注册的 Agent 类型合并到入口点解析（`_get_agent_entry_points`），`agent_type` 传入扩展类型名即可启动对应入口；`_build_command` 会拼接类型声明的 `args`，`create_agent` 会合并类型声明的 `env`。**内置类型（`agent`/`code_agent`）优先，扩展类型不覆盖内置**。
 
 **典型场景**：插件提供专用执行入口（如自定义代码执行器、专用对话 Agent、领域专用 Agent），用户创建 Agent 时选用插件类型。
 
-**卸载撤销**：插件卸载时，其注册的 Agent 类型会从 `AgentTypeRegistry` 精确移除（可逆效应，见 `PluginRegistry`），已注册的 Agent 类型不再可用于创建 Agent。
+**卸载撤销**：插件卸载时，其注册的 Agent 类型会从 `AgentTypeRegistry` 精确移除（可逆效应，见 `PluginRegistry`），已注册的 Agent 类型不再可用于创建 Agent；主配置声明的类型不受插件卸载影响。
+
+**ACP 路径（网关内置 ACP client）**：Web Gateway 内置了 ACP（Agent Client Protocol）桥接（`src/jarvis/jarvis_web_gateway/acp_bridge.py`），网关作为 ACP client 通过 stdio 启动外部 ACP agent 子进程（如 Claude Code、Gemini CLI）。声明的 `entry_point`/`args`/`env` 直接作为 ACP agent 的启动命令与参数/环境。相关接口：
+
+- `GET /api/acp/agent-types`：列出可作为 ACP agent 的 agent_types；
+- `POST /api/acp/sessions`：创建 ACP 会话（`agent_type` + `working_dir` + 可选 `access_acl`）；
+- `GET /api/acp/sessions`：列出当前用户可读的会话；
+- `POST /api/acp/sessions/{id}/prompt`：发送提示并等待完成；
+- `POST /api/acp/sessions/{id}/cancel`：取消当前 prompt；
+- `DELETE /api/acp/sessions/{id}`：关闭会话（owner/admin）；
+- `WS /api/acp/sessions/{id}/ws`：订阅 `session_update` 事件并回填 `permission_response` 权限决策。
+
+会话带 `owner_id`/`access_acl`（`read`/`interact`），语义与 `AgentInfo` 一致；文件系统能力（`fs/read_text_file`/`fs/write_text_file`）默认由网关侧回退执行（`fs_forwarder` 预留了转发到 Agent 子进程的扩展点）。
 
 ### 14. 网关扩展（gateway/，可选）
 

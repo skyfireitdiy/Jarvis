@@ -2217,11 +2217,19 @@ def get_plugin_agent_types() -> List[Dict[str, Any]]:
         name = entry.get("name")
         if not name:
             continue
+        raw_args = entry.get("args")
+        raw_env = entry.get("env")
         result.append(
             {
                 "name": str(name),
                 "entry_point": str(entry.get("entry_point") or ""),
                 "description": str(entry.get("description") or ""),
+                "args": [str(a) for a in raw_args] if isinstance(raw_args, list) else [],
+                "env": (
+                    {str(k): str(v) for k, v in raw_env.items()}
+                    if isinstance(raw_env, dict)
+                    else {}
+                ),
             }
         )
     return result

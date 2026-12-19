@@ -136,6 +136,7 @@
                 @copyAgent="copyAgent"
                 @deleteAgent="deleteAgent"
                 @regenerateAgent="regenerateAgent"
+                @forkAgent="forkAgent"
                 @toggleSelectAll="toggleSelectAll"
                 @batchCopy="batchCopyAgents"
                 @batchDelete="batchDeleteAgents"
@@ -6180,6 +6181,7 @@ const commandPaletteCtx = computed(() => ({
   copyCurrentAgent: () => { const a = getCurrentAgentOrNull(); if (a) copyAgent(a) },
   editCurrentAgentAccess: () => { const a = getCurrentAgentOrNull(); if (a) editAgentAccess(a) },
   regenerateCurrentAgent: () => { const a = getCurrentAgentOrNull(); if (a) regenerateAgent(a) },
+  forkCurrentAgent: () => { const a = getCurrentAgentOrNull(); if (a) forkAgent(a) },
   deleteCurrentAgent: () => { const a = getCurrentAgentOrNull(); if (a) deleteAgent(a.agent_id) },
   // 编辑器选中内容 → 当前 Agent（命令面板动作 editor-send-selection-to-agent）
   getEditorSelection,
@@ -8522,6 +8524,7 @@ const {
   saveAgentAccess,
   deleteAgent,
   regenerateAgent,
+  forkAgent,
   batchDeleteAgents,
   onLobbySelectAgent,
   getLobbyInputState,

@@ -176,6 +176,21 @@ class AgentManager:
             pass
         return entry_points
 
+    def _get_agent_type_spec(self, agent_type: str) -> Optional[Dict[str, Any]]:
+        """返回扩展 Agent 类型（插件/主配置声明）的完整 spec（含 args/env）。
+
+        内置类型（agent/code_agent）无 spec，返回 None。
+        """
+        try:
+            from jarvis.jarvis_web_gateway.agent_types import AgentTypeRegistry
+
+            for item in AgentTypeRegistry.instance().list_agent_types():
+                if item["name"] == agent_type:
+                    return item
+        except Exception:
+            pass
+        return None
+
     def create_agent(
         self,
         agent_type: str,
@@ -297,6 +312,11 @@ class AgentManager:
         env["JARVIS_LLM_GROUP"] = llm_group
         # 告知 Agent 它所属的节点 ID，便于 Agent 主动上报配置变更时携带归属节点
         env["JARVIS_NODE_ID"] = node_id or ""
+        # 扩展 Agent 类型（插件/主配置声明）声明的环境变量（不覆盖上面已注入的）
+        agent_type_spec = self._get_agent_type_spec(agent_type)
+        if agent_type_spec:
+            for key, value in (agent_type_spec.get("env") or {}).items():
+                env.setdefault(str(key), str(value))
 
         # 启动子进程（不重定向 stdin/stdout/stderr，允许 TTY 环境）
         try:
@@ -569,6 +589,94 @@ class AgentManager:
 
         return {"agent_id": agent_id, "status": "deleted"}
 
+    def _save_agent_session(self, agent_id: str, agent_info: AgentInfo) -> Optional[str]:
+        """代理到 Agent 进程的 /sessions/save 接口保存会话。
+
+        保存失败仅记录 warning，不阻断后续流程（返回 None）。
+        """
+        session_file = None
+        try:
+            import urllib.request
+
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{agent_info.port}/sessions/save",
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310 - 固定本机 127.0.0.1 URL，非用户可控
+                data = json.loads(resp.read().decode("utf-8"))
+                if data.get("success"):
+                    session_file = data.get("session_file")
+        except Exception as e:
+            # 保存失败不阻断后续流程，仅跳过会话恢复
+            logging.getLogger(__name__).warning(
+                f"Failed to save session for agent {agent_id}: {e}"
+            )
+        return session_file
+
+    def _clone_session_file_for_fork(self, session_file: str) -> str:
+        """为 fork 出的新 Agent 复制一份独立的会话文件。
+
+        原 Agent 与新 Agent 若共享同一会话文件，后续各自 save_session 会互相覆盖。
+        这里把原会话文件复制为同目录下的独立副本（文件名带 -fork 与唯一后缀），
+        新 Agent 从副本恢复，从此各写各的文件。
+        复制失败时回退返回原路径（不阻断 fork）。
+
+        Args:
+            session_file: 原 Agent 的会话文件路径
+
+        Returns:
+            str: 新 Agent 使用的会话文件路径
+        """
+        try:
+            src = os.path.abspath(os.path.expanduser(session_file))
+            if not os.path.isfile(src):
+                return session_file
+            base, ext = os.path.splitext(os.path.basename(src))
+            dst = os.path.join(
+                os.path.dirname(src),
+                f"{base}-fork-{uuid.uuid4().hex[:8]}{ext}",
+            )
+            shutil.copy2(src, dst)
+            return dst
+        except Exception as e:
+            logging.getLogger(__name__).warning(
+                f"Failed to clone session file for fork: {session_file}: {e}"
+            )
+            return session_file
+
+    def _create_agent_from_info(
+        self,
+        agent_info: AgentInfo,
+        *,
+        name: Optional[str],
+        restore_session: Optional[Union[bool, str]],
+    ) -> Dict[str, Any]:
+        """用已有 AgentInfo 的配置创建新 Agent（regenerate / fork 共用）。"""
+        return self.create_agent(
+            agent_type=agent_info.agent_type,
+            working_dir=agent_info.working_dir,
+            name=name,
+            llm_group=agent_info.llm_group,
+            tool_group=agent_info.tool_group,
+            config_file=agent_info.config_file,
+            # 重建不应携带创建时的初始任务；仅无交互模式（硬约束需 task 才能启动）保留
+            task=agent_info.task if agent_info.no_interaction_mode else None,
+            additional_args=agent_info.additional_args,
+            worktree=agent_info.worktree,
+            node_id=agent_info.node_id,
+            quick_mode=agent_info.quick_mode,
+            restore_session=restore_session,
+            no_interaction_mode=agent_info.no_interaction_mode,
+            proxy_node=agent_info.proxy_node,
+            owner_id=agent_info.owner_id,
+            access_acl=agent_info.access_acl,
+            system_prompt=agent_info.system_prompt,
+            tool_allow=agent_info.tool_allow,
+            tool_deny=agent_info.tool_deny,
+            rule_allow=agent_info.rule_allow,
+            rule_deny=agent_info.rule_deny,
+        )
+
     def regenerate_agent(self, agent_id: str) -> Dict[str, Any]:
         """无损重生指定 Agent。
 
@@ -591,52 +699,72 @@ class AgentManager:
         agent_info = self._agents[agent_id]
 
         # 1. 保存会话（代理到 Agent 进程的 /sessions/save 接口）
-        session_file = None
-        try:
-            import urllib.request
-
-            req = urllib.request.Request(
-                f"http://127.0.0.1:{agent_info.port}/sessions/save",
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310 - 固定本机 127.0.0.1 URL，非用户可控
-                data = json.loads(resp.read().decode("utf-8"))
-                if data.get("success"):
-                    session_file = data.get("session_file")
-        except Exception as e:
-            # 保存失败不阻断重生，仅跳过会话恢复
-            logging.getLogger(__name__).warning(
-                f"Failed to save session for agent {agent_id}: {e}"
-            )
+        session_file = self._save_agent_session(agent_id, agent_info)
 
         # 2. 删除 Agent
         self.delete_agent(agent_id)
 
         # 3. 用原配置重建（含恢复会话）
-        new_agent = self.create_agent(
-            agent_type=agent_info.agent_type,
-            working_dir=agent_info.working_dir,
+        new_agent = self._create_agent_from_info(
+            agent_info,
             name=agent_info.name,
-            llm_group=agent_info.llm_group,
-            tool_group=agent_info.tool_group,
-            config_file=agent_info.config_file,
-            # 无损重生不应携带创建时的初始任务；仅无交互模式（硬约束需 task 才能启动）保留
-            task=agent_info.task if agent_info.no_interaction_mode else None,
-            additional_args=agent_info.additional_args,
-            worktree=agent_info.worktree,
-            node_id=agent_info.node_id,
-            quick_mode=agent_info.quick_mode,
             restore_session=session_file if session_file else False,
-            no_interaction_mode=agent_info.no_interaction_mode,
-            proxy_node=agent_info.proxy_node,
-            owner_id=agent_info.owner_id,
-            access_acl=agent_info.access_acl,
         )
 
         return {
             "success": True,
             "new_agent": new_agent,
             "session_file": session_file,
+        }
+
+    def fork_agent(
+        self, agent_id: str, name: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """分叉（fork）指定 Agent：保存会话后按原配置新建一个 Agent。
+
+        与 regenerate_agent 类似，但**不删除原 Agent**，原 Agent 继续运行；
+        新 Agent 使用保存的会话恢复现场，配置（模型组/工具组/任务等）与原
+        Agent 一致，名称默认为「原名-fork」。
+
+        Args:
+            agent_id: 要 fork 的源 Agent ID
+            name: 新 Agent 名称（可选，默认在原名后追加 -fork）
+
+        Returns:
+            Dict[str, Any]: fork 结果，含新 Agent 信息、保存的会话文件与源 Agent ID
+
+        Raises:
+            KeyError: Agent 不存在
+        """
+        if agent_id not in self._agents:
+            raise KeyError(f"Agent not found: {agent_id}")
+
+        agent_info = self._agents[agent_id]
+
+        # 1. 保存会话（不删除原 Agent）
+        source_session_file = self._save_agent_session(agent_id, agent_info)
+        # 2. 复制一份独立的会话文件给新 Agent，避免与原 Agent 互写同一文件
+        session_file = (
+            self._clone_session_file_for_fork(source_session_file)
+            if source_session_file
+            else None
+        )
+
+        # 3. 用原配置新建 Agent（含恢复会话）
+        fork_name = name or (
+            f"{agent_info.name}-fork" if agent_info.name else None
+        )
+        new_agent = self._create_agent_from_info(
+            agent_info,
+            name=fork_name,
+            restore_session=session_file if session_file else False,
+        )
+
+        return {
+            "success": True,
+            "new_agent": new_agent,
+            "session_file": session_file,
+            "source_agent_id": agent_id,
         }
 
     def get_agent_list(self) -> List[Dict[str, Any]]:
@@ -940,6 +1068,11 @@ class AgentManager:
 
         # 添加参数
         cmd = base_cmd.copy()
+        # 扩展 Agent 类型（插件/主配置声明）声明的启动参数（拼在入口之后）
+        agent_type_spec = self._get_agent_type_spec(agent_type)
+        if agent_type_spec:
+            for arg in agent_type_spec.get("args") or []:
+                cmd.append(str(arg))
         cmd.extend(["--web-gateway-port", str(port)])
         cmd.append("--web-gateway")  # 启动为 WebSocket Gateway 模式
 

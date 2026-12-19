@@ -53,6 +53,8 @@ def test_register_and_query(clean_registry):
             "entry_point": "my_chat_agent",
             "description": "对话 Agent",
             "plugin": "demo_plugin",
+            "args": [],
+            "env": {},
         }
     ]
     assert agent_registry.get_plugin_agent_types("demo_plugin") == ["chat_agent"]
@@ -184,6 +186,139 @@ def test_agent_manager_entry_points_plugin_not_override_builtin(clean_registry):
     entry_points = manager._get_agent_entry_points()
     assert entry_points["agent"] == "jvs"
     assert entry_points["code_agent"] == "jca"
+
+
+def test_plugin_agent_types_passthrough_args_env(clean_registry):
+    """插件声明的 args/env 透传到 AgentTypeRegistry。"""
+    clean_registry.register_agent_types(
+        "demo_plugin",
+        [
+            {
+                "name": "acp_agent",
+                "entry_point": "my_acp_agent",
+                "description": "ACP",
+                "args": ["--mode", "acp"],
+                "env": {"FOO": "bar"},
+            }
+        ],
+    )
+    agent_registry = AgentTypeRegistry.instance()
+    agent_registry.load_plugin_agent_types()
+    agent_type = agent_registry.get("acp_agent")
+    assert agent_type is not None
+    assert agent_type.args == ["--mode", "acp"]
+    assert agent_type.env == {"FOO": "bar"}
+
+
+def _patch_config_agent_types(monkeypatch, entries):
+    """替换 config.get_plugin_agent_types 返回值（模拟主配置 agent_types）。"""
+    import jarvis.jarvis_utils.config as config_mod
+
+    monkeypatch.setattr(
+        config_mod, "get_plugin_agent_types", lambda: list(entries)
+    )
+
+
+def test_load_config_agent_types(clean_registry, monkeypatch):
+    """主配置 agent_types 以 plugin=None 注册，args/env 一并加载。"""
+    _patch_config_agent_types(
+        monkeypatch,
+        [
+            {
+                "name": "main_agent",
+                "entry_point": "main_entry",
+                "description": "主配置类型",
+                "args": ["--x"],
+                "env": {"K": "V"},
+            }
+        ],
+    )
+    agent_registry = AgentTypeRegistry.instance()
+    agent_registry.load_config_agent_types()
+    agent_type = agent_registry.get("main_agent")
+    assert agent_type is not None
+    assert agent_type.plugin is None
+    assert agent_type.entry_point == "main_entry"
+    assert agent_type.args == ["--x"]
+    assert agent_type.env == {"K": "V"}
+    # 主配置类型不参与插件撤销
+    assert agent_registry.unregister_by_plugin("demo_plugin") == 0
+    assert agent_registry.get("main_agent") is not None
+
+
+def test_config_agent_types_plugin_priority(clean_registry, monkeypatch):
+    """同名时插件声明优先，主配置同名项被跳过。"""
+    clean_registry.register_agent_types(
+        "demo_plugin",
+        [{"name": "shared", "entry_point": "plugin_entry", "description": "插件"}],
+    )
+    _patch_config_agent_types(
+        monkeypatch,
+        [{"name": "shared", "entry_point": "config_entry", "description": "主配置"}],
+    )
+    agent_registry = AgentTypeRegistry.instance()
+    agent_registry.load_config_agent_types()
+    agent_registry.load_plugin_agent_types()
+    shared = agent_registry.get("shared")
+    assert shared is not None
+    assert shared.entry_point == "plugin_entry"
+    assert shared.plugin == "demo_plugin"
+
+
+def test_agent_manager_build_command_includes_type_args(clean_registry):
+    """_build_command 将扩展类型声明的 args 拼在入口之后。"""
+    clean_registry.register_agent_types(
+        "demo_plugin",
+        [
+            {
+                "name": "acp_agent",
+                "entry_point": "my_acp_agent",
+                "args": ["--mode", "acp"],
+            }
+        ],
+    )
+    agent_registry = AgentTypeRegistry.instance()
+    agent_registry.load_plugin_agent_types()
+
+    from jarvis.jarvis_web_gateway.agent_manager import AgentManager
+
+    manager = AgentManager.__new__(AgentManager)
+    cmd = manager._build_command(
+        agent_type="acp_agent",
+        port=12345,
+        llm_group="default",
+        tool_group="default",
+        config_file=None,
+        task=None,
+        additional_args=None,
+    )
+    assert cmd[0].endswith("my_acp_agent")
+    assert cmd[1:3] == ["--mode", "acp"]
+    assert "--web-gateway-port" in cmd
+
+
+def test_agent_manager_type_spec_env(clean_registry):
+    """_get_agent_type_spec 返回扩展类型的 env；内置类型返回 None。"""
+    clean_registry.register_agent_types(
+        "demo_plugin",
+        [
+            {
+                "name": "acp_agent",
+                "entry_point": "my_acp_agent",
+                "env": {"ACP_FOO": "1"},
+            }
+        ],
+    )
+    agent_registry = AgentTypeRegistry.instance()
+    agent_registry.load_plugin_agent_types()
+
+    from jarvis.jarvis_web_gateway.agent_manager import AgentManager
+
+    manager = AgentManager.__new__(AgentManager)
+    spec = manager._get_agent_type_spec("acp_agent")
+    assert spec is not None
+    assert spec["env"] == {"ACP_FOO": "1"}
+    assert manager._get_agent_type_spec("agent") is None
 
 
 def test_agent_manager_create_agent_validates_plugin_type(clean_registry):

@@ -9,6 +9,7 @@ PluginRegistry 是进程内全局单例，被 ToolRegistry / RulesManager 在加
 事实来源，不依赖路径反推，而是显式登记。
 """
 
+from typing import Any
 from typing import Callable
 from typing import Dict
 from typing import List
@@ -127,8 +128,9 @@ class PluginRegistry:
         self._plugin_audit_sinks: Dict[str, Set[str]] = {}
         self._plugin_audit_event_types: Dict[str, Set[str]] = {}
         self._plugin_message_types: Dict[str, Set[str]] = {}
-        # 插件名 -> {Agent 类型名 -> {"entry_point": str, "description": str}}
-        self._plugin_agent_types: Dict[str, Dict[str, Dict[str, str]]] = {}
+        # 插件名 -> {Agent 类型名 -> {"entry_point": str, "description": str,
+        #                              "args": List[str], "env": Dict[str, str]}}
+        self._plugin_agent_types: Dict[str, Dict[str, Dict[str, Any]]] = {}
         # 插件名 -> {路由键("METHOD path") -> {"path": str, "method": str, "handler": str}}
         self._plugin_gateway_routes: Dict[str, Dict[str, Dict[str, str]]] = {}
         # 插件名 -> {中间件名 -> {"handler": str}}
@@ -449,6 +451,8 @@ class PluginRegistry:
         agent_type: str,
         entry_point: str = "",
         description: str = "",
+        args: Optional[List[str]] = None,
+        env: Optional[Dict[str, str]] = None,
     ) -> None:
         """登记插件注册的单个 Agent 类型（含入口点与描述元数据）。
 
@@ -457,10 +461,14 @@ class PluginRegistry:
             agent_type: Agent 类型名（创建 Agent 时 agent_type 使用）
             entry_point: 可执行入口（可执行文件/命令名）
             description: 类型描述
+            args: 启动参数（拼在可执行入口之后）
+            env: 子进程环境变量
         """
         self._plugin_agent_types.setdefault(plugin_name, {})[agent_type] = {
             "entry_point": entry_point,
             "description": description,
+            "args": list(args or []),
+            "env": dict(env or {}),
         }
 
     def register_agent_types(
@@ -471,6 +479,7 @@ class PluginRegistry:
         参数:
             plugin_name: 来源插件名
             agent_types: 类型声明列表，每项为含 name/entry_point/description 的字典
+                （可选 args/env）
         """
         if not agent_types:
             return
@@ -480,11 +489,15 @@ class PluginRegistry:
             name = entry.get("name")
             if not name:
                 continue
+            raw_args = entry.get("args")
+            raw_env = entry.get("env")
             self.register_agent_type(
                 plugin_name,
                 str(name),
                 entry_point=str(entry.get("entry_point") or ""),
                 description=str(entry.get("description") or ""),
+                args=raw_args if isinstance(raw_args, list) else None,
+                env=raw_env if isinstance(raw_env, dict) else None,
             )
 
     def register_gateway_route(
@@ -802,6 +815,24 @@ class PluginRegistry:
                 "description", ""
             )
         )
+
+    def get_plugin_agent_type_args(
+        self, plugin_name: str, agent_type: str
+    ) -> List[str]:
+        """返回插件登记的 Agent 类型的启动参数。"""
+        raw = self._plugin_agent_types.get(plugin_name, {}).get(agent_type, {}).get(
+            "args", []
+        )
+        return [str(a) for a in raw] if isinstance(raw, list) else []
+
+    def get_plugin_agent_type_env(
+        self, plugin_name: str, agent_type: str
+    ) -> Dict[str, str]:
+        """返回插件登记的 Agent 类型的环境变量。"""
+        raw = self._plugin_agent_types.get(plugin_name, {}).get(agent_type, {}).get(
+            "env", {}
+        )
+        return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
 
     def get_plugin_gateway_routes(self, plugin_name: str) -> List[str]:
         """返回插件登记的网关路由键列表（"METHOD path"）。"""

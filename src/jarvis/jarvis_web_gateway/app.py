@@ -96,6 +96,7 @@ from jarvis.jarvis_web_gateway.node_protocol import (
     AGENT_STOP_REQUEST,
     AGENT_DELETE_REQUEST,
     AGENT_REGENERATE_REQUEST,
+    AGENT_FORK_REQUEST,
     NODE_HTTP_PROXY_REQUEST,
     AGENT_WS_OPEN_REQUEST,
     AGENT_WS_SEND_REQUEST,
@@ -3207,6 +3208,8 @@ def create_app(
         from jarvis.jarvis_tools.plugin_registry import PluginRegistry
 
         agent_type_registry = AgentTypeRegistry.instance()
+        # 先加载主配置 agent_types，再加载插件声明（同名时插件优先）
+        agent_type_registry.load_config_agent_types()
         agent_type_registry.load_plugin_agent_types()
         PluginRegistry.instance().set_agent_type_revoker(
             agent_type_registry.unregister_by_plugin
@@ -3364,6 +3367,17 @@ def create_app(
         if lsp_pool is not None:
             try:
                 await lsp_pool.shutdown()
+            except Exception as e:
+                save_exception(
+                    e,
+                    module="jarvis_web_gateway.app",
+                    function="lifespan",
+                )
+        # 回收全部 ACP 会话子进程（同上，需显式接入 lifespan）
+        acp_manager = getattr(app.state, "acp_session_manager", None)
+        if acp_manager is not None:
+            try:
+                await acp_manager.shutdown()
             except Exception as e:
                 save_exception(
                     e,
@@ -5121,6 +5135,264 @@ def create_app(
             logger.warning("[lsp_bridge] WS 桥接异常 (server_id=%s): %s", server_id, e)
         finally:
             lsp_process_pool.unsubscribe(proc)
+
+    # ------------------------------------------------------------------
+    # ACP（Agent Client Protocol）桥接：网关作为 ACP client 驱动外部 ACP agent
+    # ------------------------------------------------------------------
+    from jarvis.jarvis_web_gateway.acp_bridge import AcpSessionManager
+
+    acp_manager = AcpSessionManager.instance()
+    # 供 lifespan 在应用退出时回收 ACP 子进程（自定义 lifespan 下需显式接入）
+    app.state.acp_session_manager = acp_manager
+
+    def _acp_user_from_request(request: Request) -> Dict[str, Any]:
+        """取当前请求的用户信息（verify_token 已写入 request.state.user_info）。"""
+        return getattr(request.state, "user_info", None) or {}
+
+    @app.get("/api/acp/agent-types", dependencies=[Depends(verify_token)])
+    async def api_acp_list_agent_types() -> Dict[str, Any]:
+        """列出可作为 ACP agent 启动的 agent_types（来自 AgentTypeRegistry）。"""
+        from jarvis.jarvis_web_gateway.agent_types import AgentTypeRegistry
+
+        return {
+            "success": True,
+            "agent_types": AgentTypeRegistry.instance().list_agent_types(),
+        }
+
+    @app.get("/api/acp/sessions", dependencies=[Depends(verify_token)])
+    async def api_acp_list_sessions(request: Request) -> Dict[str, Any]:
+        """列出当前用户可读的 ACP 会话。"""
+        user_info = _acp_user_from_request(request)
+        user_id = user_info.get("user_id")
+        is_admin = bool(user_info.get("is_admin"))
+        sessions = []
+        for item in acp_manager.list_sessions():
+            session = acp_manager.get(item["session_id"])
+            if session is None:
+                continue
+            if acp_manager.check_access(session, user_id, is_admin, need="read"):
+                sessions.append(item)
+        return {"success": True, "sessions": sessions}
+
+    @app.post("/api/acp/sessions", dependencies=[Depends(verify_token)])
+    async def api_acp_create_session(
+        request: Request, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """创建 ACP 会话。
+
+        请求体：``{"agent_type": str, "working_dir": str, "access_acl": {...}}``
+        """
+        user_info = _acp_user_from_request(request)
+        user_id = user_info.get("user_id")
+        agent_type = str(body.get("agent_type") or "").strip()
+        working_dir = str(body.get("working_dir") or "").strip()
+        if not agent_type:
+            return {"success": False, "error": "agent_type is required"}
+        if not working_dir:
+            return {"success": False, "error": "working_dir is required"}
+        access_acl = body.get("access_acl") or {}
+        if not isinstance(access_acl, dict):
+            return {"success": False, "error": "access_acl must be an object"}
+        try:
+            session = await acp_manager.create_session(
+                agent_type=agent_type,
+                working_dir=working_dir,
+                owner_id=user_id,
+                access_acl=access_acl,
+            )
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+        return {"success": True, "session": session.to_dict()}
+
+    @app.post("/api/acp/sessions/{session_id}/prompt", dependencies=[Depends(verify_token)])
+    async def api_acp_prompt(
+        request: Request, session_id: str, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """向 ACP 会话发送一条文本提示并等待完成。
+
+        请求体：``{"text": str}``
+        """
+        from fastapi import HTTPException
+
+        user_info = _acp_user_from_request(request)
+        user_id = user_info.get("user_id")
+        is_admin = bool(user_info.get("is_admin"))
+        session = acp_manager.get(session_id)
+        if session is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": "ACP session not found"},
+            )
+        if not acp_manager.check_access(session, user_id, is_admin, need="interact"):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "PERMISSION_DENIED",
+                    "message": "No interact access to this ACP session",
+                },
+            )
+        text = str(body.get("text") or "")
+        if not text.strip():
+            return {"success": False, "error": "text is required"}
+        try:
+            result = await acp_manager.prompt(session, text)
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+        return {"success": True, "result": result}
+
+    @app.post("/api/acp/sessions/{session_id}/cancel", dependencies=[Depends(verify_token)])
+    async def api_acp_cancel(request: Request, session_id: str) -> Dict[str, Any]:
+        """取消 ACP 会话当前进行中的 prompt。"""
+        from fastapi import HTTPException
+
+        user_info = _acp_user_from_request(request)
+        user_id = user_info.get("user_id")
+        is_admin = bool(user_info.get("is_admin"))
+        session = acp_manager.get(session_id)
+        if session is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": "ACP session not found"},
+            )
+        if not acp_manager.check_access(session, user_id, is_admin, need="interact"):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "PERMISSION_DENIED",
+                    "message": "No interact access to this ACP session",
+                },
+            )
+        await acp_manager.cancel(session)
+        return {"success": True}
+
+    @app.delete("/api/acp/sessions/{session_id}", dependencies=[Depends(verify_token)])
+    async def api_acp_close_session(
+        request: Request, session_id: str
+    ) -> Dict[str, Any]:
+        """关闭 ACP 会话（仅 owner/admin 可关闭）。"""
+        from fastapi import HTTPException
+
+        user_info = _acp_user_from_request(request)
+        user_id = user_info.get("user_id")
+        is_admin = bool(user_info.get("is_admin"))
+        session = acp_manager.get(session_id)
+        if session is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": "ACP session not found"},
+            )
+        if not (
+            is_admin
+            or not user_id
+            or user_id == "system"
+            or session.owner_id == user_id
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "PERMISSION_DENIED",
+                    "message": "Only owner or admin can close this ACP session",
+                },
+            )
+        await acp_manager.close_session(session_id)
+        return {"success": True}
+
+    @app.websocket("/api/acp/sessions/{session_id}/ws")
+    async def acp_session_websocket_endpoint(
+        websocket: WebSocket, session_id: str
+    ) -> None:
+        """ACP 会话事件订阅 + 权限决策回填 WebSocket。
+
+        服务端推送：
+          - ``session_update``：ACP session/update 通知（结构化 JSON）
+          - ``permission_request``：agent 请求权限（前端需回填 decision）
+        客户端发送：
+          - ``{"type": "permission_response", "request_id": str, "decision": str}``
+          - ``{"type": "ping"}``
+        """
+        auth_payload = _extract_auth_from_headers(websocket)
+        if auth_payload is not None:
+            authorized, reason = gateway._check_auth(auth_payload)
+        else:
+            authorized = False
+            reason = "Authentication required"
+        if not authorized:
+            await websocket.accept(subprotocol="jarvis-ws")
+            await _send_error(websocket, "AUTH_FAILED", reason or "Invalid token")
+            await websocket.close(code=4401, reason="Unauthorized")
+            return
+
+        user_info = (auth_payload or {}).get("user_info") or {}
+        user_id = user_info.get("user_id")
+        is_admin = bool(user_info.get("is_admin"))
+        session = acp_manager.get(session_id)
+        if session is None:
+            await websocket.accept(subprotocol="jarvis-ws")
+            await _send_error(
+                websocket, "NOT_FOUND", f"ACP session not found: {session_id}"
+            )
+            await websocket.close(code=4404, reason="Not found")
+            return
+        if not acp_manager.check_access(session, user_id, is_admin, need="read"):
+            await websocket.accept(subprotocol="jarvis-ws")
+            await _send_error(
+                websocket, "FORBIDDEN", "No read access to this ACP session"
+            )
+            await websocket.close(code=4403, reason="Forbidden")
+            return
+        can_interact = acp_manager.check_access(
+            session, user_id, is_admin, need="interact"
+        )
+
+        await websocket.accept(subprotocol="jarvis-ws")
+
+        async def _send_to_ws(message: Dict[str, Any]) -> None:
+            await websocket.send_text(json.dumps(message, ensure_ascii=False))
+
+        # 同一会话仅支持一个事件订阅者（后连覆盖前者）
+        session.sender = _send_to_ws
+        try:
+            while True:
+                text = await websocket.receive_text()
+                try:
+                    message = json.loads(text)
+                except json.JSONDecodeError:
+                    logger.warning(
+                        "[acp_bridge] 收到非 JSON 的 WS 消息，已忽略 (session_id=%s)",
+                        session_id,
+                    )
+                    continue
+                if not isinstance(message, dict):
+                    continue
+                msg_type = message.get("type")
+                if msg_type == "ping":
+                    await _send_to_ws({"type": "pong"})
+                elif msg_type == "permission_response":
+                    if not can_interact:
+                        await _send_error(
+                            websocket, "FORBIDDEN", "No interact access"
+                        )
+                        continue
+                    request_id = str(message.get("request_id") or "")
+                    decision = str(message.get("decision") or "reject_once")
+                    ok = acp_manager.resolve_permission(
+                        session, request_id, decision
+                    )
+                    if not ok:
+                        await _send_error(
+                            websocket,
+                            "UNKNOWN_REQUEST",
+                            f"permission request not found: {request_id}",
+                        )
+        except WebSocketDisconnect:
+            pass
+        except Exception as e:
+            logger.warning(
+                "[acp_bridge] WS 桥接异常 (session_id=%s): %s", session_id, e
+            )
+        finally:
+            if session.sender is _send_to_ws:
+                session.sender = None
 
     # 浏览器扩展 WebSocket：用户浏览器内的插件主动连出到网关
     @app.websocket("/api/browser-ext/ws")
@@ -8305,6 +8577,99 @@ def create_app(
                 return {"success": True, "data": result}
             # 本地重生
             result = agent_manager.regenerate_agent(agent_id)
+            new_agent = result.get("new_agent") or {}
+            if new_agent.get("agent_id"):
+                node_runtime.agent_route_registry.register(
+                    AgentRouteInfo(
+                        agent_id=new_agent["agent_id"],
+                        node_id=new_agent.get("node_id", node_runtime.local_node_id),
+                        status=new_agent.get("status", "running"),
+                        working_dir=new_agent.get("working_dir"),
+                        port=new_agent.get("port"),
+                    )
+                )
+            return {"success": True, "data": result}
+        except Exception as e:
+            return {
+                "success": False,
+                "error": {"code": "INTERNAL_ERROR", "message": str(e)},
+            }
+
+    # HTTP API：Agent 分叉（保存会话→按原配置新建，原 Agent 不退出）
+    @app.post("/api/agents/{agent_id}/fork", dependencies=[Depends(verify_token)])
+    async def fork_agent(
+        agent_id: str,
+        request: Request,
+        node_id: str = "",
+        name: str = "",
+    ) -> Dict[str, Any]:
+        """分叉 Agent：保存当前会话后按原配置新建一个 Agent，原 Agent 继续运行。
+
+        与 regenerate 类似，但不会删除原 Agent。新 Agent 使用保存的会话恢复现场，
+        配置（模型组/工具组/任务等）保持不变。
+        """
+        # 权限检查：只有 owner 或 admin 可以分叉 Agent（与 regenerate 一致）
+        user_info = getattr(request.state, "user_info", None)
+        if user_info and user_info.get("user_id") != "system":
+            is_admin = user_info.get("is_admin", False)
+            if not is_admin:
+                agent_info = agent_manager.get_agent(agent_id)
+                if (
+                    agent_info
+                    and agent_info.owner_id
+                    and agent_info.owner_id != user_info.get("user_id")
+                ):
+                    if not permission_manager.check_permission(
+                        user_info["user_id"], "agent:delete"
+                    ):
+                        return {
+                            "success": False,
+                            "error": {
+                                "code": "FORBIDDEN",
+                                "message": "You can only fork your own agents",
+                            },
+                        }
+        try:
+            resolved_target_node = str(node_id or "").strip()
+            route = node_runtime.agent_route_registry.get(agent_id)
+            if not resolved_target_node and route is not None:
+                resolved_target_node = str(route.node_id or "").strip()
+            fork_name = str(name or "").strip() or None
+            if resolved_target_node and resolved_target_node not in (
+                node_runtime.local_node_id,
+                "master",
+            ):
+                response = await node_connection_manager.send_request_to_node(
+                    resolved_target_node,
+                    AGENT_FORK_REQUEST,
+                    {"agent_id": agent_id, "name": fork_name},
+                )
+                payload = response.get("payload") or {}
+                if not payload.get("success"):
+                    error = payload.get("error") or {}
+                    return {
+                        "success": False,
+                        "error": {
+                            "code": error.get("code", "AGENT_FORK_FAILED"),
+                            "message": error.get("message", "Remote agent fork failed"),
+                        },
+                    }
+                # 远程分叉后新 Agent 在目标节点，注册其路由
+                result = payload.get("result") or {}
+                new_agent = result.get("new_agent") or {}
+                if new_agent.get("agent_id"):
+                    node_runtime.agent_route_registry.register(
+                        AgentRouteInfo(
+                            agent_id=new_agent["agent_id"],
+                            node_id=new_agent.get("node_id", resolved_target_node),
+                            status=new_agent.get("status", "running"),
+                            working_dir=new_agent.get("working_dir"),
+                            port=new_agent.get("port"),
+                        )
+                    )
+                return {"success": True, "data": result}
+            # 本地分叉
+            result = agent_manager.fork_agent(agent_id, name=fork_name)
             new_agent = result.get("new_agent") or {}
             if new_agent.get("agent_id"):
                 node_runtime.agent_route_registry.register(
@@ -13476,6 +13841,18 @@ def create_app(
             agent_id = normalized_path[len("/agents/") : -len("/regenerate")].strip("/")
             result = await regenerate_agent(
                 agent_id, _mock_req, str(payload.get("node_id") or "")
+            )
+        elif (
+            normalized_path.startswith("/agents/")
+            and normalized_path.endswith("/fork")
+            and normalized_method == "POST"
+        ):
+            agent_id = normalized_path[len("/agents/") : -len("/fork")].strip("/")
+            result = await fork_agent(
+                agent_id,
+                _mock_req,
+                str(payload.get("node_id") or ""),
+                str(payload.get("name") or ""),
             )
         elif normalized_path == "/timers" or normalized_path.startswith("/timers/"):
             # 定时任务：支持跨节点 list/create/get/delete（子节点复用本节点接口）

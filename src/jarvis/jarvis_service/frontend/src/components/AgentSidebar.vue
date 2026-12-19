@@ -474,6 +474,7 @@ const emit = defineEmits([
   'startResize',
   'editAccess',
   'regenerateAgent',
+  'forkAgent',
 ])
 
 // 监听 agentStatuses 变化，当 agent 状态从等待输入变为非等待输入时清除点击标记

@@ -56,7 +56,7 @@ class GatewayManagerTool:
     description = """管理多 Agent 与网关的通信协作，以及节点、定时任务、群组与聊天等编排操作。
 
 每次调用只能执行一个 operation（见 operation 参数），其余参数随 operation 而异。操作大致分几类：
-- Agent：send_to_agent 向 Agent 发消息；list_agents 列出 Agent；create_agent 创建 Agent；delete_agent 删除 Agent；regenerate_agent 无损重生 Agent；get_node_secret 取节点连接密钥
+- Agent：send_to_agent 向 Agent 发消息；list_agents 列出 Agent；create_agent 创建 Agent；delete_agent 删除 Agent；regenerate_agent 无损重生 Agent；fork_agent 分叉 Agent（保存会话后按原配置新建一个，原 Agent 不退出）；get_node_secret 取节点连接密钥
 - 节点/网关：list_nodes 节点信息；get_topology 网络拓扑（master 为中心的子节点星型连接 + 各 Agent 所在节点 + Agent 经 proxy_node 代理访问模型的链路）；get_master_url 查当前节点使用的 master 网关地址；list_model_groups 模型组列表；list_directory 目录浏览；exec_command 在指定节点执行 shell 命令（需 command，可选 node_id/working_dir/timeout）；update_nodes_code 更新所有节点代码；restart_nodes 一键重启节点服务
 - 定时任务：create_timer / list_timers / get_timer / delete_timer
 - 群组：create_group / list_groups / get_group / join_group / leave_group / send_group_message
@@ -95,6 +95,7 @@ class GatewayManagerTool:
                     "leave_group",
                     "send_group_message",
                     "regenerate_agent",
+                    "fork_agent",
                     "chat_list_rooms",
                     "chat_get_online_clients",
                     "list_sessions",
@@ -111,7 +112,7 @@ class GatewayManagerTool:
                     {"type": "string"},
                     {"type": "array", "items": {"type": "string"}},
                 ],
-                "description": "目标 Agent 的 ID（send_to_agent 操作必填；delete_agent 操作必填；regenerate_agent 操作必填）。支持单个 ID 字符串或 ID 数组。",
+                "description": "目标 Agent 的 ID（send_to_agent 操作必填；delete_agent 操作必填；regenerate_agent 操作必填；fork_agent 操作必填）。支持单个 ID 字符串或 ID 数组。",
             },
             "message": {
                 "type": "string",
@@ -128,7 +129,7 @@ class GatewayManagerTool:
             # list_model_groups / create_agent / list_directory 操作的参数
             "node_id": {
                 "type": "string",
-                "description": "目标节点 ID（send_to_agent 操作可选，未指定时自动查询 Agent 所在节点；list_model_groups 操作可选，默认为 master；create_agent 操作可选，默认为本节点；list_directory 操作可选，默认为本节点；delete_agent 操作可选，默认为本节点；regenerate_agent 操作可选，默认为本节点）",
+                "description": "目标节点 ID（send_to_agent 操作可选，未指定时自动查询 Agent 所在节点；list_model_groups 操作可选，默认为 master；create_agent 操作可选，默认为本节点；list_directory 操作可选，默认为本节点；delete_agent 操作可选，默认为本节点；regenerate_agent 操作可选，默认为本节点；fork_agent 操作可选，默认为本节点）",
             },
             # list_directory 操作的参数
             "path": {
@@ -492,6 +493,27 @@ class GatewayManagerTool:
                     }
                 else:
                     return self._regenerate_agent(agent_id=agent_id, node_id=node_id)
+            elif action == "fork_agent":
+                # 支持批量分叉
+                if isinstance(agent_id, list):
+                    results = []
+                    for single_id in agent_id:
+                        result = self._fork_agent(
+                            agent_id=single_id, node_id=node_id
+                        )
+                        results.append({"agent_id": single_id, **result})
+
+                    # 判断整体是否成功
+                    all_success = all(r.get("success", False) for r in results)
+                    return {
+                        "success": all_success,
+                        "stdout": json.dumps(results, ensure_ascii=False, indent=2),
+                        "stderr": ""
+                        if all_success
+                        else "Some agents failed to fork",
+                    }
+                else:
+                    return self._fork_agent(agent_id=agent_id, node_id=node_id)
             else:
                 return {
                     "success": False,
@@ -2752,6 +2774,73 @@ class GatewayManagerTool:
             "stdout": json.dumps(
                 {
                     "message": f"Agent {agent_id} regenerated successfully",
+                    "session_file": session_file,
+                    "new_agent": new_agent,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            "stderr": "",
+        }
+
+    def _fork_agent(
+        self, agent_id: Optional[str] = None, node_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """分叉指定 Agent：保存会话后按原配置新建一个，原 Agent 不退出。
+
+        通过网关侧 POST /api/agents/{agent_id}/fork 接口完成「保存会话 → 按原配置
+        新建（恢复会话）」流程；与 regenerate 不同，原 Agent 不会被删除。
+
+        参数:
+            agent_id: 要分叉的 Agent ID（必填）
+            node_id: 目标节点 ID，默认为空（表示本节点）
+        返回:
+            Dict[str, Any]: 分叉结果
+        """
+        if not agent_id:
+            return {"success": False, "stdout": "", "stderr": "agent_id is required"}
+        err = self._get_master_url("fork agent")
+        if err:
+            return err
+        # 解析节点 ID（校验目标节点是否存在；子节点场景由网关按 node_id 转发）
+        try:
+            resolved_node_id = self._resolve_node_id(agent_id, node_id)
+        except ValueError as e:
+            return {"success": False, "stdout": "", "stderr": str(e)}
+        # 调用网关侧分叉接口。请求始终发往 master，node_id 作为 query 参数
+        # 传递：目标在子节点时由 master 路由转发到对应子节点执行分叉。
+        fork_path = f"/api/agents/{agent_id}/fork"
+        if resolved_node_id:
+            fork_path += f"?node_id={resolved_node_id}"
+        result = self._request_gateway(
+            method="POST",
+            path=fork_path,
+            error_prefix=f"Failed to fork agent {agent_id}",
+        )
+        if not result["success"]:
+            return {"success": False, "stdout": "", "stderr": result["error"]}
+        gateway_data = result["data"]
+        if not gateway_data.get("success"):
+            error_info = gateway_data.get("error", {})
+            error_msg = (
+                error_info.get("message", "unknown error")
+                if isinstance(error_info, dict)
+                else str(error_info)
+            )
+            return {
+                "success": False,
+                "stdout": "",
+                "stderr": f"Gateway returned error: {error_msg}",
+            }
+        # 成功：返回分叉结果（新 Agent 信息 + 保存的会话文件）
+        fork_result = gateway_data.get("data") or {}
+        new_agent = fork_result.get("new_agent") or {}
+        session_file = fork_result.get("session_file")
+        return {
+            "success": True,
+            "stdout": json.dumps(
+                {
+                    "message": f"Agent {agent_id} forked successfully",
                     "session_file": session_file,
                     "new_agent": new_agent,
                 },

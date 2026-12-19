@@ -1224,6 +1224,45 @@ describe('useAgents', () => {
     const body = JSON.parse(createCall.opts.body)
     expect(body.task).toBe('初始任务')
   })
+  it('forkAgent：确认后调用后端 /fork 接口，不删除原 Agent，并打开新 Agent 面板', async () => {
+    const { api, showConfirm, fetchWithAuth, showToast, openAgentInPanel } = makeHarness()
+    const calls = []
+    fetchWithAuth.mockImplementation(async (url, opts = {}) => {
+      calls.push({ url, opts })
+      if (url.includes('/fork')) {
+        return { ok: true, json: async () => ({ success: true, data: { new_agent: { agent_id: 'a2', node_id: 'master' }, session_file: '/tmp/s-fork.json', source_agent_id: 'a1' } }) }
+      }
+      return { ok: true, json: async () => ({ success: true }) }
+    })
+    api.forkAgent({ agent_id: 'a1', node_id: 'master', name: 'x', agent_type: 'agent', working_dir: '/w', task: '初始任务' })
+    expect(showConfirm).toHaveBeenCalled()
+    const confirmCb = showConfirm.mock.calls[0][1]
+    await confirmCb()
+    expect(showToast).toHaveBeenCalledWith('Agent 分叉成功', 'success')
+    // 不应发起 DELETE 请求（原 Agent 不删除）
+    expect(calls.some(c => c.opts.method === 'DELETE')).toBe(false)
+    // 不再走「保存会话 + POST /agents」两步式，而是直接调用后端 fork 接口
+    expect(calls.some(c => c.url.includes('/sessions/save'))).toBe(false)
+    expect(calls.some(c => c.opts.method === 'POST' && c.url.endsWith('/agents'))).toBe(false)
+    const forkCall = calls.find(c => c.opts.method === 'POST' && c.url.includes('/agents/a1/fork'))
+    expect(forkCall).toBeTruthy()
+    expect(forkCall.url).toContain('node_id=master')
+    expect(openAgentInPanel).toHaveBeenCalledWith({ agent_id: 'a2', node_id: 'master' })
+  })
+  it('forkAgent：后端返回失败时提示错误且不打开面板', async () => {
+    const { api, showConfirm, fetchWithAuth, openAgentInPanel } = makeHarness()
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    fetchWithAuth.mockImplementation(async () => ({
+      ok: true,
+      json: async () => ({ success: false, error: { message: 'Agent not found' } })
+    }))
+    api.forkAgent({ agent_id: 'a1', node_id: 'master', agent_type: 'agent', working_dir: '/w' })
+    const confirmCb = showConfirm.mock.calls[0][1]
+    await confirmCb()
+    expect(alertSpy).toHaveBeenCalledWith('分叉失败：Agent not found')
+    expect(openAgentInPanel).not.toHaveBeenCalled()
+    alertSpy.mockRestore()
+  })
   it('batchDeleteAgents：无选中时提示', async () => {
     const { api, showToast, selectedAgents } = makeHarness()
     selectedAgents.value = new Set()

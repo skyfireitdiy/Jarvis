@@ -427,7 +427,7 @@
     },
     "agent_types": {
       "type": "array",
-      "description": "插件 Agent 类型扩展点：插件声明的全新 Agent 类型列表（对象数组，每项含 name/entry_point/description），创建 Agent 时 agent_type 可选用插件注册的类型，由 entry_point 可执行入口启动，安装后自动注册到 AgentTypeRegistry",
+      "description": "Agent 类型扩展点：声明全新 Agent 类型列表（对象数组，每项含 name/entry_point/description/args/env），创建 Agent 时 agent_type 可选用注册的类型，由 entry_point 可执行入口启动，安装后自动注册到 AgentTypeRegistry。主配置与插件 config.yaml 均可声明，同名时插件优先",
       "items": {
         "type": "object",
         "properties": {
@@ -442,6 +442,22 @@
           "description": {
             "type": "string",
             "description": "类型描述"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "启动参数（拼在可执行入口之后）",
+            "default": []
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "子进程环境变量（合并到 Agent 子进程环境）",
+            "default": {}
           }
         },
         "required": ["name", "entry_point"],

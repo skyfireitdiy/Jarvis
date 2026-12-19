@@ -84,6 +84,8 @@ dependencies = [
     # pillow 用于图片读取；重型后端（rapidocr/paddleocr/easyocr）见 optional-dependencies
     "pytesseract>=0.3.10",
     "pillow>=10.0.0",
+    # ACP（Agent Client Protocol）：Web Gateway 作为 ACP client 驱动外部 ACP agent
+    "agent-client-protocol==1.1.0",
     ]
     requires-python = "==3.12.*"
 

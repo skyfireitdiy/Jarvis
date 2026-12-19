@@ -42,6 +42,8 @@ from .node_protocol import (
     AGENT_DELETE_RESPONSE,
     AGENT_REGENERATE_REQUEST,
     AGENT_REGENERATE_RESPONSE,
+    AGENT_FORK_REQUEST,
+    AGENT_FORK_RESPONSE,
     AGENT_WS_CLOSE_REQUEST,
     AGENT_WS_CLOSE_RESPONSE,
     AGENT_WS_OPEN_REQUEST,
@@ -376,6 +378,10 @@ class NodeConnectionManager:
                     continue
                 if message_type == AGENT_REGENERATE_REQUEST:
                     response = self._handle_agent_regenerate_request(next_message)
+                    await websocket.send_json(response)
+                    continue
+                if message_type == AGENT_FORK_REQUEST:
+                    response = self._handle_agent_fork_request(next_message)
                     await websocket.send_json(response)
                     continue
                 if message_type == AGENT_WS_REQUEST:
@@ -1470,6 +1476,42 @@ class NodeConnectionManager:
                 {
                     "success": False,
                     "error": {"code": "AGENT_REGENERATE_FAILED", "message": str(exc)},
+                },
+                request_id=request_id,
+            )
+
+    def _handle_agent_fork_request(
+        self, message: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """处理 Agent 分叉（fork）请求：保存会话后按原配置新建 Agent，原 Agent 不退出。"""
+        payload = message.get("payload") or {}
+        request_id = message.get("request_id")
+        agent_id = str(payload.get("agent_id") or "").strip()
+        name = payload.get("name")
+        try:
+            result = self._agent_manager.fork_agent(
+                agent_id, name=name if isinstance(name, str) and name else None
+            )
+            return build_node_message(
+                AGENT_FORK_RESPONSE,
+                {"success": True, "result": result},
+                request_id=request_id,
+            )
+        except KeyError as exc:
+            return build_node_message(
+                AGENT_FORK_RESPONSE,
+                {
+                    "success": False,
+                    "error": {"code": "AGENT_NOT_FOUND", "message": str(exc)},
+                },
+                request_id=request_id,
+            )
+        except Exception as exc:
+            return build_node_message(
+                AGENT_FORK_RESPONSE,
+                {
+                    "success": False,
+                    "error": {"code": "AGENT_FORK_FAILED", "message": str(exc)},
                 },
                 request_id=request_id,
             )
@@ -3046,6 +3088,14 @@ class ChildNodeClient:
                 if message_type == AGENT_REGENERATE_REQUEST:
                     response = (
                         self._node_connection_manager._handle_agent_regenerate_request(
+                            next_message
+                        )
+                    )
+                    await self._ws.send(json.dumps(response))
+                    continue
+                if message_type == AGENT_FORK_REQUEST:
+                    response = (
+                        self._node_connection_manager._handle_agent_fork_request(
                             next_message
                         )
                     )

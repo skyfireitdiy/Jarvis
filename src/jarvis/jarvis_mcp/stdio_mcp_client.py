@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 import json
 import os
+import queue
 import subprocess
+import threading
+import time
 from typing import Any
 from typing import Dict
 from typing import List
@@ -23,6 +26,11 @@ class StdioMcpClient(McpClient):
         self.config = config
         self.process: Optional[subprocess.Popen] = None
         self.protocol_version = "2025-03-26"  # MCP协议版本
+        # 请求超时（秒），可通过 config["timeout"] 覆盖
+        timeout_config = config.get("timeout", 30)
+        self.timeout = float(timeout_config)
+        self.request_id_counter = 0
+        self._stdout_queue: Optional[queue.Queue] = None
         self._start_process()
         self._initialize()
 
@@ -48,7 +56,7 @@ class StdioMcpClient(McpClient):
                 [command] + args,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
                 env=env,
                 text=True,
             )
@@ -77,8 +85,6 @@ class StdioMcpClient(McpClient):
                     f"初始化失败: {response.get('error', 'Unknown error')}"
                 )
 
-            response["result"]
-
             # 发送initialized通知 - 使用正确的方法名格式
             self._send_notification("notifications/initialized", {})
 
@@ -100,8 +106,14 @@ class StdioMcpClient(McpClient):
             raise RuntimeError("MCP process not started")
 
         try:
-            # 构建请求
-            request = {"jsonrpc": "2.0", "method": method, "params": params, "id": 1}
+            # 构建请求（自增 id，避免并发/乱序响应无法区分）
+            self.request_id_counter += 1
+            request = {
+                "jsonrpc": "2.0",
+                "method": method,
+                "params": params,
+                "id": self.request_id_counter,
+            }
 
             # 发送请求
             assert self.process.stdin is not None
@@ -109,13 +121,63 @@ class StdioMcpClient(McpClient):
             self.process.stdin.write(json.dumps(request) + "\n")
             self.process.stdin.flush()
 
-            # 读取响应
-            response = self.process.stdout.readline()
-            return cast(Dict[str, Any], json.loads(response))
+            # 读取响应（带超时，避免子进程不响应时永久阻塞）
+            response = self._read_line_with_timeout(self.timeout)
+            if response is None:
+                raise TimeoutError(f"等待响应超时: {method}")
+
+            # 跳过服务端主动推送的通知（无 id 或 id 不匹配）
+            expected_id = request["id"]
+            deadline = time.time() + self.timeout
+            while True:
+                try:
+                    data = json.loads(response)
+                except json.JSONDecodeError:
+                    data = None
+                if isinstance(data, dict) and data.get("id") == expected_id:
+                    return cast(Dict[str, Any], data)
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    raise TimeoutError(f"等待响应超时: {method}")
+                response = self._read_line_with_timeout(remaining)
+                if response is None:
+                    raise TimeoutError(f"等待响应超时: {method}")
 
         except Exception as e:
             PrettyOutput.auto_print(f"❌ 发送请求失败: {str(e)}")
             raise
+
+    def _read_line_with_timeout(self, timeout: float) -> Optional[str]:
+        """带超时地从子进程 stdout 读取一行
+
+        注意：不能用 select + buffered readline 混用（readline 会预读多行到
+        Python 缓冲区，select 只看内核 fd 是否就绪，导致缓冲区里已有的行被漏读）。
+        这里用后台线程逐行读入队列，主线程带超时取。
+
+        返回:
+            Optional[str]: 读取到的行；超时返回 None
+        """
+        if not self.process or not self.process.stdout:
+            return None
+        if self._stdout_queue is None:
+            out_queue: queue.Queue = queue.Queue()
+            self._stdout_queue = out_queue
+            stdout = self.process.stdout
+
+            def _reader() -> None:
+                try:
+                    for line in stdout:
+                        out_queue.put(line)
+                except Exception:
+                    pass
+                finally:
+                    out_queue.put(None)
+
+            threading.Thread(target=_reader, daemon=True).start()
+        try:
+            return self._stdout_queue.get(timeout=timeout)
+        except queue.Empty:
+            return None
 
     def _send_notification(self, method: str, params: Dict[str, Any]) -> None:
         """发送通知到MCP进程（不需要响应）
@@ -137,9 +199,7 @@ class StdioMcpClient(McpClient):
 
         except Exception as e:
             # 静默处理管道断开错误（进程退出时的正常情况）
-            if isinstance(e, (BrokenPipeError, OSError)) and (
-                e.errno == 32 if hasattr(e, "errno") else True
-            ):
+            if isinstance(e, (BrokenPipeError, OSError)):
                 return
             PrettyOutput.auto_print(f"❌ 发送通知失败: {str(e)}")
             raise
@@ -301,12 +361,16 @@ class StdioMcpClient(McpClient):
 
     def __del__(self):
         """清理资源"""
-        if self.process:
+        process = getattr(self, "process", None)
+        if process:
             try:
                 # 发送退出通知 - 使用通知而非请求
                 self._send_notification("notifications/exit", {})
                 # 等待进程结束
-                self.process.wait(timeout=1)
+                process.wait(timeout=1)
             except Exception:
                 # 如果进程没有正常退出，强制终止
-                self.process.kill()
+                try:
+                    process.kill()
+                except Exception:
+                    pass
