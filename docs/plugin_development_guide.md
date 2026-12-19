@@ -872,14 +872,45 @@ agent_types:
 **ACP 路径（网关内置 ACP client）**：Web Gateway 内置了 ACP（Agent Client Protocol）桥接（`src/jarvis/jarvis_web_gateway/acp_bridge.py`），网关作为 ACP client 通过 stdio 启动外部 ACP agent 子进程（如 Claude Code、Gemini CLI）。声明的 `entry_point`/`args`/`env` 直接作为 ACP agent 的启动命令与参数/环境。相关接口：
 
 - `GET /api/acp/agent-types`：列出可作为 ACP agent 的 agent_types；
-- `POST /api/acp/sessions`：创建 ACP 会话（`agent_type` + `working_dir` + 可选 `access_acl`）；
+- `POST /api/acp/sessions`：创建 ACP 会话（`agent_type` + `working_dir` + 可选 `access_acl` + 可选 `mcp_servers`）；
 - `GET /api/acp/sessions`：列出当前用户可读的会话；
 - `POST /api/acp/sessions/{id}/prompt`：发送提示并等待完成；
 - `POST /api/acp/sessions/{id}/cancel`：取消当前 prompt；
 - `DELETE /api/acp/sessions/{id}`：关闭会话（owner/admin）；
-- `WS /api/acp/sessions/{id}/ws`：订阅 `session_update` 事件并回填 `permission_response` 权限决策。
+- `WS /api/acp/sessions/{id}/ws`：订阅事件并回填 `permission_response` / `elicitation_response` 决策。
 
-会话带 `owner_id`/`access_acl`（`read`/`interact`），语义与 `AgentInfo` 一致；文件系统能力（`fs/read_text_file`/`fs/write_text_file`）按 ACP 协议由 client（网关）提供，网关侧直接读写并限制在会话 `working_dir` 内（相对路径按 `working_dir` 解析，越界或符号链接逃逸一律拒绝）。
+**会话级能力路由**（均需 `verify_token`，返回 `{"success": true, "result": ...}` 或 `{"success": false, "error": ...}`；读权限 `read`，其余 `interact`）：
+
+- `POST /api/acp/sessions/{id}/mode`（`mode_id`）：切换会话模式；
+- `POST /api/acp/sessions/{id}/config`（`config_id` + `value`）：设置会话配置项；
+- `POST /api/acp/sessions/{id}/title`（`title`）：设置会话标题；
+- `GET /api/acp/sessions/{id}/status`：查询会话状态；
+- `GET /api/acp/sessions/{id}/options`：查询可用模式与配置项；
+- `POST /api/acp/sessions/{id}/fork`（`cwd` / `cursor_id`）：fork 会话；
+- `POST /api/acp/sessions/{id}/load`（`acp_session_id` / `cwd`）：加载指定 ACP 会话；
+- `POST /api/acp/sessions/{id}/resume`（`acp_session_id` / `cwd`）：恢复指定 ACP 会话；
+- `GET /api/acp/sessions/{id}/agent-sessions`（query `cwd`/`cursor`/`archived`）：列出 agent 侧会话；
+- `DELETE /api/acp/sessions/{id}/agent-sessions`（query `acp_session_id`）：删除 agent 侧会话；
+- `POST /api/acp/sessions/{id}/archive`（`unarchive`）：归档/取消归档会话；
+- `POST /api/acp/sessions/{id}/close-agent-session`：关闭 agent 侧会话（不销毁网关侧会话记录）；
+- `POST /api/acp/sessions/{id}/authenticate`（`method_id`）：触发 agent 认证；
+- `GET /api/acp/sessions/{id}/auth-status`：查询 agent 认证状态；
+- `POST /api/acp/sessions/{id}/logout`：登出 agent；
+- `GET /api/acp/sessions/{id}/providers`：列出 agent 侧 provider；
+- `POST /api/acp/sessions/{id}/providers`（`provider_id`/`api_type`/`base_url`/`headers`）：配置 provider；
+- `DELETE /api/acp/sessions/{id}/providers/{provider_id}`：禁用 provider。
+
+**客户端能力**（网关作为 ACP client 实现）：
+
+- **文件系统**：`fs/read_text_file`/`fs/write_text_file` 按 ACP 协议由 client（网关）提供，网关侧直接读写并限制在会话 `working_dir` 内（相对路径按 `working_dir` 解析，越界或符号链接逃逸一律拒绝）。
+- **终端**：`terminal/create`/`output`/`wait_for_exit`/`kill`/`release` 在网关侧启动子进程（cwd 限制在 `working_dir` 内），输出缓冲默认上限 1 MiB（超限丢头部并置 `truncated`）。
+- **MCP**：创建会话时传 `mcp_servers`（`stdio`/`sse`/`streamable`|`http` 配置列表），网关侧创建对应 MCP 客户端并响应 agent 的 `mcp/message`（支持 `ping`/`tools/list`/`tools/call`/`resources/list`/`resources/read`）。
+- **elicitation**：agent 的 `elicitation/create` 转发前端（WS 事件 `elicitation_request`），等待前端 `elicitation_response`（`action`: `accept`/`decline`/`cancel`，`content` 为表单值）；超时/取消按 `cancel` 处理；`elicitation/complete` 转发为 `elicitation_complete`。
+- **认证状态**：agent 的 `auth/status_update` 转发为 WS 事件 `auth_status_update`（`state` + `accounts`）。
+
+**unstable 协议**：elicitation / auth 状态 / session fork|archive|status|options|title|resume|close / auth status / providers 等 ACP unstable 方法需要 `use_unstable_protocol=True`，网关创建连接时已透传。
+
+会话带 `owner_id`/`access_acl`（`read`/`interact`），语义与 `AgentInfo` 一致。
 
 ### 14. 网关扩展（gateway/，可选）
 

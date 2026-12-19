@@ -5149,6 +5149,31 @@ def create_app(
         """取当前请求的用户信息（verify_token 已写入 request.state.user_info）。"""
         return getattr(request.state, "user_info", None) or {}
 
+    def _acp_require_session(
+        request: Request, session_id: str, need: str = "interact"
+    ) -> Any:
+        """取 ACP 会话并校验访问权限（NotFound -> 404，无权限 -> 403）。"""
+        from fastapi import HTTPException
+
+        user_info = _acp_user_from_request(request)
+        user_id = user_info.get("user_id")
+        is_admin = bool(user_info.get("is_admin"))
+        session = acp_manager.get(session_id)
+        if session is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "NOT_FOUND", "message": "ACP session not found"},
+            )
+        if not acp_manager.check_access(session, user_id, is_admin, need=need):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "PERMISSION_DENIED",
+                    "message": f"No {need} access to this ACP session",
+                },
+            )
+        return session
+
     @app.get("/api/acp/agent-types", dependencies=[Depends(verify_token)])
     async def api_acp_list_agent_types() -> Dict[str, Any]:
         """列出可作为 ACP agent 启动的 agent_types（来自 AgentTypeRegistry）。"""
@@ -5193,12 +5218,16 @@ def create_app(
         access_acl = body.get("access_acl") or {}
         if not isinstance(access_acl, dict):
             return {"success": False, "error": "access_acl must be an object"}
+        mcp_servers = body.get("mcp_servers") or []
+        if not isinstance(mcp_servers, list):
+            return {"success": False, "error": "mcp_servers must be a list"}
         try:
             session = await acp_manager.create_session(
                 agent_type=agent_type,
                 working_dir=working_dir,
                 owner_id=user_id,
                 access_acl=access_acl,
+                mcp_servers=mcp_servers,
             )
         except Exception as exc:
             return {"success": False, "error": str(exc)}
@@ -5297,6 +5326,243 @@ def create_app(
         await acp_manager.close_session(session_id)
         return {"success": True}
 
+    # --- ACP 会话级能力路由（mode / config / title / fork / load / ...） ---
+
+    async def _acp_call(session: Any, coro: Any) -> Dict[str, Any]:
+        """执行一个 ACP 会话级调用并统一包装返回值/异常。"""
+        try:
+            result = await coro
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+        return {"success": True, "result": result}
+
+    @app.post("/api/acp/sessions/{session_id}/mode", dependencies=[Depends(verify_token)])
+    async def api_acp_set_mode(
+        request: Request, session_id: str, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """切换会话模式（session/set_mode）。请求体：``{"mode_id": str}``。"""
+        session = _acp_require_session(request, session_id, need="interact")
+        mode_id = str(body.get("mode_id") or "").strip()
+        if not mode_id:
+            return {"success": False, "error": "mode_id is required"}
+        return await _acp_call(
+            session, acp_manager.set_session_mode(session, mode_id)
+        )
+
+    @app.post("/api/acp/sessions/{session_id}/config", dependencies=[Depends(verify_token)])
+    async def api_acp_set_config_option(
+        request: Request, session_id: str, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """设置会话配置项（session/set_config_option）。
+
+        请求体：``{"config_id": str, "value": str|bool}``。
+        """
+        session = _acp_require_session(request, session_id, need="interact")
+        config_id = str(body.get("config_id") or "").strip()
+        if not config_id:
+            return {"success": False, "error": "config_id is required"}
+        if "value" not in body:
+            return {"success": False, "error": "value is required"}
+        return await _acp_call(
+            session,
+            acp_manager.set_config_option(session, config_id, body.get("value")),
+        )
+
+    @app.post("/api/acp/sessions/{session_id}/title", dependencies=[Depends(verify_token)])
+    async def api_acp_set_title(
+        request: Request, session_id: str, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """设置会话标题（session/set_title）。请求体：``{"title": str}``。"""
+        session = _acp_require_session(request, session_id, need="interact")
+        title = str(body.get("title") or "").strip()
+        if not title:
+            return {"success": False, "error": "title is required"}
+        return await _acp_call(session, acp_manager.set_session_title(session, title))
+
+    @app.get("/api/acp/sessions/{session_id}/status", dependencies=[Depends(verify_token)])
+    async def api_acp_session_status(
+        request: Request, session_id: str
+    ) -> Dict[str, Any]:
+        """查询会话状态（session/status）。"""
+        session = _acp_require_session(request, session_id, need="read")
+        return await _acp_call(session, acp_manager.session_status(session))
+
+    @app.get("/api/acp/sessions/{session_id}/options", dependencies=[Depends(verify_token)])
+    async def api_acp_session_options(
+        request: Request, session_id: str
+    ) -> Dict[str, Any]:
+        """查询会话可用模式与配置项（session/options）。"""
+        session = _acp_require_session(request, session_id, need="read")
+        return await _acp_call(session, acp_manager.session_options(session))
+
+    @app.post("/api/acp/sessions/{session_id}/fork", dependencies=[Depends(verify_token)])
+    async def api_acp_fork_session(
+        request: Request, session_id: str, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """fork 当前会话（session/fork）。请求体：``{"cwd"?, "cursor_id"?}``。"""
+        session = _acp_require_session(request, session_id, need="interact")
+        return await _acp_call(
+            session,
+            acp_manager.fork_session(
+                session,
+                cwd=body.get("cwd") or None,
+                cursor_id=body.get("cursor_id") or None,
+            ),
+        )
+
+    @app.post("/api/acp/sessions/{session_id}/load", dependencies=[Depends(verify_token)])
+    async def api_acp_load_session(
+        request: Request, session_id: str, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """加载指定 ACP 会话（session/load）。请求体：``{"acp_session_id": str, "cwd"?}``。"""
+        session = _acp_require_session(request, session_id, need="interact")
+        acp_session_id = str(body.get("acp_session_id") or "").strip()
+        if not acp_session_id:
+            return {"success": False, "error": "acp_session_id is required"}
+        return await _acp_call(
+            session,
+            acp_manager.load_session(
+                session, acp_session_id, cwd=body.get("cwd") or None
+            ),
+        )
+
+    @app.post("/api/acp/sessions/{session_id}/resume", dependencies=[Depends(verify_token)])
+    async def api_acp_resume_session(
+        request: Request, session_id: str, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """恢复指定 ACP 会话（session/resume）。请求体：``{"acp_session_id": str, "cwd"?}``。"""
+        session = _acp_require_session(request, session_id, need="interact")
+        acp_session_id = str(body.get("acp_session_id") or "").strip()
+        if not acp_session_id:
+            return {"success": False, "error": "acp_session_id is required"}
+        return await _acp_call(
+            session,
+            acp_manager.resume_session(
+                session, acp_session_id, cwd=body.get("cwd") or None
+            ),
+        )
+
+    @app.get("/api/acp/sessions/{session_id}/agent-sessions", dependencies=[Depends(verify_token)])
+    async def api_acp_list_agent_sessions(
+        request: Request,
+        session_id: str,
+        cwd: Optional[str] = None,
+        cursor: Optional[str] = None,
+        archived: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """列出 agent 侧会话（session/list）。"""
+        session = _acp_require_session(request, session_id, need="read")
+        return await _acp_call(
+            session,
+            acp_manager.list_agent_sessions(
+                session, cwd=cwd, cursor=cursor, archived=archived
+            ),
+        )
+
+    @app.delete("/api/acp/sessions/{session_id}/agent-sessions", dependencies=[Depends(verify_token)])
+    async def api_acp_delete_agent_session(
+        request: Request, session_id: str, acp_session_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """删除 agent 侧会话（session/delete）。"""
+        session = _acp_require_session(request, session_id, need="interact")
+        return await _acp_call(
+            session,
+            acp_manager.delete_agent_session(session, acp_session_id=acp_session_id),
+        )
+
+    @app.post("/api/acp/sessions/{session_id}/archive", dependencies=[Depends(verify_token)])
+    async def api_acp_archive_session(
+        request: Request, session_id: str, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """归档/取消归档会话（session/archive|unarchive）。请求体：``{"unarchive": bool}``。"""
+        session = _acp_require_session(request, session_id, need="interact")
+        return await _acp_call(
+            session,
+            acp_manager.archive_session(
+                session, unarchive=bool(body.get("unarchive"))
+            ),
+        )
+
+    @app.post("/api/acp/sessions/{session_id}/close-agent-session", dependencies=[Depends(verify_token)])
+    async def api_acp_close_agent_session(
+        request: Request, session_id: str
+    ) -> Dict[str, Any]:
+        """关闭 agent 侧会话（session/close），不销毁网关侧会话记录。"""
+        session = _acp_require_session(request, session_id, need="interact")
+        return await _acp_call(session, acp_manager.close_agent_session(session))
+
+    @app.post("/api/acp/sessions/{session_id}/authenticate", dependencies=[Depends(verify_token)])
+    async def api_acp_authenticate(
+        request: Request, session_id: str, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """触发 agent 认证（authenticate）。请求体：``{"method_id": str}``。"""
+        session = _acp_require_session(request, session_id, need="interact")
+        method_id = str(body.get("method_id") or "").strip()
+        if not method_id:
+            return {"success": False, "error": "method_id is required"}
+        return await _acp_call(
+            session, acp_manager.authenticate(session, method_id)
+        )
+
+    @app.get("/api/acp/sessions/{session_id}/auth-status", dependencies=[Depends(verify_token)])
+    async def api_acp_auth_status(
+        request: Request, session_id: str
+    ) -> Dict[str, Any]:
+        """查询 agent 认证状态（auth/status）。"""
+        session = _acp_require_session(request, session_id, need="read")
+        return await _acp_call(session, acp_manager.auth_status(session))
+
+    @app.post("/api/acp/sessions/{session_id}/logout", dependencies=[Depends(verify_token)])
+    async def api_acp_logout(request: Request, session_id: str) -> Dict[str, Any]:
+        """登出 agent（logout）。"""
+        session = _acp_require_session(request, session_id, need="interact")
+        return await _acp_call(session, acp_manager.logout(session))
+
+    @app.get("/api/acp/sessions/{session_id}/providers", dependencies=[Depends(verify_token)])
+    async def api_acp_list_providers(
+        request: Request, session_id: str
+    ) -> Dict[str, Any]:
+        """列出 agent 侧 provider（providers/list）。"""
+        session = _acp_require_session(request, session_id, need="read")
+        return await _acp_call(session, acp_manager.list_providers(session))
+
+    @app.post("/api/acp/sessions/{session_id}/providers", dependencies=[Depends(verify_token)])
+    async def api_acp_set_provider(
+        request: Request, session_id: str, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """配置 agent 侧 provider（providers/set）。
+
+        请求体：``{"provider_id": str, "api_type": str, "base_url": str, "headers"?}``。
+        """
+        session = _acp_require_session(request, session_id, need="interact")
+        provider_id = str(body.get("provider_id") or "").strip()
+        api_type = str(body.get("api_type") or "").strip()
+        base_url = str(body.get("base_url") or "").strip()
+        if not provider_id or not api_type or not base_url:
+            return {
+                "success": False,
+                "error": "provider_id, api_type and base_url are required",
+            }
+        headers = body.get("headers") or None
+        if headers is not None and not isinstance(headers, dict):
+            return {"success": False, "error": "headers must be an object"}
+        return await _acp_call(
+            session,
+            acp_manager.set_provider(
+                session, provider_id, api_type, base_url, headers=headers
+            ),
+        )
+
+    @app.delete("/api/acp/sessions/{session_id}/providers/{provider_id}", dependencies=[Depends(verify_token)])
+    async def api_acp_disable_provider(
+        request: Request, session_id: str, provider_id: str
+    ) -> Dict[str, Any]:
+        """禁用 agent 侧 provider（providers/disable）。"""
+        session = _acp_require_session(request, session_id, need="interact")
+        return await _acp_call(
+            session, acp_manager.disable_provider(session, provider_id)
+        )
+
     @app.websocket("/api/acp/sessions/{session_id}/ws")
     async def acp_session_websocket_endpoint(
         websocket: WebSocket, session_id: str
@@ -5306,8 +5572,13 @@ def create_app(
         服务端推送：
           - ``session_update``：ACP session/update 通知（结构化 JSON）
           - ``permission_request``：agent 请求权限（前端需回填 decision）
+          - ``elicitation_request``：agent 请求用户输入（前端需回填 action/content）
+          - ``elicitation_complete``：elicitation 完成通知
+          - ``auth_status_update``：agent 认证状态更新
         客户端发送：
           - ``{"type": "permission_response", "request_id": str, "decision": str}``
+          - ``{"type": "elicitation_response", "request_id": str,
+             "action": "accept"|"decline"|"cancel", "content": {...}}``
           - ``{"type": "ping"}``
         """
         auth_payload = _extract_auth_from_headers(websocket)
@@ -5383,6 +5654,26 @@ def create_app(
                             websocket,
                             "UNKNOWN_REQUEST",
                             f"permission request not found: {request_id}",
+                        )
+                elif msg_type == "elicitation_response":
+                    if not can_interact:
+                        await _send_error(
+                            websocket, "FORBIDDEN", "No interact access"
+                        )
+                        continue
+                    request_id = str(message.get("request_id") or "")
+                    payload = {
+                        "action": str(message.get("action") or "cancel"),
+                        "content": message.get("content"),
+                    }
+                    ok = acp_manager.resolve_elicitation(
+                        session, request_id, payload
+                    )
+                    if not ok:
+                        await _send_error(
+                            websocket,
+                            "UNKNOWN_REQUEST",
+                            f"elicitation request not found: {request_id}",
                         )
         except WebSocketDisconnect:
             pass

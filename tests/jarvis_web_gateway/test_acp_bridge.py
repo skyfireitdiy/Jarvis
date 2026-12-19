@@ -319,3 +319,622 @@ async def test_fs_path_escape_rejected(tmp_path):
     link.symlink_to(tmp_path.parent)
     with pytest.raises(ValueError):
         await bridge.read_text_file("acp-1", "link/outside.txt")
+
+
+# ---------------------------------------------------------------------------
+# 终端能力（terminal/*）
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_terminal_lifecycle(tmp_path):
+    from jarvis.jarvis_web_gateway.acp_bridge import _Terminal
+
+    session = _session(working_dir=str(tmp_path))
+    bridge = AcpClientBridge(session)
+    resp = await bridge.create_terminal(
+        "acp-1", "echo", args=["hello"], cwd=str(tmp_path)
+    )
+    terminal_id = resp.terminal_id
+    assert isinstance(session.terminals[terminal_id], _Terminal)
+
+    # 等待进程退出并读取输出
+    exit_resp = await bridge.wait_for_terminal_exit("acp-1", terminal_id)
+    assert exit_resp.exit_code == 0
+    out = await bridge.terminal_output("acp-1", terminal_id)
+    assert "hello" in out.output
+    assert out.truncated is False
+    assert out.exit_status is not None
+    assert out.exit_status.exit_code == 0
+
+    # 释放后从会话表移除，重复释放幂等
+    await bridge.release_terminal("acp-1", terminal_id)
+    assert terminal_id not in session.terminals
+    await bridge.release_terminal("acp-1", terminal_id)
+
+
+@pytest.mark.asyncio
+async def test_terminal_kill_long_running(tmp_path):
+    session = _session(working_dir=str(tmp_path))
+    bridge = AcpClientBridge(session)
+    resp = await bridge.create_terminal(
+        "acp-1", "sleep", args=["30"], cwd=str(tmp_path)
+    )
+    terminal_id = resp.terminal_id
+    await bridge.kill_terminal("acp-1", terminal_id)
+    exit_resp = await bridge.wait_for_terminal_exit("acp-1", terminal_id)
+    # 被信号终止时 exit_code 为 None，signal 有值
+    assert exit_resp.exit_code is None
+    assert exit_resp.signal is not None
+    await bridge.release_terminal("acp-1", terminal_id)
+
+
+@pytest.mark.asyncio
+async def test_terminal_output_truncated(tmp_path):
+    session = _session(working_dir=str(tmp_path))
+    bridge = AcpClientBridge(session)
+    resp = await bridge.create_terminal(
+        "acp-1",
+        "python3",
+        args=["-c", "import sys; sys.stdout.write('x' * 10000)"],
+        cwd=str(tmp_path),
+        output_byte_limit=100,
+    )
+    terminal_id = resp.terminal_id
+    await bridge.wait_for_terminal_exit("acp-1", terminal_id)
+    out = await bridge.terminal_output("acp-1", terminal_id)
+    assert out.truncated is True
+    assert len(out.output.encode("utf-8")) <= 100
+    await bridge.release_terminal("acp-1", terminal_id)
+
+
+@pytest.mark.asyncio
+async def test_terminal_cwd_escape_and_invalid(tmp_path):
+    session = _session(working_dir=str(tmp_path))
+    bridge = AcpClientBridge(session)
+    # cwd 越界
+    with pytest.raises(ValueError):
+        await bridge.create_terminal("acp-1", "echo", cwd="/etc")
+    # 空命令
+    with pytest.raises(ValueError):
+        await bridge.create_terminal("acp-1", "")
+    # 未知 terminal_id
+    with pytest.raises(ValueError):
+        await bridge.terminal_output("acp-1", "nope")
+
+
+def test_terminal_append_output_and_exit_status():
+    from jarvis.jarvis_web_gateway.acp_bridge import _Terminal
+
+    t = _Terminal(terminal_id="t1", session_id="s1", output_byte_limit=5)
+    t.append_output(b"abc")
+    assert bytes(t.output) == b"abc"
+    assert t.truncated is False
+    t.append_output(b"defgh")
+    assert bytes(t.output) == b"defgh"
+    assert t.truncated is True
+    assert t.exit_status() is None
+    t.exit_code = 2
+    status = t.exit_status()
+    assert status.exit_code == 2
+
+
+# ---------------------------------------------------------------------------
+# MCP 消息代理
+# ---------------------------------------------------------------------------
+class _FakeMcpClient:
+    def __init__(self):
+        self.calls = []
+
+    def get_tool_list(self):
+        return [{"name": "t1"}]
+
+    def execute(self, name, arguments):
+        self.calls.append((name, arguments))
+        return {"content": "ok"}
+
+    def get_resource_list(self):
+        return [{"uri": "file://a"}]
+
+    def get_resource(self, uri):
+        return {"uri": uri, "text": "hi"}
+
+
+def test_dispatch_mcp_request():
+    from jarvis.jarvis_web_gateway.acp_bridge import _dispatch_mcp_request
+
+    client = _FakeMcpClient()
+    assert _dispatch_mcp_request(client, "ping", {}) == {}
+    assert _dispatch_mcp_request(client, "tools/list", {}) == {"tools": [{"name": "t1"}]}
+    assert _dispatch_mcp_request(
+        client, "tools/call", {"name": "t1", "arguments": {"a": 1}}
+    ) == {"content": "ok"}
+    assert client.calls == [("t1", {"a": 1})]
+    assert _dispatch_mcp_request(client, "resources/list", {}) == {
+        "resources": [{"uri": "file://a"}]
+    }
+    assert _dispatch_mcp_request(
+        client, "resources/read", {"uri": "file://a"}
+    ) == {"uri": "file://a", "text": "hi"}
+    with pytest.raises(ValueError):
+        _dispatch_mcp_request(client, "tools/call", {})
+    with pytest.raises(ValueError):
+        _dispatch_mcp_request(client, "resources/read", {})
+    with pytest.raises(ValueError):
+        _dispatch_mcp_request(client, "unknown/method", {})
+
+
+def test_build_mcp_server_specs(monkeypatch):
+    from jarvis.jarvis_web_gateway import acp_bridge
+
+    created = []
+
+    def fake_create(config):
+        client = _FakeMcpClient()
+        created.append(config)
+        return client
+
+    monkeypatch.setattr(acp_bridge, "_create_mcp_client", fake_create)
+    servers, clients = acp_bridge._build_mcp_server_specs(
+        [
+            {"name": "s1", "type": "stdio", "command": "npx", "args": ["-y", "x"], "env": {"K": "V"}},
+            {"name": "s2", "type": "sse", "base_url": "http://localhost:1/sse", "headers": {"A": "B"}},
+            {"name": "s3", "type": "http", "url": "http://localhost:2/mcp"},
+            {"name": "", "type": "stdio", "command": "x"},
+            {"name": "s4", "type": "stdio"},
+            {"name": "s5", "type": "unknown"},
+            "not-a-dict",
+        ]
+    )
+    assert [s.name for s in servers] == ["s1", "s2", "s3"]
+    assert set(clients) == {"s1", "s2", "3" if False else "s3"}
+    assert len(created) == 3
+    # 创建客户端失败时仍保留 ACP server 声明，但不注册客户端
+    def bad_create(config):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(acp_bridge, "_create_mcp_client", bad_create)
+    servers, clients = acp_bridge._build_mcp_server_specs(
+        [{"name": "s1", "type": "stdio", "command": "npx"}]
+    )
+    assert len(servers) == 1
+    assert clients == {}
+
+
+def test_create_mcp_client_types(monkeypatch):
+    from jarvis.jarvis_web_gateway import acp_bridge
+
+    class FakeStdio:
+        def __init__(self, config):
+            self.config = config
+
+    class FakeSSE:
+        def __init__(self, config):
+            self.config = config
+
+    class FakeStreamable:
+        def __init__(self, config):
+            self.config = config
+
+    import jarvis.jarvis_mcp.stdio_mcp_client as stdio_mod
+    import jarvis.jarvis_mcp.sse_mcp_client as sse_mod
+    import jarvis.jarvis_mcp.streamable_mcp_client as stream_mod
+
+    monkeypatch.setattr(stdio_mod, "StdioMcpClient", FakeStdio)
+    monkeypatch.setattr(sse_mod, "SSEMcpClient", FakeSSE)
+    monkeypatch.setattr(stream_mod, "StreamableMcpClient", FakeStreamable)
+    assert isinstance(acp_bridge._create_mcp_client({"type": "stdio"}), FakeStdio)
+    assert isinstance(acp_bridge._create_mcp_client({"type": "sse"}), FakeSSE)
+    assert isinstance(acp_bridge._create_mcp_client({"type": "http"}), FakeStreamable)
+    assert isinstance(acp_bridge._create_mcp_client({}), FakeStdio)
+    with pytest.raises(ValueError):
+        acp_bridge._create_mcp_client({"type": "weird"})
+
+
+@pytest.mark.asyncio
+async def test_mcp_message_unknown_server_and_success_and_error():
+    from acp.schema import McpErrorResponse
+    from acp.schema import McpResultResponse
+
+    session = _session()
+    bridge = AcpClientBridge(session)
+    # 未知 server
+    resp = await bridge.mcp_message("s1", "r1", "tools/list")
+    assert isinstance(resp, McpErrorResponse)
+    assert resp.error.code == -32601
+
+    # 正常转发
+    client = _FakeMcpClient()
+    session.mcp_clients["s1"] = client
+    resp = await bridge.mcp_message("s1", "r1", "tools/call", {"name": "t1", "arguments": {}})
+    assert isinstance(resp, McpResultResponse)
+    assert resp.result == {"content": "ok"}
+
+    # 执行异常 -> McpErrorResponse(-32603)
+    class BadClient(_FakeMcpClient):
+        def execute(self, name, arguments):
+            raise RuntimeError("failed")
+
+    session.mcp_clients["bad"] = BadClient()
+    resp = await bridge.mcp_message("bad", "r2", "tools/call", {"name": "t1"})
+    assert isinstance(resp, McpErrorResponse)
+    assert resp.error.code == -32603
+
+
+def test_close_mcp_client_terminates_process():
+    from jarvis.jarvis_web_gateway.acp_bridge import _close_mcp_client
+
+    class Proc:
+        def __init__(self):
+            self.terminated = False
+            self.killed = False
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            self.killed = True
+
+    class Client:
+        def __init__(self):
+            self.process = Proc()
+
+    client = Client()
+    _close_mcp_client(client)
+    assert client.process.terminated is True
+    assert client.process.killed is False
+
+    # 已退出进程不再终止
+    class ExitedProc(Proc):
+        def poll(self):
+            return 0
+
+    client2 = Client()
+    client2.process = ExitedProc()
+    _close_mcp_client(client2)
+    assert client2.process.terminated is False
+
+    # 有 close() 的客户端也会被调用
+    closed = []
+
+    class Closeable:
+        def close(self):
+            closed.append(True)
+
+    _close_mcp_client(Closeable())
+    assert closed == [True]
+
+
+# ---------------------------------------------------------------------------
+# elicitation / auth 状态
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_elicitation_accept_via_resolve():
+    session = _session()
+    bridge = AcpClientBridge(session)
+    events = []
+
+    async def sender(event):
+        events.append(event)
+
+    session.sender = sender
+    manager = AcpSessionManager()
+
+    async def resolve_soon():
+        while not session.pending_elicitations:
+            await asyncio.sleep(0)
+        req_id = next(iter(session.pending_elicitations))
+        assert manager.resolve_elicitation(
+            session, req_id, {"action": "accept", "content": {"name": "x"}}
+        )
+
+    task = asyncio.ensure_future(resolve_soon())
+    resp = await bridge.create_elicitation("your name?", mode={"type": "form"})
+    await task
+    assert resp.content == {"name": "x"}
+    assert events and events[0]["type"] == "elicitation_request"
+    assert events[0]["message"] == "your name?"
+    assert session.pending_elicitations == {}
+
+
+@pytest.mark.asyncio
+async def test_elicitation_timeout_cancel_decline_other(monkeypatch):
+    from acp.schema import CancelElicitationResponse
+    from acp.schema import DeclineElicitationResponse
+    from acp.schema import OtherElicitationResponse
+
+    session = _session()
+    bridge = AcpClientBridge(session)
+
+    async def fake_wait_for(fut, timeout):
+        raise asyncio.TimeoutError()
+
+    monkeypatch.setattr(asyncio, "wait_for", fake_wait_for)
+    resp = await bridge.create_elicitation("q")
+    assert isinstance(resp, CancelElicitationResponse)
+
+    monkeypatch.undo()
+
+    async def resolve_with(payload):
+        while not session.pending_elicitations:
+            await asyncio.sleep(0)
+        req_id = next(iter(session.pending_elicitations))
+        session.pending_elicitations[req_id].set_result(payload)
+
+    task = asyncio.ensure_future(resolve_with({"action": "decline"}))
+    resp = await bridge.create_elicitation("q")
+    await task
+    assert isinstance(resp, DeclineElicitationResponse)
+
+    task = asyncio.ensure_future(resolve_with({"action": "weird"}))
+    resp = await bridge.create_elicitation("q")
+    await task
+    assert isinstance(resp, OtherElicitationResponse)
+    assert resp.action == "weird"
+
+
+@pytest.mark.asyncio
+async def test_auth_status_update_and_complete_elicitation_emit():
+    session = _session()
+    bridge = AcpClientBridge(session)
+    events = []
+
+    async def sender(event):
+        events.append(event)
+
+    session.sender = sender
+    await bridge.auth_status_update("authenticated", [{"id": "a1"}])
+    await bridge.complete_elicitation("el-1")
+    assert events[0]["type"] == "auth_status_update"
+    assert events[0]["state"] == "authenticated"
+    assert events[0]["accounts"] == [{"id": "a1"}]
+    assert events[1] == {
+        "type": "elicitation_complete",
+        "session_id": "s1",
+        "elicitation_id": "el-1",
+    }
+
+
+# ---------------------------------------------------------------------------
+# 会话级能力（manager 方法，使用 fake connection）
+# ---------------------------------------------------------------------------
+class _FakeConn:
+    def __init__(self):
+        self.calls = []
+
+    async def set_session_mode(self, **kwargs):
+        self.calls.append(("set_session_mode", kwargs))
+
+    async def set_config_option(self, **kwargs):
+        self.calls.append(("set_config_option", kwargs))
+
+        class Resp:
+            config_options = [{"id": "c1", "value": "v"}]
+
+        return Resp()
+
+    async def set_session_title(self, **kwargs):
+        self.calls.append(("set_session_title", kwargs))
+
+        class Resp:
+            title = "new-title"
+
+        return Resp()
+
+    async def session_status(self, **kwargs):
+        self.calls.append(("session_status", kwargs))
+
+        class Resp:
+            status = "idle"
+
+        return Resp()
+
+    async def session_options(self, **kwargs):
+        self.calls.append(("session_options", kwargs))
+
+        class Resp:
+            modes = {"currentModeId": "m1", "availableModes": []}
+            config_options = []
+
+        return Resp()
+
+    async def fork_session(self, **kwargs):
+        self.calls.append(("fork_session", kwargs))
+
+        class Resp:
+            session_id = "acp-fork"
+            modes = None
+            config_options = None
+
+        return Resp()
+
+    async def load_session(self, **kwargs):
+        self.calls.append(("load_session", kwargs))
+
+        class Resp:
+            modes = None
+            config_options = None
+
+        return Resp()
+
+    async def resume_session(self, **kwargs):
+        self.calls.append(("resume_session", kwargs))
+
+        class Resp:
+            modes = None
+            config_options = None
+
+        return Resp()
+
+    async def list_sessions(self, **kwargs):
+        self.calls.append(("list_sessions", kwargs))
+
+        class Resp:
+            sessions = [{"session_id": "a"}]
+            next_cursor = "c2"
+
+        return Resp()
+
+    async def delete_session(self, **kwargs):
+        self.calls.append(("delete_session", kwargs))
+
+    async def archive_session(self, **kwargs):
+        self.calls.append(("archive_session", kwargs))
+
+    async def unarchive_session(self, **kwargs):
+        self.calls.append(("unarchive_session", kwargs))
+
+    async def close_session(self, **kwargs):
+        self.calls.append(("close_session", kwargs))
+
+    async def authenticate(self, **kwargs):
+        self.calls.append(("authenticate", kwargs))
+
+    async def auth_status(self):
+        self.calls.append(("auth_status", {}))
+
+        class Resp:
+            state = "authenticated"
+            accounts = [{"id": "a1"}]
+
+        return Resp()
+
+    async def list_providers(self):
+        self.calls.append(("list_providers", {}))
+
+        class Resp:
+            providers = [{"id": "p1"}]
+
+        return Resp()
+
+    async def set_provider(self, **kwargs):
+        self.calls.append(("set_provider", kwargs))
+
+    async def disable_provider(self, **kwargs):
+        self.calls.append(("disable_provider", kwargs))
+
+    async def logout(self):
+        self.calls.append(("logout", {}))
+
+
+@pytest.mark.asyncio
+async def test_manager_session_level_methods():
+    manager = AcpSessionManager()
+    session = _session()
+    session.acp_session_id = "acp-1"
+    conn = _FakeConn()
+    session.connection = conn
+    session.modes = {"currentModeId": "m0"}
+    session.config_options = []
+
+    assert await manager.set_session_mode(session, "m1") == {"mode_id": "m1"}
+    assert session.modes["currentModeId"] == "m1"
+
+    assert await manager.set_config_option(session, "c1", "v") == {
+        "config_options": [{"id": "c1", "value": "v"}]
+    }
+    assert session.config_options == [{"id": "c1", "value": "v"}]
+
+    assert await manager.set_session_title(session, "t") == {"title": "new-title"}
+    assert session.title == "new-title"
+
+    assert await manager.session_status(session) == {"status": "idle"}
+
+    opts = await manager.session_options(session)
+    assert opts["modes"]["currentModeId"] == "m1"
+    assert session.modes["currentModeId"] == "m1"
+
+    forked = await manager.fork_session(session, cursor_id="cur")
+    assert forked["acp_session_id"] == "acp-fork"
+    assert conn.calls[-1] == (
+        "fork_session",
+        {"session_id": "acp-1", "cwd": session.working_dir, "cursor_id": "cur"},
+    )
+
+    loaded = await manager.load_session(session, "acp-2")
+    assert loaded["acp_session_id"] == "acp-2"
+    assert session.acp_session_id == "acp-2"
+
+    resumed = await manager.resume_session(session, "acp-3")
+    assert resumed["acp_session_id"] == "acp-3"
+    assert session.acp_session_id == "acp-3"
+
+    listed = await manager.list_agent_sessions(session, cursor="c1", archived="true")
+    assert listed == {"sessions": [{"session_id": "a"}], "next_cursor": "c2"}
+
+    assert await manager.delete_agent_session(session, "acp-x") == {"deleted": "acp-x"}
+    assert await manager.archive_session(session) == {"archived": True}
+    assert await manager.archive_session(session, unarchive=True) == {"archived": False}
+    assert await manager.close_agent_session(session) == {"closed": True}
+    assert await manager.authenticate(session, "oauth") == {"method_id": "oauth"}
+    assert await manager.auth_status(session) == {
+        "state": "authenticated",
+        "accounts": [{"id": "a1"}],
+    }
+    assert await manager.list_providers(session) == {"providers": [{"id": "p1"}]}
+    assert await manager.set_provider(
+        session, "p1", "openai", "http://x", {"H": "V"}
+    ) == {"provider_id": "p1"}
+    assert await manager.disable_provider(session, "p1") == {"provider_id": "p1"}
+    assert await manager.logout(session) == {"logged_out": True}
+
+
+@pytest.mark.asyncio
+async def test_manager_session_level_requires_connection():
+    manager = AcpSessionManager()
+    session = _session()
+    with pytest.raises(RuntimeError):
+        await manager.set_session_mode(session, "m1")
+    session.closed = True
+    session.connection = _FakeConn()
+    with pytest.raises(RuntimeError):
+        await manager.auth_status(session)
+
+
+def test_resolve_elicitation():
+    manager = AcpSessionManager()
+    session = _session()
+    loop = asyncio.new_event_loop()
+    try:
+        future = loop.create_future()
+        session.pending_elicitations["r1"] = future
+        assert manager.resolve_elicitation(session, "r1", {"action": "accept"}) is True
+        assert future.result() == {"action": "accept"}
+        assert manager.resolve_elicitation(session, "r1", {"action": "accept"}) is False
+        assert manager.resolve_elicitation(session, "unknown", {}) is False
+    finally:
+        loop.close()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_session_closes_terminals_and_mcp(tmp_path):
+    manager = AcpSessionManager()
+    session = _session(session_id="s1", working_dir=str(tmp_path))
+    bridge = AcpClientBridge(session)
+    resp = await bridge.create_terminal(
+        "acp-1", "sleep", args=["30"], cwd=str(tmp_path)
+    )
+    terminal_id = resp.terminal_id
+    closed = []
+
+    class CloseableMcp:
+        def close(self):
+            closed.append(True)
+
+    session.mcp_clients["m1"] = CloseableMcp()
+    loop = asyncio.get_running_loop()
+    future = loop.create_future()
+    session.pending_elicitations["e1"] = future
+    manager._sessions["s1"] = session
+
+    assert await manager.close_session("s1") is True
+    assert session.closed is True
+    assert future.cancelled()
+    assert session.terminals == {}
+    assert session.mcp_clients == {}
+    assert closed == [True]
+    assert terminal_id not in session.terminals
