@@ -269,6 +269,91 @@ def test_call_daemon_reports_failure(call_tool, monkeypatch):
     assert "boom" in result["stderr"]
 
 
+def test_call_script_result_is_human_readable(call_tool, monkeypatch):
+    """脚本执行结果（windows.script.exec 等）应逐字段渲染，stdout 保留真实换行。"""
+    script_result = {
+        "exit_code": 0,
+        "stdout": "第一行\n第二行\n",
+        "stderr": "",
+        "timed_out": False,
+        "duration_ms": 128,
+        "truncated": False,
+    }
+    monkeypatch.setattr(
+        call_tool,
+        "_request_gateway",
+        lambda *a, **kw: {
+            "success": True,
+            "data": {
+                "success": True,
+                "result": {"success": True, "data": script_result},
+            },
+        },
+    )
+    result = call_tool.execute(
+        session_id="sess-1", name="windows.script.exec", params={"script": "echo"}
+    )
+    assert result["success"] is True
+    stdout = result["stdout"]
+    # 不再是一整坨 JSON
+    assert not stdout.lstrip().startswith("{")
+    assert "exit_code: 0" in stdout
+    assert "duration_ms: 128" in stdout
+    # stdout 保留真实换行，而不是转义成 \n
+    assert "第一行\n第二行" in stdout
+    assert "\\n" not in stdout
+    # 空 stderr 不打印
+    assert "stderr:" not in stdout
+
+
+def test_call_script_result_prints_stderr_and_flags(call_tool, monkeypatch):
+    """脚本失败时打印 stderr 与 timed_out/truncated 标记。"""
+    script_result = {
+        "exit_code": 1,
+        "stdout": "",
+        "stderr": "错误信息\n第二行",
+        "timed_out": True,
+        "duration_ms": 30000,
+        "truncated": True,
+    }
+    monkeypatch.setattr(
+        call_tool,
+        "_request_gateway",
+        lambda *a, **kw: {
+            "success": True,
+            "data": {
+                "success": True,
+                "result": {"success": True, "data": script_result},
+            },
+        },
+    )
+    result = call_tool.execute(session_id="sess-1", name="windows.script.exec")
+    stdout = result["stdout"]
+    assert "exit_code: 1" in stdout
+    assert "timed_out: true" in stdout
+    assert "truncated: true" in stdout
+    assert "stderr:" in stdout
+    assert "错误信息\n第二行" in stdout
+    assert "stdout:" not in stdout
+
+
+def test_call_non_script_result_keeps_json(call_tool, monkeypatch):
+    """非脚本类能力仍按 JSON 输出，不受脚本渲染影响。"""
+    monkeypatch.setattr(
+        call_tool,
+        "_request_gateway",
+        lambda *a, **kw: {
+            "success": True,
+            "data": {
+                "success": True,
+                "result": {"success": True, "data": {"content": "hello"}},
+            },
+        },
+    )
+    result = call_tool.execute(session_id="sess-1", name="fs.read")
+    assert json.loads(result["stdout"]) == {"content": "hello"}
+
+
 # ---------------- 工具名/注册契约 ----------------
 
 

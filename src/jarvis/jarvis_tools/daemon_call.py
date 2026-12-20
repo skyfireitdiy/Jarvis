@@ -25,6 +25,54 @@ logger = logging.getLogger(__name__)
 # 前台打印结果的最大字符数，避免远端返回超大内容刷屏
 _MAX_PRINT_CHARS = 2000
 
+# 脚本执行类能力（windows.script.exec / linux.script.exec）返回的字段
+_SCRIPT_RESULT_KEYS = ("exit_code", "stdout", "stderr")
+
+
+def _is_script_result(data: Any) -> bool:
+    """判断能力返回值是否为脚本执行结果（含 exit_code/stdout/stderr 的字典）。"""
+    if not isinstance(data, dict):
+        return False
+    return all(key in data for key in _SCRIPT_RESULT_KEYS)
+
+
+def _format_script_result(data: Dict[str, Any]) -> str:
+    """把脚本执行结果渲染成人类可读文本（而不是一整坨 JSON）。
+
+    形如::
+
+        exit_code: 0
+        duration_ms: 128
+        stdout:
+        <真实换行的输出>
+        stderr:
+        <真实换行的错误>
+
+    空输出不打印对应小节；超长输出按 _MAX_PRINT_CHARS 截断。
+    """
+    lines = [f"exit_code: {data.get('exit_code')}"]
+    if data.get("timed_out"):
+        lines.append("timed_out: true")
+    if data.get("duration_ms") is not None:
+        lines.append(f"duration_ms: {data.get('duration_ms')}")
+    if data.get("truncated"):
+        lines.append("truncated: true")
+
+    for key in ("stdout", "stderr"):
+        text = data.get(key) or ""
+        if not isinstance(text, str):
+            text = str(text)
+        if not text:
+            continue
+        if len(text) > _MAX_PRINT_CHARS:
+            text = (
+                text[:_MAX_PRINT_CHARS]
+                + f"\n...(结果过长，已截断，共 {len(text)} 字符)"
+            )
+        lines.append(f"{key}:")
+        lines.append(text.rstrip("\n"))
+    return "\n".join(lines)
+
 
 def _print_call_result(name: str, stdout: str = "", stderr: str = "") -> None:
     """把远端能力调用结果打印到前台，便于用户直接看到执行结果。
@@ -164,11 +212,17 @@ class DaemonCallTool:
 
     @staticmethod
     def _format_result(action: str, data: Any) -> str:
-        """把网关返回的数据格式化为可读文本。"""
+        """把网关返回的数据格式化为可读文本。
+
+        脚本执行类能力（windows.script.exec / linux.script.exec）按字段逐项
+        渲染，stdout/stderr 保留真实换行；其余能力保持 JSON 输出。
+        """
         if data is None:
             return f"{action} 执行成功"
         if isinstance(data, str):
             return data
+        if _is_script_result(data):
+            return _format_script_result(data)
         try:
             return json.dumps(data, ensure_ascii=False, indent=2)
         except Exception:
