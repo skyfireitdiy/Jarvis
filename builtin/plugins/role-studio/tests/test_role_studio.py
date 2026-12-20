@@ -813,6 +813,11 @@ class TestPluginWorkflow:
         ]
         assert data["flow"][1]["depends_on"] == ["plan"]
         assert r["data"]["orchestration"] == data
+        # content 为可直接内联传给 /api/run-orchestration 的 YAML 文本
+        assert isinstance(r["data"]["content"], str)
+        import yaml as _yaml
+
+        assert _yaml.safe_load(r["data"]["content"]) == data
 
     def test_export_workflow_default_path(self, api, tmp_path):
         self._save_wf(api)

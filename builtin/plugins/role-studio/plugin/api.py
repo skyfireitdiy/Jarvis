@@ -585,9 +585,10 @@ def export_workflow(workflow_id: str = "", output_file: str = "") -> Dict[str, A
     try:
         import yaml
 
+        content = yaml.safe_dump(orch, allow_unicode=True, sort_keys=False)
         Path(output_file).parent.mkdir(parents=True, exist_ok=True)
         with open(output_file, "w", encoding="utf-8") as f:
-            yaml.safe_dump(orch, f, allow_unicode=True, sort_keys=False)
+            f.write(content)
     except Exception as e:  # pylint: disable=broad-except
         return {"success": False, "error": f"导出失败: {e}"}
     return {
@@ -595,6 +596,9 @@ def export_workflow(workflow_id: str = "", output_file: str = "") -> Dict[str, A
         "data": {
             "file": os.path.abspath(output_file),
             "orchestration": orch,
+            # 编排 YAML 文本：前端运行工作流时随请求内联传给 /api/run-orchestration，
+            # 无需在目标节点落盘编排文件（工作流数据仍保存在 master 的 plugin_context）。
+            "content": content,
         },
     }
 

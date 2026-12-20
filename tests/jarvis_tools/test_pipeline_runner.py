@@ -2401,3 +2401,108 @@ flow:
         # 成功路径：Agent 保留，不清理
         assert len(gw.created) == 1
         assert gw.deleted == []
+
+
+# ---------------------------------------------------------------------------
+# 内联编排内容（orchestration_content）：不依赖编排文件
+# ---------------------------------------------------------------------------
+class TestInlineOrchestrationContent:
+    def test_inline_content_dry_run(self, tool, tmp_path):
+        """orchestration_content 可直接运行（无需编排文件）。"""
+        content = """
+agents:
+  - name: a1
+    working_dir: .
+    task: t
+flow:
+  - stage: s1
+    agent: a1
+    output: .df/x.md
+"""
+        r = tool.execute(
+            {
+                "orchestration_content": content,
+                "working_dir": str(tmp_path),
+                "dry_run": True,
+            }
+        )
+        assert r["success"] is True
+        assert "s1" in r["stdout"]
+
+    def test_inline_content_requires_content_or_file(self, tool, tmp_path):
+        """两者都缺时报错。"""
+        r = tool.execute({"working_dir": str(tmp_path)})
+        assert r["success"] is False
+        assert "orchestration_content" in r["stderr"]
+
+    def test_inline_content_invalid_yaml(self, tool, tmp_path):
+        r = tool.execute(
+            {
+                "orchestration_content": "agents: [",
+                "working_dir": str(tmp_path),
+                "dry_run": True,
+            }
+        )
+        assert r["success"] is False
+        assert "解析失败" in r["stderr"]
+
+    def test_inline_content_pipeline_start_event(self, tool, tmp_path):
+        """内联内容运行时 pipeline_start 事件的 orchestration_file 用 <inline>:<name>。"""
+        content = """
+agents:
+  - name: a1
+    working_dir: .
+    task: t
+flow:
+  - stage: s1
+    agent: a1
+    output: .df/x.md
+"""
+        from jarvis.jarvis_tools.pipeline_events import get_event_bus
+
+        bus = get_event_bus()
+        bus.drain()
+        # 用 dry_run=False 会进入调度，这里直接 mock _schedule 避免真实创建 Agent
+        tool._schedule = lambda **kwargs: {"success": True, "stdout": "", "stderr": ""}
+        r = tool.execute(
+            {
+                "orchestration_content": content,
+                "orchestration_name": "wf1",
+                "working_dir": str(tmp_path),
+            }
+        )
+        assert r["success"] is True
+        events = bus.drain()
+        starts = [e for e in events if e.get("type") == "pipeline_start"]
+        assert len(starts) == 1
+        assert starts[0]["orchestration_file"] == "<inline>:wf1"
+        assert starts[0]["pipeline_id"].startswith("wf1-")
+
+    def test_inline_content_name_default_inline(self, tool, tmp_path):
+        """未提供 orchestration_name 时 pipeline_id 以 inline 开头。"""
+        content = """
+agents:
+  - name: a1
+    working_dir: .
+    task: t
+flow:
+  - stage: s1
+    agent: a1
+    output: .df/x.md
+"""
+        from jarvis.jarvis_tools.pipeline_events import get_event_bus
+
+        bus = get_event_bus()
+        bus.drain()
+        tool._schedule = lambda **kwargs: {"success": True, "stdout": "", "stderr": ""}
+        r = tool.execute(
+            {
+                "orchestration_content": content,
+                "working_dir": str(tmp_path),
+            }
+        )
+        assert r["success"] is True
+        events = bus.drain()
+        starts = [e for e in events if e.get("type") == "pipeline_start"]
+        assert starts[0]["orchestration_file"] == "<inline>:inline"
+        assert starts[0]["pipeline_id"].startswith("inline-")

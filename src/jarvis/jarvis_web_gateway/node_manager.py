@@ -2318,15 +2318,23 @@ class NodeConnectionManager:
         import threading
 
         orchestration_file = str(payload.get("orchestration_file") or "").strip()
+        orchestration_content = payload.get("orchestration_content")
+        if isinstance(orchestration_content, str):
+            orchestration_content = orchestration_content.strip()
+        else:
+            orchestration_content = ""
+        orchestration_name = str(payload.get("orchestration_name") or "").strip()
         working_dir = str(payload.get("working_dir") or "").strip() or "."
-        if not orchestration_file:
+        if not orchestration_file and not orchestration_content:
             return build_node_message(
                 DIRECTORY_LIST_RESPONSE,
                 {
                     "success": False,
                     "error": {
                         "code": "INVALID_ARGUMENT",
-                        "message": "orchestration_file is required",
+                        "message": (
+                            "orchestration_file or orchestration_content is required"
+                        ),
                     },
                 },
                 request_id=request_id,
@@ -2336,11 +2344,16 @@ class NodeConnectionManager:
 
             tool = PipelineRunnerTool()
             args: Dict[str, Any] = {
-                "orchestration_file": orchestration_file,
                 "working_dir": working_dir,
                 "approve": bool(payload.get("approve", False)),
                 "dry_run": bool(payload.get("dry_run", False)),
             }
+            if orchestration_content:
+                args["orchestration_content"] = orchestration_content
+                if orchestration_name:
+                    args["orchestration_name"] = orchestration_name
+            else:
+                args["orchestration_file"] = orchestration_file
             if payload.get("max_workers") is not None:
                 args["max_workers"] = int(payload.get("max_workers"))
         except Exception as exc:

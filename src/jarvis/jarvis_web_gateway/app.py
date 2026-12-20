@@ -13373,13 +13373,21 @@ def create_app(
         import threading
 
         orchestration_file = str(payload.get("orchestration_file") or "").strip()
+        orchestration_content = payload.get("orchestration_content")
+        if isinstance(orchestration_content, str):
+            orchestration_content = orchestration_content.strip()
+        else:
+            orchestration_content = ""
+        orchestration_name = str(payload.get("orchestration_name") or "").strip()
         working_dir = str(payload.get("working_dir") or "").strip() or "."
-        if not orchestration_file:
+        if not orchestration_file and not orchestration_content:
             return {
                 "success": False,
                 "error": {
                     "code": "INVALID_ARGUMENT",
-                    "message": "orchestration_file is required",
+                    "message": (
+                        "orchestration_file or orchestration_content is required"
+                    ),
                 },
             }
         try:
@@ -13387,11 +13395,16 @@ def create_app(
 
             tool = PipelineRunnerTool()
             args: Dict[str, Any] = {
-                "orchestration_file": orchestration_file,
                 "working_dir": working_dir,
                 "approve": bool(payload.get("approve", False)),
                 "dry_run": bool(payload.get("dry_run", False)),
             }
+            if orchestration_content:
+                args["orchestration_content"] = orchestration_content
+                if orchestration_name:
+                    args["orchestration_name"] = orchestration_name
+            else:
+                args["orchestration_file"] = orchestration_file
             if payload.get("max_workers") is not None:
                 args["max_workers"] = int(payload.get("max_workers"))
         except Exception as e:  # pylint: disable=broad-except
@@ -14846,14 +14859,33 @@ def create_app(
             raise HTTPException(status_code=403, detail="Permission denied: file:read")
         try:
             orchestration_file = str(body.get("orchestration_file") or "").strip()
+            orchestration_content = body.get("orchestration_content")
+            if isinstance(orchestration_content, str):
+                orchestration_content = orchestration_content.strip()
+            else:
+                orchestration_content = ""
+            orchestration_name = str(body.get("orchestration_name") or "").strip()
             working_dir = str(body.get("working_dir") or "").strip()
             resolved_node_id = str(body.get("node_id") or "").strip()
             target_node_id = resolved_node_id or node_runtime.local_node_id
 
+            if not orchestration_file and not orchestration_content:
+                return {
+                    "success": False,
+                    "error": {
+                        "code": "INVALID_ARGUMENT",
+                        "message": (
+                            "orchestration_file or orchestration_content is required"
+                        ),
+                    },
+                }
+
             if target_node_id not in (node_runtime.local_node_id, "master"):
                 logger.info(
-                    "[ORCHESTRATION] remote run request orchestration_file=%s target_node_id=%s",
+                    "[ORCHESTRATION] remote run request orchestration_file=%s "
+                    "inline=%s target_node_id=%s",
                     orchestration_file,
+                    bool(orchestration_content),
                     target_node_id,
                 )
                 node_info = node_runtime.node_registry.get(target_node_id)
@@ -14873,17 +14905,22 @@ def create_app(
                             "message": f"Node is offline: {target_node_id}",
                         },
                     }
+                remote_payload: Dict[str, Any] = {
+                    "run_orchestration": True,
+                    "orchestration_file": orchestration_file,
+                    "working_dir": working_dir,
+                    "approve": bool(body.get("approve", False)),
+                    "dry_run": bool(body.get("dry_run", False)),
+                    "max_workers": body.get("max_workers"),
+                }
+                if orchestration_content:
+                    remote_payload["orchestration_content"] = orchestration_content
+                    if orchestration_name:
+                        remote_payload["orchestration_name"] = orchestration_name
                 response = await node_connection_manager.send_request_to_node(
                     target_node_id,
                     DIRECTORY_LIST_REQUEST,
-                    {
-                        "run_orchestration": True,
-                        "orchestration_file": orchestration_file,
-                        "working_dir": working_dir,
-                        "approve": bool(body.get("approve", False)),
-                        "dry_run": bool(body.get("dry_run", False)),
-                        "max_workers": body.get("max_workers"),
-                    },
+                    remote_payload,
                 )
                 payload = response.get("payload") or {}
                 if payload.get("success"):
@@ -14899,15 +14936,18 @@ def create_app(
                     },
                 }
 
-            return _start_pipeline_run(
-                {
-                    "orchestration_file": orchestration_file,
-                    "working_dir": working_dir,
-                    "approve": bool(body.get("approve", False)),
-                    "dry_run": bool(body.get("dry_run", False)),
-                    "max_workers": body.get("max_workers"),
-                }
-            )
+            local_payload: Dict[str, Any] = {
+                "orchestration_file": orchestration_file,
+                "working_dir": working_dir,
+                "approve": bool(body.get("approve", False)),
+                "dry_run": bool(body.get("dry_run", False)),
+                "max_workers": body.get("max_workers"),
+            }
+            if orchestration_content:
+                local_payload["orchestration_content"] = orchestration_content
+                if orchestration_name:
+                    local_payload["orchestration_name"] = orchestration_name
+            return _start_pipeline_run(local_payload)
         except Exception as e:
             logger.exception("[ORCHESTRATION] run_orchestration failed: %r", e)
             return {

@@ -46,6 +46,10 @@ license: MIT
   产物路径唯一（与 `pipeline_runner._build_dag` 校验一致）。
 - **必须**：运行工作流优先走网关 `POST /api/run-orchestration`（立即返回、
   事件驱动可视化），不要在前端同步阻塞等待 `run_workflow`。
+- **必须**：运行工作流时编排内容随请求内联传递（`orchestration_content`，
+  由 `export_workflow` 返回的 `content` 提供），目标节点无需本地存在编排文件；
+  `node_id` 指定执行节点（默认 `master`），工作流数据仍保存在 master 的
+  `plugin_context`。
 - **禁止**：在角色里把 `execute_script` 放进 `tools.deny`（必选工具始终保留，
   写了也不会生效）。
 - **禁止**：在编排文件（flow 存在时）给 agent 定义 `node_id` / `proxy_node`
@@ -68,8 +72,9 @@ license: MIT
 - 管理页「工作流编排」Tab → 新建工作流（`id`、`name`、`spec`、`working_dir`、
   `default_on_error`）→ 逐条添加阶段（阶段名、角色、依赖阶段、任务、输出产物）。
 - 「保存工作流」写入 `plugin_context`；「导出」生成编排 YAML 到
-  `<data_dir>/role_studio_workflows/<id>.yaml`；「运行」导出后调用
-  `POST /api/run-orchestration` 启动流水线。
+  `<data_dir>/role_studio_workflows/<id>.yaml`；「运行」前可在行内下拉选择
+  目标节点（默认 `master`），运行调用 `POST /api/run-orchestration` 并内联
+  编排内容（`orchestration_content`）启动流水线。
 - 工作流转编排结构：每个阶段生成 agent `<stage>__<role>`（带 `role: <role_id>`），
   flow 项带 `stage/agent/depends_on/output`，由 `pipeline_runner` 解析为 DAG。
 ## 实践指导

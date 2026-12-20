@@ -61,18 +61,40 @@ def load_orchestration(path: Union[str, Path]) -> Dict[str, Any]:
     )
 
 
+def load_orchestration_from_content(content: str) -> Dict[str, Any]:
+    """从内联内容加载编排（YAML 字符串），返回与 load_orchestration 同构的字典。
+
+    用于编排内容随请求内联传递的场景（如角色工坊运行工作流时把编排 YAML
+    直接放进请求体，避免在目标节点落盘编排文件）。
+
+    参数:
+        content: 编排 YAML 文本。
+
+    返回:
+        {"agents": list, "flow": list, "spec": str(可选), "default_on_error": str(可选)}
+
+    异常:
+        ValueError: 内容为空、YAML 解析失败或顶层不是映射。
+    """
+    text = str(content or "").strip()
+    if not text:
+        raise ValueError("编排内容为空")
+    try:
+        data = yaml.safe_load(text) or {}
+    except yaml.YAMLError as e:
+        raise ValueError(f"编排 YAML 解析失败: {e}") from e
+    if not isinstance(data, dict):
+        raise ValueError("编排内容须为映射（mapping）")
+    return data
+
+
 def _load_yaml(file_path: Path) -> Dict[str, Any]:
     """加载 YAML 编排文件（与既有行为一致）。"""
     try:
         content = file_path.read_text(encoding="utf-8")
-        data = yaml.safe_load(content) or {}
-    except yaml.YAMLError as e:
-        raise ValueError(f"编排 YAML 解析失败: {e}") from e
     except OSError as e:
         raise ValueError(f"读取编排文件失败: {e}") from e
-    if not isinstance(data, dict):
-        raise ValueError("编排文件内容须为映射（mapping）")
-    return data
+    return load_orchestration_from_content(content)
 
 
 def _load_flow(file_path: Path) -> Dict[str, Any]:

@@ -178,6 +178,40 @@ class TestEmitRemote:
         set_local_pump_active(False)
         assert is_local_pump_active() is False
 
+    def test_should_emit_remote_master_pump_active(self, monkeypatch):
+        """master 网关进程内（本地泵激活）：无需上报（本进程事件泵即可广播）。"""
+        import jarvis.jarvis_utils.globals as jglobals
+        from jarvis.jarvis_tools.pipeline_events import should_emit_remote
+
+        monkeypatch.setattr(jglobals, "node_mode", "master")
+        set_local_pump_active(True)
+        try:
+            assert should_emit_remote() is False
+        finally:
+            set_local_pump_active(False)
+
+    def test_should_emit_remote_master_pump_inactive(self, monkeypatch):
+        """master 节点但本地泵未激活（Agent 进程）：需要上报。"""
+        import jarvis.jarvis_utils.globals as jglobals
+        from jarvis.jarvis_tools.pipeline_events import should_emit_remote
+
+        monkeypatch.setattr(jglobals, "node_mode", "master")
+        set_local_pump_active(False)
+        assert should_emit_remote() is True
+
+    def test_should_emit_remote_child_always(self, monkeypatch):
+        """child 节点：无论本地泵是否激活都必须上报 master（前端连 master）。"""
+        import jarvis.jarvis_utils.globals as jglobals
+        from jarvis.jarvis_tools.pipeline_events import should_emit_remote
+
+        monkeypatch.setattr(jglobals, "node_mode", "child")
+        for flag in (True, False):
+            set_local_pump_active(flag)
+            try:
+                assert should_emit_remote() is True
+            finally:
+                set_local_pump_active(False)
+
 
 class TestPipelineRunnerEmit:
     def test_emit_local_when_pump_active(self):
@@ -206,3 +240,44 @@ class TestPipelineRunnerEmit:
         events = bus.drain()
         assert len(events) == 1
         assert events[0]["type"] == "stage_update"
+
+    def test_emit_reports_remote_on_child_node(self, monkeypatch):
+        """child 网关进程内（本地泵激活）_emit 仍上报 master，前端才可见。"""
+        import jarvis.jarvis_utils.globals as jglobals
+        import jarvis.jarvis_tools.pipeline_runner as pr
+
+        monkeypatch.setattr(jglobals, "node_mode", "child")
+        reported = []
+        monkeypatch.setattr(pr, "emit_remote", lambda ev: reported.append(ev) or True)
+        set_local_pump_active(True)
+        try:
+            bus = get_event_bus()
+            bus.drain()
+            tool = pr.PipelineRunnerTool()
+            tool._emit("pid-child", "pipeline_start", orchestration_file="<inline>:wf")
+            events = bus.drain()
+            assert len(events) == 1
+            assert len(reported) == 1
+            assert reported[0]["pipeline_id"] == "pid-child"
+            assert reported[0]["type"] == "pipeline_start"
+        finally:
+            set_local_pump_active(False)
+
+    def test_emit_not_reported_on_master_node(self, monkeypatch):
+        """master 网关进程内（本地泵激活）_emit 不上报（避免回环重复）。"""
+        import jarvis.jarvis_utils.globals as jglobals
+        import jarvis.jarvis_tools.pipeline_runner as pr
+
+        monkeypatch.setattr(jglobals, "node_mode", "master")
+        reported = []
+        monkeypatch.setattr(pr, "emit_remote", lambda ev: reported.append(ev) or True)
+        set_local_pump_active(True)
+        try:
+            bus = get_event_bus()
+            bus.drain()
+            tool = pr.PipelineRunnerTool()
+            tool._emit("pid-master", "pipeline_start", orchestration_file="/tmp/x.yaml")
+            assert len(bus.drain()) == 1
+            assert reported == []
+        finally:
+            set_local_pump_active(False)

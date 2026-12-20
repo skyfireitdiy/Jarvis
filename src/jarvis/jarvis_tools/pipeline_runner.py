@@ -36,9 +36,10 @@ from typing import Optional
 
 from jarvis.jarvis_tools.gateway_manager import GatewayManagerTool
 from jarvis.jarvis_tools.orchestration_loader import load_orchestration
+from jarvis.jarvis_tools.orchestration_loader import load_orchestration_from_content
 from jarvis.jarvis_tools.pipeline_events import emit_remote
 from jarvis.jarvis_tools.pipeline_events import get_event_bus
-from jarvis.jarvis_tools.pipeline_events import is_local_pump_active
+from jarvis.jarvis_tools.pipeline_events import should_emit_remote
 from jarvis.jarvis_utils.output import PrettyOutput
 
 # 状态文件轮询间隔（秒）
@@ -87,6 +88,20 @@ class PipelineRunnerTool:
                 "type": "string",
                 "description": "编排文件路径（.yaml/.yml 或 .flow，含 agents 定义与可选 flow 顺序）",
             },
+            "orchestration_content": {
+                "type": "string",
+                "description": (
+                    "内联编排内容（YAML 字符串），与 orchestration_file 二选一；"
+                    "提供时无需在目标节点落盘编排文件。"
+                ),
+            },
+            "orchestration_name": {
+                "type": "string",
+                "description": (
+                    "内联编排的名称（可选），用于生成 pipeline_id 与事件中的 "
+                    "orchestration_file 展示名（默认 inline）"
+                ),
+            },
             "working_dir": {
                 "type": "string",
                 "description": "工作目录（默认当前目录），产物 .jarvis/artifacts/ 在其中创建",
@@ -108,13 +123,20 @@ class PipelineRunnerTool:
                 ),
             },
         },
-        "required": ["orchestration_file"],
+        "required": [],
     }
+    # 说明：orchestration_file 与 orchestration_content 二选一（运行时校验）
 
     def execute(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """按编排文件 flow 驱动多 Agent 流水线（DAG 调度）。"""
         args = args or {}
         orchestration_file = str(args.get("orchestration_file") or "").strip()
+        orchestration_content = args.get("orchestration_content")
+        if isinstance(orchestration_content, str):
+            orchestration_content = orchestration_content.strip()
+        else:
+            orchestration_content = ""
+        orchestration_name = str(args.get("orchestration_name") or "").strip()
         working_dir = str(args.get("working_dir") or "").strip() or "."
         approve = bool(args.get("approve", False))
         dry_run = bool(args.get("dry_run", False))
@@ -122,13 +144,18 @@ class PipelineRunnerTool:
             args.get("max_workers", _DEFAULT_MAX_WORKERS) or _DEFAULT_MAX_WORKERS
         )
 
-        # 1. 校验参数
-        if not orchestration_file:
-            return self._error("缺少必填参数 orchestration_file（编排 YAML 路径）")
+        # 1. 校验参数：orchestration_file（路径）与 orchestration_content（内联内容）二选一
+        if not orchestration_file and not orchestration_content:
+            return self._error(
+                "缺少必填参数 orchestration_file（编排 YAML 路径）或 "
+                "orchestration_content（内联编排内容）"
+            )
 
-        orch_path = Path(orchestration_file)
-        if not orch_path.exists() or not orch_path.is_file():
-            return self._error(f"编排文件不存在: {orchestration_file}")
+        orch_path: Optional[Path] = None
+        if not orchestration_content:
+            orch_path = Path(orchestration_file)
+            if not orch_path.exists() or not orch_path.is_file():
+                return self._error(f"编排文件不存在: {orchestration_file}")
 
         work_dir = Path(working_dir).resolve()
         if not work_dir.is_dir():
@@ -137,9 +164,12 @@ class PipelineRunnerTool:
         if max_workers < 1:
             max_workers = 1
 
-        # 2. 读取编排文件（统一加载器：按后缀分发 YAML / Python DSL）
+        # 2. 读取编排（统一加载器：路径按后缀分发 YAML / Python DSL；内联内容按 YAML 解析）
         try:
-            orch = load_orchestration(orch_path)
+            if orchestration_content:
+                orch = load_orchestration_from_content(orchestration_content)
+            else:
+                orch = load_orchestration(orch_path)
         except Exception as e:  # pylint: disable=broad-except
             return self._error(f"编排文件解析失败: {e}")
 
@@ -169,7 +199,10 @@ class PipelineRunnerTool:
         default_on_error = str(orch.get("default_on_error") or "abort").strip()
 
         # 3. 初始化产物目录（按 pipeline_id 隔离，避免多条流水线同目录冲突）
-        pipeline_id = self._make_pipeline_id(orchestration_file)
+        # 内联内容无文件路径：用 orchestration_name（默认 inline）作为 pipeline_id 的 stem
+        pipeline_id = self._make_pipeline_id(
+            orchestration_file or (orchestration_name or "inline")
+        )
         if dry_run:
             # dry-run 仅预演不落盘，用公共目录展示即可
             artifact_dir = work_dir / _ARTIFACT_DIR
@@ -206,10 +239,16 @@ class PipelineRunnerTool:
             )
 
         # 4.6 广播起始事件（供前端可视化），pipeline_id 已在第 3 步生成
+        # 内联内容无文件路径：orchestration_file 用 "<inline>:<name>" 展示
+        orch_display = (
+            str(orch_path)
+            if orch_path is not None
+            else f"<inline>:{orchestration_name or 'inline'}"
+        )
         self._emit(
             pipeline_id,
             "pipeline_start",
-            orchestration_file=str(orch_path),
+            orchestration_file=orch_display,
             working_dir=str(work_dir),
             max_workers=max_workers,
             approve=approve,
@@ -244,17 +283,19 @@ class PipelineRunnerTool:
         纯副作用：任何异常都被吞掉，绝不影响流水线执行。
 
         pipeline_runner 可能运行在 web_gateway 进程内（如前端「运行流水线」），
-        也可能运行在 Agent 进程内（如用户对话 Agent 调用本工具）。事件泵
-        （drain 并广播给前端）只存在于 web_gateway 进程，因此：
-        - 本地事件泵已激活（本进程即 web_gateway）：只写本地进程内总线；
-        - 否则（Agent 进程）：除写本地总线外，还通过 HTTP 上报到 master 网关，
-          由网关侧 /api/pipeline-events 写入网关进程总线，从而被事件泵读到。
+        也可能运行在 Agent 进程内（如用户对话 Agent 调用本工具）。前端连的是
+        master 网关，因此事件必须能到达 master 进程的事件泵：
+        - master 网关进程内（本地泵已激活）：只写本地总线即可；
+        - child 网关进程内：除写本地总线外，还通过 HTTP 上报到 master 网关
+          （child 本地泵广播不到前端）；
+        - Agent 进程（本地泵未激活）：同样上报 master。
+        是否上报由 pipeline_events.should_emit_remote() 统一判断。
         """
         try:
             event: Dict[str, Any] = {"pipeline_id": pipeline_id, "type": event_type}
             event.update(fields)
             get_event_bus().emit(event)
-            if not is_local_pump_active():
+            if should_emit_remote():
                 emit_remote(event)
         except Exception:  # pylint: disable=broad-except
             pass

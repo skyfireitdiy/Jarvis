@@ -168,6 +168,20 @@ const SIDEBAR_CSS = `
   gap: 4px;
   white-space: nowrap;
 }
+.role-studio-tab .rs-run-node {
+  padding: 2px 4px;
+  border: 1px solid var(--color-border, rgba(32, 200, 255, 0.25));
+  border-radius: 4px;
+  background: var(--color-bg-primary, #060911);
+  color: var(--color-text-primary, #d6e4f0);
+  font-size: 11px;
+  font-family: inherit;
+  max-width: 110px;
+  outline: none;
+}
+.role-studio-tab .rs-run-node:focus {
+  border-color: var(--color-border-active, #20c8ff);
+}
 .role-studio-tab .rs-empty {
   padding: 14px 8px;
   text-align: center;
@@ -1837,10 +1851,20 @@ export default {
       }
     }
 
+    // 导出编排文件：返回 { file, content, orchestration }
+    // content 为编排 YAML 文本，运行工作流时随请求内联传递，无需在目标节点落盘编排文件。
+    async function exportWorkflowData(wf) {
+      const data = await callPluginFunction("export_workflow", { workflow_id: wf.id });
+      return {
+        file: (data && data.file) || "",
+        content: (data && data.content) || "",
+        orchestration: (data && data.orchestration) || null,
+      };
+    }
     // 导出编排文件：返回编排文件绝对路径
     async function exportWorkflow(wf) {
-      const data = await callPluginFunction("export_workflow", { workflow_id: wf.id });
-      return (data && data.file) || "";
+      const data = await exportWorkflowData(wf);
+      return data.file;
     }
 
     async function exportWorkflowForUser(wf) {
@@ -1852,12 +1876,28 @@ export default {
       }
     }
 
-    // 运行工作流：导出编排文件后走网关 /api/run-orchestration（立即返回、事件驱动可视化）
-    async function runWorkflow(wf) {
+    // 运行目标节点：每个工作流独立选择（默认 master），工作流数据仍保存在 master。
+    const runNodeIds = ref({});
+    function runNodeId(wf) {
+      const id = wf && wf.id;
+      return (id && runNodeIds.value[id]) || "master";
+    }
+    function setRunNodeId(wf, nodeId) {
+      const id = wf && wf.id;
+      if (!id) return;
+      runNodeIds.value = { ...runNodeIds.value, [id]: String(nodeId || "master") };
+    }
+
+    // 运行工作流：导出编排内容后走网关 /api/run-orchestration（立即返回、事件驱动可视化）。
+    // 编排内容随请求内联传递（orchestration_content），目标节点无需本地存在编排文件；
+    // node_id 指定执行节点（默认 master），非 master 时由网关转发到目标节点执行。
+    async function runWorkflow(wf, nodeId) {
       try {
-        const file = await exportWorkflow(wf);
-        if (!file) {
-          toast("导出编排文件失败", "error");
+        const targetNode = String(nodeId || runNodeId(wf) || "master").trim() || "master";
+        const exported = await exportWorkflowData(wf);
+        const content = exported.content;
+        if (!content) {
+          toast("导出编排内容失败", "error");
           return;
         }
         const { host, port } = gatewayAddress.value;
@@ -1866,9 +1906,10 @@ export default {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            orchestration_file: file,
+            orchestration_content: content,
+            orchestration_name: wf.id || "inline",
             working_dir: wf.working_dir || ".",
-            node_id: "master",
+            node_id: targetNode,
           }),
         });
         const payload = await resp.json().catch(() => ({}));
@@ -1876,7 +1917,10 @@ export default {
           const err = (payload && payload.error) || {};
           throw new Error(err.message || "运行工作流失败");
         }
-        toast("工作流已启动，可在「编排查看」中查看进度", "success");
+        toast(
+          `工作流已在节点「${targetNode}」启动，可在「编排查看」中查看进度`,
+          "success"
+        );
       } catch (e) {
         toast(e.message || "运行工作流失败", "error");
       }
@@ -2001,6 +2045,8 @@ export default {
       deleteWorkflow,
       exportWorkflowForUser,
       runWorkflow,
+      runNodeId,
+      setRunNodeId,
       filterCandidates,
       toggleAllow,
       toggleDeny,
@@ -2188,6 +2234,9 @@ export default {
               <td class="rs-actions">
                 <button class="rs-btn sm icon" title="编辑" aria-label="编辑" @click="openEditWorkflow(wf)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
                 <button class="rs-btn sm icon" title="导出" aria-label="导出" @click="exportWorkflowForUser(wf)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg></button>
+                <select class="rs-run-node" title="运行节点" aria-label="运行节点" :value="runNodeId(wf)" @change="setRunNodeId(wf, $event.target.value)">
+                  <option v-for="n in nodeOptions" :key="n" :value="n">{{ n }}</option>
+                </select>
                 <button class="rs-btn sm icon" title="运行" aria-label="运行" @click="runWorkflow(wf)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg></button>
                 <button class="rs-btn sm icon danger" title="删除" aria-label="删除" @click="deleteWorkflow(wf)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg></button>
               </td>

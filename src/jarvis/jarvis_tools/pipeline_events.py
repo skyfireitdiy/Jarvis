@@ -14,7 +14,11 @@ pipeline_runner 在状态机迁移点通过 `emit()` 写入结构化事件；web
   不同的 Python 进程，模块级单例不共享。因此 `emit()` 在写本地进程内总线之外，
   还会通过 HTTP 把事件上报到 master 网关（`jglobals.master_url`），由网关侧
   的 `/api/pipeline-events` 接口写入网关进程的事件总线，从而被事件泵读到。
-  网关进程内（本地泵已激活）只写本地总线，避免重复上报。
+- **本地泵只服务本节点**：master 网关的事件泵广播给前端，因此 master 进程内
+  的事件只写本地总线即可（`emit_remote` 在 master 上跳过回环上报，避免重复）。
+  而 child 网关进程内的事件泵只能广播给「连到 child 的前端」（通常没有），
+  前端连的是 master，所以 child 进程内的事件必须**同时**上报 master，
+  否则子节点执行的流水线在前端「编排查看」里看不到任何进度。
 - **纯内存、无 IO、无外部依赖**（远程上报失败静默，不影响执行语义）。
 """
 
@@ -38,8 +42,10 @@ _bus: "PipelineEventBus | None" = None
 _bus_lock = Lock()
 
 # 本地事件泵是否激活：web_gateway 启动事件泵线程时置 True。
-# 为 True 表示本进程内就有消费者（drain 并广播给前端），此时无需远程上报，
-# 避免网关进程内自己调用 pipeline_runner 时重复上报给自己。
+# 为 True 表示本进程内就有消费者（drain 并广播给本节点前端）。
+# 注意：它**不代表**「事件无需上报 master」——child 网关进程同样会启动事件泵，
+# 但前端连的是 master，child 本地泵广播不到前端。是否需要上报由
+# `should_emit_remote()` 结合节点模式判断。
 _local_pump_active = False
 _local_pump_lock = Lock()
 
@@ -84,8 +90,8 @@ def get_event_bus() -> PipelineEventBus:
 def set_local_pump_active(active: bool) -> None:
     """设置本地事件泵激活标志（web_gateway 启动/停止事件泵线程时调用）。
 
-    为 True 时 `emit()` 只写本地进程内总线（本进程即有消费者，事件泵会
-    drain 并广播给前端），不再远程上报，避免重复。
+    为 True 表示本进程内就有消费者（事件泵会 drain 并广播给本节点前端）。
+    是否需要额外上报 master 由 `should_emit_remote()` 判断（child 节点必须上报）。
     """
     global _local_pump_active
     with _local_pump_lock:
@@ -96,6 +102,28 @@ def is_local_pump_active() -> bool:
     """本地事件泵是否激活（本进程内是否有事件消费者）。"""
     with _local_pump_lock:
         return _local_pump_active
+
+
+def _is_master_node() -> bool:
+    """当前进程是否运行在 master 节点（默认 master，未知时按 master 处理）。"""
+    try:
+        import jarvis.jarvis_utils.globals as jglobals
+
+        return (getattr(jglobals, "node_mode", "master") or "master") == "master"
+    except Exception:  # pylint: disable=broad-except
+        return True
+
+
+def should_emit_remote() -> bool:
+    """当前进程产生的事件是否需要 HTTP 上报到 master 网关。
+
+    - child 节点：必须上报（前端连的是 master，child 本地泵广播不到前端）；
+    - master 节点：本进程事件泵就能广播给前端，无需上报（避免回环重复）；
+    - 非网关进程（Agent 进程，本地泵未激活）：必须上报。
+    """
+    if not _is_master_node():
+        return True
+    return not is_local_pump_active()
 
 
 def emit_remote(event: Dict[str, Any]) -> bool:
