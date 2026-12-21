@@ -897,16 +897,19 @@ def get_choice(tip: str, choices: List[str]) -> str:
         # 无效输入返回第一个选项作为默认
         return choices[0]
 
-    # CLI 模式：优先尝试使用 fzf
+    # CLI 模式：优先尝试使用 fzf（fzf 不可用时回退到单行输入序号方式）
     try:
+        import shutil
+
         from jarvis.jarvis_utils.fzf import fzf_select
 
-        selected = fzf_select(choices, prompt=f"{tip} (输入筛选，Ctrl+C取消): ")
-        if selected is not None:
-            return selected
-        # fzf 被用户取消（Esc/Ctrl+C），直接返回空字符串
-        return ""
-    except (ImportError, Exception):
+        if shutil.which("fzf") is not None:
+            selected = fzf_select(choices, prompt=f"{tip} (输入筛选，Ctrl+C取消): ")
+            if selected is not None:
+                return selected
+            # fzf 被用户取消（Esc/Ctrl+C），直接返回空字符串
+            return ""
+    except Exception:
         pass  # fzf模块不可用或其他错误，回退到单行输入
 
     # CLI 模式：fzf不可用时，使用单行输入序号方式
