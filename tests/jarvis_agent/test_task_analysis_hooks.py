@@ -353,8 +353,24 @@ def test_trigger_task_analysis_without_hooks_unchanged():
     agent = _FakeAgent()
     analyzer = TaskAnalyzer(agent)
     analyzer.trigger_task_analysis()
-    assert agent.confirm_callback_called is True
+    # 默认不询问用户确认，直接进入分析
+    assert agent.confirm_callback_called is False
     assert analyzer._analysis_done is True
+
+
+def test_trigger_task_analysis_confirms_when_configured():
+    from jarvis.jarvis_agent.task_analyzer import TaskAnalyzer
+    from jarvis.jarvis_utils.config import set_config
+
+    set_config("confirm_task_analysis", True)
+    try:
+        agent = _FakeAgent()
+        analyzer = TaskAnalyzer(agent)
+        analyzer.trigger_task_analysis()
+        assert agent.confirm_callback_called is True
+        assert analyzer._analysis_done is True
+    finally:
+        set_config("confirm_task_analysis", False)
 
 
 def test_prepare_analysis_prompt_prompt_replacement():
@@ -389,3 +405,70 @@ def test_prepare_analysis_prompt_without_hook_result_unchanged():
     prompt = analyzer._prepare_analysis_prompt("")
     assert "APPENDED" not in prompt
     assert prompt
+
+
+class _FakeToolRegistry:
+    """最小工具注册表替身：按名字集合模拟工具可用性。"""
+
+    def __init__(self, names):
+        self._names = set(names)
+
+    def get_tool(self, name):
+        return object() if name in self._names else None
+
+
+class _NativeFakeAgent(_FakeAgent):
+    """原生 function calling 激活的 Agent 替身。"""
+
+    def __init__(self, tool_names=("memory", "meta_agent")):
+        super().__init__()
+        self._tool_names = tool_names
+
+    def _native_active(self):
+        return True
+
+    def get_tool_registry(self):
+        return _FakeToolRegistry(self._tool_names)
+
+
+def test_native_prompt_degrades_without_memory_tool():
+    from jarvis.jarvis_agent.task_analyzer import TaskAnalyzer
+
+    agent = _NativeFakeAgent(tool_names=("meta_agent",))
+    analyzer = TaskAnalyzer(agent)
+    prompt = analyzer._prepare_analysis_prompt("")
+    assert "不支持 memory 工具" in prompt
+    assert "memory(action=save)" not in prompt
+
+
+def test_native_prompt_degrades_without_meta_agent():
+    from jarvis.jarvis_agent.task_analyzer import TaskAnalyzer
+
+    agent = _NativeFakeAgent(tool_names=("memory",))
+    analyzer = TaskAnalyzer(agent)
+    prompt = analyzer._prepare_analysis_prompt("")
+    assert "不支持 meta_agent 工具" in prompt
+    # 有 memory 工具时仍给出保存说明
+    assert "memory(action=save)" in prompt
+
+
+def test_native_prompt_has_rule_priority_and_batching_constraints():
+    from jarvis.jarvis_agent.task_analyzer import TaskAnalyzer
+
+    agent = _NativeFakeAgent()
+    analyzer = TaskAnalyzer(agent)
+    prompt = analyzer._prepare_analysis_prompt("")
+    assert ".jarvis/rules/` > `.agents/skills/` > `.claude/skills/" in prompt
+    assert "一次响应只做一类操作" in prompt
+    assert "批量提交" in prompt
+
+
+def test_default_satisfaction_feedback_is_neutral():
+    from jarvis.jarvis_agent.task_analyzer import TaskAnalyzer
+
+    agent = _NativeFakeAgent()
+    setattr(agent, "use_analysis", True)
+    analyzer = TaskAnalyzer(agent)
+    feedback = analyzer.collect_satisfaction_feedback(auto_completed=False)
+    assert feedback == "用户未提供满意度反馈。"
+    assert "表示满意" not in feedback

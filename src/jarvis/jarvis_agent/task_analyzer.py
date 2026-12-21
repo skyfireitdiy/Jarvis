@@ -15,15 +15,17 @@ from jarvis.jarvis_utils.globals import set_interrupt
 from jarvis.jarvis_utils.output import PrettyOutput
 from jarvis.jarvis_utils.exception_utils import save_exception
 
-# 原生 function calling 激活时的任务分析提示：保留原决策逻辑，仅改现代白话、去文本 JSON
-_NATIVE_TASK_ANALYSIS_PROMPT = """对刚结束的任务做一次复盘。需要操作时**直接调用工具**，不要输出 JSON 文本。按以下顺序判断：
+def get_native_task_analysis_prompt(
+    has_memory_tool: bool = True, has_generate_new_tool: bool = True
+) -> str:
+    """原生 function calling 激活时的任务分析提示（按工具可用性动态降级）
 
-1. **规则分析（rule）**：先检查现有规则是否已覆盖本任务解法——
-   - 检查项目级规则目录是否有缺口：`.jarvis/rules/`、`.agents/skills/`、`.claude/skills/`
-     （不含 builtin/rules/ 内置规则）。查看规则索引可用 `jri` 命令。
-   - 若现有规则已能覆盖：直接说明用哪个即可，不需要新建。
-   - 若确有明显缺口、且值得补充：简述建议即可（可选），没有就不提。
-2. **记忆沉淀（memory）**：用 memory(action=save) 保存值得长期留存的信息。
+    参数:
+        has_memory_tool: 是否有 memory 工具
+        has_generate_new_tool: 是否有 meta_agent 工具
+    """
+    if has_memory_tool:
+        memory_step = """2. **记忆沉淀（memory）**：用 memory(action=save) 保存值得长期留存的信息。
    注意 memory 的参数是**两个正交维度**：`memory_type`（作用域）+ `nature`（性质），
    不要写成 project_long_term 这种拼接值：
    - 项目相关（架构决策、关键约定、重要实现）：`memory_type=project`，`nature=long_term`
@@ -32,12 +34,39 @@ _NATIVE_TASK_ANALYSIS_PROMPT = """对刚结束的任务做一次复盘。需要�
    - 用户特有信息（喜好/行为）：`memory_type=user` 且**必须提供 user_name**
      （从对话上下文提取当前用户身份），不污染全局共享记忆
    每条记忆还需 `tags`（字符串数组）与 `content`；没有值得存的就不存。
-3. **工具生成（meta_agent）**：仅当现有规则/工具都无法覆盖、且该任务确实值得自动化时：
+   需要保存多条时在**一次** memory 调用中批量提交，不要分多次调用。"""
+    else:
+        memory_step = """2. **记忆沉淀（memory）**：当前环境不支持 memory 工具，无法保存记忆。
+   若识别到值得留存的关键信息，直接说明即可，不要尝试调用 memory。"""
+
+    if has_generate_new_tool:
+        tool_step = """3. **工具生成（meta_agent）**：仅当现有规则/工具都无法覆盖、且该任务确实值得自动化时：
    - 用 meta_agent 生成（function_description 写清目标功能与预期行为；工具须含参数定义与错误处理）。
-   - 若现有工具已能覆盖，直接用即可，不要生成。
+   - 若现有工具已能覆盖，直接用即可，不要生成。"""
+    else:
+        tool_step = """3. **工具生成（meta_agent）**：当前环境不支持 meta_agent 工具，不要尝试生成工具。
+   - 若现有规则/工具都无法覆盖，直接说明理由即可。"""
+
+    return f"""对刚结束的任务做一次复盘。需要操作时**直接调用工具**，不要输出 JSON 文本。按以下顺序判断：
+
+1. **规则分析（rule）**：先检查现有规则是否已覆盖本任务解法——
+   - 检查项目级规则是否有缺口，规则来源按优先级为：
+     `.jarvis/rules/` > `.agents/skills/` > `.claude/skills/`（不含 builtin/rules/ 内置规则）。
+     查看规则索引可用 `jri` 命令。
+   - 若现有规则已能覆盖：直接说明用哪个即可，不需要新建。
+   - 若确有明显缺口、且值得补充：简述建议即可（可选），没有就不提。
+{memory_step}
+{tool_step}
 4. 最后用一句话总结本次复盘结论。
 
+重要提示：一次响应只做一类操作，不要混用（如同时保存记忆与生成工具）；
+记忆保存与工具生成请分轮进行：先保存记忆，下一轮再生成或说明工具。
+
 规则：以事实为准、不编造；宁缺毋滥；rule/memory 优先，meta_agent 仅在真正值得时用，不为了生成而生成。"""
+
+
+# 向后兼容常量（默认假设 memory / meta_agent 工具均可用）
+_NATIVE_TASK_ANALYSIS_PROMPT = get_native_task_analysis_prompt()
 
 
 class TaskAnalyzer:
@@ -72,7 +101,7 @@ class TaskAnalyzer:
             self._process_analysis_loop()
 
         except Exception:
-            PrettyOutput.auto_print("❌ 析败")
+            PrettyOutput.auto_print("❌ 分析失败")
         finally:
             # 标记已完成一次分析，避免事件回调重复执行
             self._analysis_done = True
@@ -110,7 +139,10 @@ class TaskAnalyzer:
 
         # 原生 function calling 激活时用简洁现代提示（工具直接调用，不走文本 JSON）
         if self.agent._native_active():
-            analysis_prompt = _NATIVE_TASK_ANALYSIS_PROMPT
+            analysis_prompt = get_native_task_analysis_prompt(
+                has_memory_tool=has_memory_tool,
+                has_generate_new_tool=has_generate_new_tool,
+            )
         else:
             # 文本协议路径：使用带 JSON 调用格式说明的历史提示词
             analysis_prompt = get_task_analysis_prompt(
@@ -241,6 +273,20 @@ class TaskAnalyzer:
                 ]
             )
 
+    def _should_confirm_task_analysis(self) -> bool:
+        """任务分析前是否需要询问用户确认（默认不询问）。"""
+        try:
+            from jarvis.jarvis_utils.config import is_confirm_task_analysis
+
+            return bool(is_confirm_task_analysis())
+        except Exception as e:
+            save_exception(
+                e,
+                module="jarvis_agent.task_analyzer",
+                function="_should_confirm_task_analysis",
+            )
+            return False
+
     def collect_satisfaction_feedback(self, auto_completed: bool) -> str:
         """收集满意度反馈"""
         satisfaction_feedback: str = ""
@@ -250,7 +296,10 @@ class TaskAnalyzer:
             return ""
 
         if not auto_completed and self.agent.use_analysis:
-            if self.agent.confirm_callback("本次任务完成，您是否满意？", True):
+            if not self._should_confirm_task_analysis():
+                # 默认不询问用户，避免结束时的交互噪音；不臆断满意度
+                satisfaction_feedback = "用户未提供满意度反馈。"
+            elif self.agent.confirm_callback("本次任务完成，您是否满意？", True):
                 satisfaction_feedback = "用户对本次任务的完成表示满意。"
             else:
                 feedback = self.agent._multiline_input(
@@ -313,7 +362,8 @@ class TaskAnalyzer:
             )
 
         # 任务完成后统一默认启用任务分析（默认True），不再区分场景
-        if not self.agent.confirm_callback(
+        # 默认不询问用户确认，直接进入分析；可通过 confirm_task_analysis 配置恢复确认
+        if self._should_confirm_task_analysis() and not self.agent.confirm_callback(
             "任务已完成，是否进行任务分析（保存记忆、生成方法论等）？",
             True,
         ):

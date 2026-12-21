@@ -43,6 +43,7 @@ from jarvis.jarvis_code_agent.utils import get_project_overview
 from jarvis.jarvis_utils.config import is_auto_resume_session
 from jarvis.jarvis_utils.exception_utils import save_exception
 from jarvis.jarvis_utils.config import is_confirm_before_apply_patch
+from jarvis.jarvis_utils.config import is_confirm_task_analysis
 from jarvis.jarvis_utils.config import is_enable_quick_mode
 from jarvis.jarvis_utils.config import is_enable_request_classification
 from jarvis.jarvis_utils.config import is_use_analysis
@@ -642,12 +643,15 @@ git reset --hard {start_commit}
 
             # 根据配置在任务结束时手动调用分析功能（在最终提交之前）
             if self._use_analysis_config:
-                # 询问用户是否需要分析，默认不执行分析
-                default_analyze = bool(self.non_interactive)
-                should_analyze = user_confirm(
-                    "📊 是否对本次任务进行分析并生成方法论？",
-                    default=default_analyze,
-                )
+                # 默认不询问用户确认，直接执行分析；可通过 confirm_task_analysis 配置恢复确认
+                if is_confirm_task_analysis():
+                    default_analyze = bool(self.non_interactive)
+                    should_analyze = user_confirm(
+                        "📊 是否对本次任务进行分析并生成方法论？",
+                        default=default_analyze,
+                    )
+                else:
+                    should_analyze = True
                 if should_analyze:
                     try:
                         self.analysis()

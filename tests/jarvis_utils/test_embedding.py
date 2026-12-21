@@ -50,6 +50,13 @@ class TestGetContextTokenCount:
         assert isinstance(result, int)
         assert result > 0
 
+    def test_special_token_literal(self):
+        """文本中包含特殊token字面量时不应抛异常，按普通文本计算"""
+        text = "hello <|endoftext|> world"
+        result = get_context_token_count(text)
+        assert isinstance(result, int)
+        assert result > 0
+
 
 class TestSplitTextIntoChunks:
     """测试 split_text_into_chunks 函数"""

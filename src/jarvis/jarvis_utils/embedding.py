@@ -28,8 +28,10 @@ def get_context_token_count(text: str) -> int:
         import tiktoken
 
         encoding = tiktoken.get_encoding("cl100k_base")
+        # disallowed_special=() 关闭特殊token检查：文本中出现的
+        # <|endoftext|> 等字面量按普通文本编码，避免抛 ValueError
         # 调整token计算为原来的10/7倍
-        return int(len(encoding.encode(text)) * 10 / 7)
+        return int(len(encoding.encode(text, disallowed_special=())) * 10 / 7)
     except Exception as e:
         PrettyOutput.auto_print(f"⚠️ 计算token失败: {str(e)}")
         return int(

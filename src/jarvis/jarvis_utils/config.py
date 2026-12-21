@@ -1040,10 +1040,25 @@ def is_use_analysis() -> bool:
     """
     获取是否启用任务分析。
 
+    可通过 GLOBAL_CONFIG_DATA['use_analysis'] 配置关闭（如 -D/--disable-analysis）。
+
     返回：
         bool: 如果启用任务分析则返回True，默认为True
     """
-    return True
+    return bool(GLOBAL_CONFIG_DATA.get("use_analysis", True))
+
+
+def is_confirm_task_analysis() -> bool:
+    """
+    获取任务分析前是否需要询问用户确认。
+
+    默认关闭：任务完成后直接进入分析，不再弹出确认提示。
+    可通过 GLOBAL_CONFIG_DATA['confirm_task_analysis'] 配置为 True 恢复确认。
+
+    返回：
+        bool: 如果需要询问确认则返回True，默认为False
+    """
+    return bool(GLOBAL_CONFIG_DATA.get("confirm_task_analysis", False))
 
 
 def get_tool_load_dirs() -> List[str]:

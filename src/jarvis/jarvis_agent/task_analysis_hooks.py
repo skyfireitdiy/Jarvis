@@ -3,7 +3,7 @@
 
 背景：
     任务完成后，``TaskAnalyzer`` 会询问用户是否进行任务分析，并用固定的
-    提示词（原生模式 ``_NATIVE_TASK_ANALYSIS_PROMPT`` / 文本模式
+    提示词（原生模式 ``get_native_task_analysis_prompt`` / 文本模式
     ``get_task_analysis_prompt``）驱动模型复盘。插件无法跳过分析，也无法
     修改分析提示词。
 
