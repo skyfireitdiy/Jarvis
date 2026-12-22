@@ -15297,12 +15297,22 @@ def create_app(
             sessions = terminal_session_manager.list_sessions_for_user(session_id)
             # 补充 node_id（影子会话已带 node_id；本地会话若无则补 master 节点）
             local_node_id = _node_runtime.local_node_id if _node_runtime else "master"
-            # 第二道防线：过滤掉所属 daemon 节点已离线的影子终端，
+            # 第二道防线：过滤掉所属节点已离线的影子终端，
             # 避免前端恢复布局时把已死终端重新创建出来（导致页面卡死）。
+            # 在线节点 = daemon 会话 ∪ node_registry 在线 child 节点：
+            # 普通 child 节点（非 daemon）不在 daemon_capability_manager 里，
+            # 若只查 daemon 会话，child 终端会被误判为离线而过滤掉，
+            # 前端「同步」就恢复不了 child 节点上的终端。
             online_node_ids = {
                 str(item.get("node_id") or "").strip()
                 for item in daemon_capability_manager.list_sessions()
             }
+            if _node_runtime is not None:
+                for _node in _node_runtime.node_registry.list_all():
+                    if str(_node.get("status") or "") == "online":
+                        _nid = str(_node.get("node_id") or "").strip()
+                        if _nid:
+                            online_node_ids.add(_nid)
             filtered: List[Dict[str, Any]] = []
             for s in sessions:
                 if not s.get("node_id"):
@@ -15487,6 +15497,21 @@ def create_app(
                                     "output": data.get("output") or [],
                                 },
                             }
+                        # 子节点明确返回失败（终端不存在 / 已退出）：直接回失败，
+                        # 不能 fall through 到本地影子会话（无 PTY，缓冲为空），
+                        # 否则会返回 success:true + 空 output，把「终端已死」
+                        # 伪装成「接管成功但无回放」。
+                        err = resp_payload.get("error")
+                        if isinstance(err, dict):
+                            err_msg = str(err.get("message") or err.get("code") or err)
+                        elif err:
+                            err_msg = str(err)
+                        else:
+                            err_msg = "child terminal not found"
+                        return {
+                            "success": False,
+                            "error": {"code": "NOT_FOUND", "message": err_msg},
+                        }
                     except Exception as e:
                         return {
                             "success": False,
@@ -15558,8 +15583,12 @@ def create_app(
             # 使其立即感知到该终端（即使之前未见过）
             if info:
                 acl_now = info.get("access_acl") or {}
+                # 用会话真实所属节点（child / daemon 终端影子会话带 node_id），
+                # 不能硬编码 local_node_id，否则被分享用户收到的 terminal_created
+                # 会把 child 终端标成 master，后续 input/resize 走错节点。
                 node_id = str(
-                    _node_runtime.local_node_id if _node_runtime else "master"
+                    info.get("node_id")
+                    or (_node_runtime.local_node_id if _node_runtime else "master")
                 )
                 for level in ("read", "interact"):
                     for uid in acl_now.get(level, []):

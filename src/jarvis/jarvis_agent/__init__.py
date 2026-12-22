@@ -786,6 +786,8 @@ class Agent:
         self._last_tool_call_sig: str = ""  # 上一次工具调用签名（name + 规范化参数）
         self._same_tool_call_count: int = 0  # 连续相同工具调用签名计数
         self._same_tool_call_warned: bool = False  # 本轮连续重复是否已注入提示
+        self._same_tool_call_compressed: bool = False  # 本轮连续重复是否已压缩上下文
+        self._repeat_tool_call_abort_result: Optional[str] = None  # 重复工具调用硬终止结果
 
         # 原生工具调用状态（方案A：循环展开到 run_loop 主循环，每轮经过压缩/注入）
         self._pending_native_tool_calls: Optional[List[Dict[str, Any]]] = (
@@ -1118,7 +1120,13 @@ class Agent:
         self.session.set_addon_prompt(addon_prompt)
 
     # 相同工具 + 相同参数连续调用达到该次数时注入防重复提示词
-    SAME_TOOL_CALL_REPEAT_THRESHOLD = 5
+    SAME_TOOL_CALL_REPEAT_THRESHOLD = 3
+    # 分级熔断：达到该次数时阻断本次工具执行（回填提示让模型自行脱困）
+    SAME_TOOL_CALL_BLOCK_THRESHOLD = 5
+    # 分级熔断：达到该次数时压缩上下文 + 注入强指令，切断重复自我强化
+    SAME_TOOL_CALL_COMPRESS_THRESHOLD = 7
+    # 分级熔断：达到该次数时终止当前循环（返回结果，不抛异常）
+    SAME_TOOL_CALL_ABORT_THRESHOLD = 10
 
     @staticmethod
     def _tool_call_signature(name: str, arguments: Any) -> str:
@@ -1161,6 +1169,7 @@ class Agent:
                 self._last_tool_call_sig = batch_sig
                 self._same_tool_call_count = 1
                 self._same_tool_call_warned = False
+                self._same_tool_call_compressed = False
             if (
                 self._same_tool_call_count >= self.SAME_TOOL_CALL_REPEAT_THRESHOLD
                 and not self._same_tool_call_warned
@@ -1179,6 +1188,65 @@ class Agent:
             return None
         except Exception:
             return None
+
+    def _get_same_tool_call_repeat_level(self) -> str:
+        """返回当前连续重复工具调用的熔断级别。
+
+        级别：none / warn / block / compress / abort。
+        仅当连续相同签名计数达到对应阈值时升级，签名变化即回落到 none。
+        """
+        try:
+            count = self._same_tool_call_count
+            if count >= self.SAME_TOOL_CALL_ABORT_THRESHOLD:
+                return "abort"
+            if count >= self.SAME_TOOL_CALL_COMPRESS_THRESHOLD:
+                return "compress"
+            if count >= self.SAME_TOOL_CALL_BLOCK_THRESHOLD:
+                return "block"
+            if count >= self.SAME_TOOL_CALL_REPEAT_THRESHOLD:
+                return "warn"
+            return "none"
+        except Exception:
+            return "none"
+
+    def _should_block_repeated_tool_call(self) -> bool:
+        """当前是否应阻断本次重复工具调用（block 及以上级别）。"""
+        return self._get_same_tool_call_repeat_level() in ("block", "compress", "abort")
+
+    def _compress_for_repeated_tool_call(self) -> None:
+        """重复工具调用达到 compress 级别：压缩上下文并注入强指令。
+
+        同一段连续重复只压缩一次（避免每轮重复压缩），强指令每次注入。
+        """
+        if not getattr(self, "_same_tool_call_compressed", False):
+            self._same_tool_call_compressed = True
+            try:
+                self._sliding_window_compression()
+            except Exception:
+                pass
+            PrettyOutput.auto_print(
+                f"⚠ 检测到LLM连续{self._same_tool_call_count}次以相同参数调用相同工具，"
+                "已压缩上下文并注入强指令"
+            )
+        self.session.prompt = join_prompts(
+            [
+                self.session.prompt,
+                "你已多次以完全相同的参数调用同一个工具且没有进展。"
+                "我已压缩上下文来帮助你脱离循环。请立即停止重复调用，"
+                "重新审视当前任务，改变参数、换用其他工具，或直接给出结论。",
+            ]
+        )
+
+    def _abort_for_repeated_tool_call(self) -> str:
+        """重复工具调用达到 abort 级别：终止当前循环并返回结果。"""
+        PrettyOutput.auto_print(
+            f"⚠ 检测到LLM连续{self._same_tool_call_count}次以相同参数调用相同工具，"
+            "已终止当前循环"
+        )
+        return (
+            f"检测到重复工具调用循环（连续 {self._same_tool_call_count} 次以相同参数"
+            "调用相同工具），已终止当前任务。请检查任务状态后重新发起。"
+        )
 
     def set_run_input_handlers_next_turn(self, value: bool) -> None:
         """Sets the flag to run input handlers on the next turn."""
@@ -1344,6 +1412,37 @@ class Agent:
         if not calls:
             return
         model = self.model
+        # 重复工具调用检测（先记录再执行，便于按级别阻断本次执行）
+        repeat_tip = self._record_tool_call_for_repeat(calls)
+        repeat_level = self._get_same_tool_call_repeat_level()
+        if repeat_level == "abort":
+            # 硬终止：回填被阻断的 tool 结果，避免 pairing 400，然后终止当前循环
+            abort_msg = self._abort_for_repeated_tool_call()
+            for call in calls:
+                call_id = call.get("id", "") or ""
+                name = call.get("name", "") or "unknown"
+                if call_id:
+                    model.append_native_tool_result(call_id, name, abort_msg)
+            self._pending_native_tool_calls = None
+            self._native_continue = False
+            self._repeat_tool_call_abort_result = abort_msg
+            return
+        if repeat_level in ("block", "compress"):
+            # 阻断本次执行：回填提示让模型自行脱困
+            block_msg = (
+                f"该工具调用因连续 {self._same_tool_call_count} 次以相同参数重复调用已被阻断，"
+                "未执行。请改变参数、换用其他工具，或直接给出结论。"
+            )
+            for call in calls:
+                call_id = call.get("id", "") or ""
+                name = call.get("name", "") or "unknown"
+                if call_id:
+                    model.append_native_tool_result(call_id, name, block_msg)
+            self._pending_native_tool_calls = None
+            self._native_continue = True
+            if repeat_level == "compress":
+                self._compress_for_repeated_tool_call()
+            return
         outputs = self._execute_native_batch(calls)
         for call, out in zip(calls, outputs):
             call_id = call.get("id", "") or ""
@@ -1360,9 +1459,6 @@ class Agent:
         # 与文本协议一致：工具执行后触发 AFTER_TOOL_CALL 回调与事件
         # （供 diff 可视化 / 自动提交 / 构建验证 / lint 等旁路使用）
         self._fire_after_tool_call()
-        # 重复工具调用检测：相同工具 + 相同参数连续调用达到阈值时注入防重复提示词
-        # （下一轮 _invoke_model 的 _native_continue 分支会把非空 message 作为 user 消息追加）
-        repeat_tip = self._record_tool_call_for_repeat(calls)
         if repeat_tip:
             self.session.prompt = join_prompts([self.session.prompt, repeat_tip])
         self._pending_native_tool_calls = None
@@ -1390,6 +1486,13 @@ class Agent:
             guard += 1
             self._pending_native_tool_calls = calls
             self._execute_pending_native_calls()
+            # 重复工具调用硬终止：直接结束子循环
+            if getattr(self, "_repeat_tool_call_abort_result", None):
+                abort_result = self._repeat_tool_call_abort_result
+                self._repeat_tool_call_abort_result = None
+                self._pending_native_tool_calls = None
+                self._native_continue = False
+                return abort_result
             if get_interrupt():
                 break
             content, calls = model.chat_native_once(

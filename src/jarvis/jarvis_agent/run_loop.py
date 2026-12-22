@@ -474,7 +474,12 @@ class AgentRunLoop:
                 and remaining_tokens <= int(max_input_tokens * 0.25)
                 and not token_limit_triggered
             )
-            if pre_compress_triggered:
+            # 预压缩触发条件2：对话轮次达到阈值的 80%（检查当前轮次+1，因为本次调用会增加一轮）
+            # 与 token 预压缩同源，提前在后台生成摘要，轮次真正到顶触发压缩时直接使用
+            turn_pre_compress_triggered = (
+                conversation_turn + 1
+            ) >= int(conversation_turn_threshold * 0.8) and not turn_limit_triggered
+            if pre_compress_triggered or turn_pre_compress_triggered:
                 # 启动后台预压缩（静默执行，不阻塞主流程）
                 self.agent._start_background_pre_compression()
 
@@ -672,6 +677,35 @@ class AgentRunLoop:
                 - 如果需要继续下一轮，返回 (True, None, safe_tool_prompt)
                 - 否则返回 (False, None, safe_tool_prompt) 继续执行后续逻辑
         """
+        # 重复工具调用检测（文本协议）：先记录再执行，便于按级别阻断本次执行
+        repeat_tip: Optional[str] = None
+        repeat_level = "none"
+        try:
+            from jarvis.jarvis_agent.tool_executor import _parse_tool_call_args
+
+            parsed_calls = _parse_tool_call_args(current_response or "")
+            repeat_tip = ag._record_tool_call_for_repeat(parsed_calls)
+            repeat_level = ag._get_same_tool_call_repeat_level()
+        except Exception:
+            pass
+
+        if repeat_level == "abort":
+            # 硬终止：不执行工具，直接返回结果终止当前循环
+            abort_msg = ag._abort_for_repeated_tool_call()
+            ag.session.prompt = join_prompts([ag.session.prompt, abort_msg])
+            return True, abort_msg, abort_msg
+
+        if repeat_level in ("block", "compress"):
+            # 阻断本次执行：回填提示让模型自行脱困
+            block_msg = (
+                f"该工具调用因连续 {ag._same_tool_call_count} 次以相同参数重复调用已被阻断，"
+                "未执行。请改变参数、换用其他工具，或直接给出结论。"
+            )
+            ag.session.prompt = join_prompts([ag.session.prompt, block_msg])
+            if repeat_level == "compress":
+                ag._compress_for_repeated_tool_call()
+            return True, None, block_msg
+
         try:
             need_return, tool_prompt = ag._call_tools(current_response)
         except KeyboardInterrupt:
@@ -695,16 +729,9 @@ class AgentRunLoop:
 
         ag.session.prompt = join_prompts([ag.session.prompt, safe_tool_prompt])
 
-        # 重复工具调用检测（文本协议）：相同工具 + 相同参数连续调用达到阈值时注入防重复提示词
-        try:
-            from jarvis.jarvis_agent.tool_executor import _parse_tool_call_args
-
-            parsed_calls = _parse_tool_call_args(current_response or "")
-            repeat_tip = ag._record_tool_call_for_repeat(parsed_calls)
-            if repeat_tip:
-                ag.session.prompt = join_prompts([ag.session.prompt, repeat_tip])
-        except Exception:
-            pass
+        # 重复工具调用检测（文本协议）已在执行前完成，此处仅注入防重复提示词
+        if repeat_tip:
+            ag.session.prompt = join_prompts([ag.session.prompt, repeat_tip])
 
         # 广播工具调用后的事件：emit 会按优先级调用所有订阅回调
         # （此前先手动遍历 _listeners 再 emit，导致同一批回调被派发两次）
@@ -1449,6 +1476,15 @@ class AgentRunLoop:
                     # 使下一轮经过上下文压缩 / input_buffer 注入 / 轮次检查（与文本协议一致）。
                     if getattr(ag, "_pending_native_tool_calls", None):
                         ag._execute_pending_native_calls()
+                        # 重复工具调用硬终止：走返回结果，不抛异常
+                        abort_result = getattr(
+                            ag, "_repeat_tool_call_abort_result", None
+                        )
+                        if abort_result:
+                            ag._repeat_tool_call_abort_result = None
+                            ag._pending_native_tool_calls = None
+                            ag._native_continue = False
+                            return abort_result
                         should_return, result, safe_tool_prompt = True, None, ""
                     else:
                         should_return, result, safe_tool_prompt = False, None, ""
