@@ -271,16 +271,21 @@ class AgentRunLoop:
         """组装本轮模型输入：追加全局输入缓冲、并在非空时前置当前时间。
 
         统一 str / 多模态 List[ContentBlock] 两种形态的注入逻辑。
+        全局缓冲区里的消息同样是用户输入（网关/定时器/io_sources 注入），
+        注入前需逐条走一遍 input_handler（如 shell 命令、特殊标签），
+        被处理器消费（need_return=True）的消息不再注入。
         """
         from jarvis.jarvis_utils.globals import get_input_buffer
 
         buffered_messages = get_input_buffer()
         if buffered_messages:
-            supplement = "\n\n[用户补充]\n" + "\n".join(buffered_messages)
-            if isinstance(prompt, str):
-                prompt = prompt + supplement
-            else:
-                prompt = list(prompt) + [{"type": "text", "text": supplement}]
+            processed_messages = self._process_buffered_messages(buffered_messages)
+            if processed_messages:
+                supplement = "\n\n[用户补充]\n" + "\n".join(processed_messages)
+                if isinstance(prompt, str):
+                    prompt = prompt + supplement
+                else:
+                    prompt = list(prompt) + [{"type": "text", "text": supplement}]
 
         has_prompt_content = (
             bool(prompt.strip()) if isinstance(prompt, str) else len(prompt) > 0
@@ -299,6 +304,31 @@ class AgentRunLoop:
             else:
                 prompt = [{"type": "text", "text": time_prompt}] + prompt
         return prompt
+
+    def _process_buffered_messages(self, messages: List[str]) -> List[str]:
+        """对全局缓冲区消息逐条执行 input_handler。
+
+        与用户直接输入一致：命中处理器（need_return=True，如 shell 命令、
+        特殊标签）的消息视为已处理，不再注入模型；其余返回处理后的文本。
+        """
+        processed: List[str] = []
+        for message in messages:
+            try:
+                result = self.agent._process_input(message)
+            except Exception as e:
+                save_exception(
+                    e,
+                    module="jarvis_agent.run_loop",
+                    function="_process_buffered_messages",
+                )
+                processed.append(message)
+                continue
+            if self.agent._last_handler_returned:
+                # 已被输入处理器消费（如执行了 shell 命令），不再注入
+                continue
+            if result:
+                processed.append(ensure_str(result))
+        return processed
 
     def _render_plugin_segments(self, anchor: str, prompt) -> str:
         """渲染指定锚点下的插件 prompt 片段（prompt_segments 扩展点）。
