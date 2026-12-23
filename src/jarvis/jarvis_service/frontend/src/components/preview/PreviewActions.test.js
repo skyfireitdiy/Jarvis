@@ -5,6 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import MdPreviewActions from './MdPreviewActions.vue'
 import ImagePreviewActions from './ImagePreviewActions.vue'
+import PdfPreviewActions from './PdfPreviewActions.vue'
 
 // 按 title 找按钮（按钮文案多为图标，用 title 定位最稳）
 function btnByTitle(wrapper, title) {
@@ -157,5 +158,66 @@ describe('ImagePreviewActions', () => {
       props: { imagePreview: { ...imagePreview, path: '' }, docked: false, showDock: true },
     })
     expect(btnByTitle(noPathWrapper, '重新加载（磁盘文件可能已变更）')).toBeFalsy()
+  })
+})
+describe('PdfPreviewActions', () => {
+  const pdfPreview = {
+    title: 'a.pdf',
+    path: '/tmp/a.pdf',
+    src: 'data:application/pdf;base64,AAA',
+    loading: false,
+    error: null,
+  }
+  it('浮动态显示「停靠」按钮，点击 emit dock', async () => {
+    const wrapper = mount(PdfPreviewActions, { props: { pdfPreview, docked: false, showDock: true } })
+    const dockBtn = btnByTitle(wrapper, '停靠到面板（与 Agent 面板并排）')
+    expect(dockBtn).toBeTruthy()
+    await dockBtn.trigger('click')
+    expect(wrapper.emitted('dock')).toBeTruthy()
+  })
+  it('停靠态显示「浮动」按钮，点击 emit undock', async () => {
+    const wrapper = mount(PdfPreviewActions, { props: { pdfPreview, docked: true, showDock: true } })
+    const floatBtn = btnByTitle(wrapper, '浮动显示预览')
+    expect(floatBtn).toBeTruthy()
+    await floatBtn.trigger('click')
+    expect(wrapper.emitted('undock')).toBeTruthy()
+  })
+  it('有 path 且非加载中时显示刷新按钮，点击 emit refresh', async () => {
+    const wrapper = mount(PdfPreviewActions, { props: { pdfPreview, docked: false, showDock: true } })
+    const refreshBtn = btnByTitle(wrapper, '重新加载（磁盘文件可能已变更）')
+    expect(refreshBtn).toBeTruthy()
+    await refreshBtn.trigger('click')
+    expect(wrapper.emitted('refresh')).toBeTruthy()
+  })
+  it('有 src 且非加载中时显示导出 PDF，点击 emit export-pdf', async () => {
+    const wrapper = mount(PdfPreviewActions, { props: { pdfPreview, docked: false, showDock: true } })
+    const exportBtn = btnByTitle(wrapper, '导出 PDF（浏览器打印）')
+    expect(exportBtn).toBeTruthy()
+    await exportBtn.trigger('click')
+    expect(wrapper.emitted('export-pdf')).toBeTruthy()
+  })
+  it('无 src 时不显示导出 PDF，关闭按钮始终存在', () => {
+    const wrapper = mount(PdfPreviewActions, {
+      props: { pdfPreview: { ...pdfPreview, src: '' }, docked: false, showDock: true },
+    })
+    expect(btnByTitle(wrapper, '导出 PDF（浏览器打印）')).toBeFalsy()
+    // 浮动态下关闭按钮语义为「停靠到面板」
+    expect(btnByTitle(wrapper, '停靠到面板（不关闭预览）')).toBeTruthy()
+  })
+  it('加载中不显示刷新与导出 PDF', () => {
+    const wrapper = mount(PdfPreviewActions, {
+      props: { pdfPreview: { ...pdfPreview, loading: true }, docked: false, showDock: true },
+    })
+    expect(btnByTitle(wrapper, '重新加载（磁盘文件可能已变更）')).toBeFalsy()
+    expect(btnByTitle(wrapper, '导出 PDF（浏览器打印）')).toBeFalsy()
+  })
+  it('所有按钮图标均为内联 SVG（与 Markdown / 图片预览同一套风格）', () => {
+    const wrapper = mount(PdfPreviewActions, { props: { pdfPreview, docked: true, showDock: true } })
+    const buttons = wrapper.findAll('button')
+    expect(buttons.length).toBeGreaterThan(0)
+    for (const btn of buttons) {
+      expect(btn.find('svg').exists()).toBe(true)
+      expect(btn.text()).toBe('')
+    }
   })
 })

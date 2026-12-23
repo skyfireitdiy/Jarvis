@@ -682,6 +682,69 @@ describe('useWorkspacePane', () => {
     const pane = api.findWorkspacePaneById(api.workspacePaneTree.value, 'pane-2')
     expect(pane.view).toBe('preview')
     expect(pane.content).toEqual({ previewKind: 'image' })
+    // 运行时字段 leaf.previewKind 必须一并回填：序列化（serializeWorkspacePaneTree）读的是
+    // leaf.previewKind，而 content 在内容恢复结束后会被清空，只留 content 会让刷新后
+    // 预览类型永远落回 'markdown'（PDF / 图片停靠态丢失）。
+    expect(pane.previewKind).toBe('image')
+  })
+  it('restoreWorkspacePaneLayout：previewKind=pdf 可恢复（白名单含 pdf）', () => {
+    localStorage.setItem('jarvis_workspace_pane_layout', JSON.stringify({
+      version: 3,
+      activePaneId: 'pane-2',
+      tree: {
+        type: 'split', direction: 'row', ratio: 0.5,
+        children: [
+          { type: 'leaf', id: 'pane-1', view: 'file' },
+          { type: 'leaf', id: 'pane-2', view: 'preview', content: { previewKind: 'pdf' } },
+        ],
+      },
+    }))
+    const { api } = makeHarness()
+    api.restoreWorkspacePaneLayout()
+    const pane = api.findWorkspacePaneById(api.workspacePaneTree.value, 'pane-2')
+    expect(pane.view).toBe('preview')
+    expect(pane.content).toEqual({ previewKind: 'pdf' })
+    expect(pane.previewKind).toBe('pdf')
+  })
+  it('restoreWorkspacePaneLayout：非法 previewKind 回退 markdown', () => {
+    localStorage.setItem('jarvis_workspace_pane_layout', JSON.stringify({
+      version: 3,
+      activePaneId: 'pane-2',
+      tree: {
+        type: 'split', direction: 'row', ratio: 0.5,
+        children: [
+          { type: 'leaf', id: 'pane-1', view: 'file' },
+          { type: 'leaf', id: 'pane-2', view: 'preview', content: { previewKind: 'video' } },
+        ],
+      },
+    }))
+    const { api } = makeHarness()
+    api.restoreWorkspacePaneLayout()
+    const pane = api.findWorkspacePaneById(api.workspacePaneTree.value, 'pane-2')
+    expect(pane.content).toEqual({ previewKind: 'markdown' })
+    expect(pane.previewKind).toBe('markdown')
+  })
+  it('serializeWorkspacePaneTree：leaf.previewKind 随布局持久化（PDF 停靠态不丢）', () => {
+    const { api } = makeHarness()
+    // 构造一个承载 PDF 预览的 preview pane（运行时 leaf 上带 previewKind）
+    localStorage.setItem('jarvis_workspace_pane_layout', JSON.stringify({
+      version: 3,
+      activePaneId: 'pane-2',
+      tree: {
+        type: 'split', direction: 'row', ratio: 0.5,
+        children: [
+          { type: 'leaf', id: 'pane-1', view: 'file' },
+          { type: 'leaf', id: 'pane-2', view: 'preview', content: { previewKind: 'pdf' } },
+        ],
+      },
+    }))
+    api.restoreWorkspacePaneLayout()
+    const pane = api.findWorkspacePaneById(api.workspacePaneTree.value, 'pane-2')
+    pane.previewKind = 'pdf'
+    api.persistWorkspacePaneLayout()
+    const saved = JSON.parse(localStorage.getItem('jarvis_workspace_pane_layout'))
+    const savedPane = saved.tree.children.find(c => c.id === 'pane-2')
+    expect(savedPane.content).toEqual({ previewKind: 'pdf' })
   })
   it('restoreWorkspacePaneLayout 后仍可分割（恢复的树必须是响应式对象）', () => {
     localStorage.setItem('jarvis_workspace_pane_layout', JSON.stringify({

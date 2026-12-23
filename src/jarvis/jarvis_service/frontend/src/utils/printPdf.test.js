@@ -6,6 +6,7 @@ import {
   printHtmlAsPdf,
   exportMarkdownAsPdf,
   exportImageAsPdf,
+  exportPdfAsPdf,
   PRINT_OVERRIDE_CSS,
 } from './printPdf.js'
 
@@ -201,6 +202,14 @@ describe('exportMarkdownAsPdf / exportImageAsPdf', () => {
 
   it('图片导出正常', async () => {
     const r = await exportImageAsPdf({ src: 'data:image/png;base64,AAA', title: '图', imageTimeoutMs: 10 })
+    expect(r.ok).toBe(true)
+  })
+  it('PDF 导出缺 src 时失败', async () => {
+    const r = await exportPdfAsPdf({ src: '' })
+    expect(r.ok).toBe(false)
+  })
+  it('PDF 导出正常（原样 embed，不重排）', async () => {
+    const r = await exportPdfAsPdf({ src: 'data:application/pdf;base64,AAA', title: '文档', imageTimeoutMs: 10 })
     expect(r.ok).toBe(true)
   })
 })

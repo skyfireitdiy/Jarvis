@@ -2253,10 +2253,16 @@ function sanitizeWorkspacePaneNode(raw) {
       return leaf
     }
     if (raw.view === 'preview') {
-      // 预览 pane：只恢复「预览类型」（markdown / image），不恢复具体内容
-      // （Markdown HTML 与图片 data URL 体积大且随文件变化，刷新后由用户重新触发预览）。
-      const kind = content?.previewKind === 'image' ? 'image' : 'markdown'
-      return { type: 'leaf', id: raw.id, view: 'preview', sessionPanelId: null, agentId: null, content: { previewKind: kind } }
+      // 预览 pane：只恢复「预览类型」（markdown / image / pdf），不恢复具体内容
+      // （Markdown HTML、图片 data URL 与 PDF base64 体积大且随文件变化，刷新后由用户重新触发预览）。
+      const kind = ['image', 'pdf'].includes(content?.previewKind) ? content.previewKind : 'markdown'
+      const leaf = { type: 'leaf', id: raw.id, view: 'preview', sessionPanelId: null, agentId: null, content: { previewKind: kind } }
+      // 同时回填运行时字段 leaf.previewKind：与 terminal 的 leaf.terminalId 同理 ——
+      // 序列化（serializeWorkspacePaneTree）读的是 leaf.previewKind，而 content 只在恢复期
+      // 存在（restoreWorkspacePaneContents 结束即清空），只留 content 会让刷新后预览类型
+      // 永远落回 'markdown'（PDF / 图片停靠态丢失）。
+      leaf.previewKind = kind
+      return leaf
     }
     // chat / empty：无内容恢复信息
     return { type: 'leaf', id: raw.id, view: raw.view, sessionPanelId: null, agentId: null, content: null }
@@ -2403,7 +2409,7 @@ function serializeWorkspacePaneTree(tree) {
       content = { terminalId: node.terminalId || null }
     } else if (node.view === 'preview') {
       // 预览 pane：只记录预览类型，刷新后由 App 侧决定是否重新打开预览
-      content = { previewKind: node.previewKind === 'image' ? 'image' : 'markdown' }
+      content = { previewKind: ['image', 'pdf'].includes(node.previewKind) ? node.previewKind : 'markdown' }
     }
     return { type: 'leaf', id: node.id, view: node.view, sessionPanelId: node.sessionPanelId, agentId: node.agentId, content }
   }

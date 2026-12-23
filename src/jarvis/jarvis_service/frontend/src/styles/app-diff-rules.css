@@ -513,6 +513,25 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+/* PDF 预览（浮动弹窗与停靠 pane 共用）：正文由 <iframe> 承载浏览器内置 PDF 阅读器，
+   故容器只做「占满剩余高度」的布局，不做任何几何变换（缩放/旋转交给阅读器自身）。 */
+.pdf-preview-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--color-bg-tertiary);
+}
+.pdf-preview-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: var(--color-bg-tertiary);
+}
 .image-preview-body {
   flex: 1 1 auto;
   min-height: 0;

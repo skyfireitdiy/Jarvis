@@ -29,7 +29,8 @@
 //   diffEditorViews / openWorkspaceFile / activePane / getPanePanel
 // - getter 注入（定义在调用点之后，内部通过 () => xxx 求值）：effectiveGitAgentId /
 //   agentList / showToast / viewDiff / copyTextToClipboard / getPanelAgent / getCurrentAgentOrNull /
-//   openMarkdownPreview / openImagePreview（后者用于 display: preview 且 kind === 'image'）
+//   openMarkdownPreview / openImagePreview / openPdfPreview（后两者用于 display: preview
+//   且 kind === 'image' / 'pdf'）
 import { computed, nextTick, ref, triggerRef, watch } from 'vue'
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.main.js'
 import { parseUnifiedDiff, extractDiffContext } from '../gitDiffParser.js'
@@ -68,6 +69,7 @@ export function useGitView({
   getCurrentAgentOrNull,
   openMarkdownPreview,
   openImagePreview,
+  openPdfPreview,
 }) {
 
 // ===== 编辑器侧边栏 Git 视图（只读：提交历史/详情/diff/分支） =====
@@ -375,8 +377,8 @@ async function onOpenDiffFileFromMessage(filePath) {
     return
   }
   // 插件文件链接处理器（file_link_handlers）接管时，按 display 决定呈现方式：
-  //   display: 'preview' → 交给宿主的预览弹窗：插件回调声明 kind: 'image' 时用
-  //   图片预览弹窗，否则用 Markdown 预览弹窗；
+  //   display: 'preview' → 交给宿主的预览弹窗：插件回调声明 kind: 'image' / 'pdf' 时
+  //   用图片 / PDF 预览弹窗，否则用 Markdown 预览弹窗；
   //   其它/未声明 → 视为插件已自行处理（如直接打开了面板），不再额外动作。
   if (result.handledByPlugin) {
     const display = result.handledByPlugin.display
@@ -384,6 +386,8 @@ async function onOpenDiffFileFromMessage(filePath) {
       const data = result.pluginData || {}
       if (data.kind === 'image' && typeof openImagePreview === 'function') {
         openImagePreview({ data })
+      } else if (data.kind === 'pdf' && typeof openPdfPreview === 'function') {
+        openPdfPreview({ data })
       } else if (typeof openMarkdownPreview === 'function') {
         openMarkdownPreview({ data })
       }

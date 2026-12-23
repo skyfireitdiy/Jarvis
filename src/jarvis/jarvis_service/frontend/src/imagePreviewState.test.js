@@ -9,6 +9,7 @@ import {
   MIN_SCALE,
   MAX_SCALE,
   isImagePreviewData,
+  isPdfPreviewData,
   isImagePath,
   clampScale,
   computeFitScale,
@@ -37,6 +38,20 @@ describe('isImagePreviewData', () => {
   })
 })
 
+describe('isPdfPreviewData', () => {
+  it('kind 为 pdf 时命中', () => {
+    expect(isPdfPreviewData({ kind: 'pdf', path: '/a/b.pdf' })).toBe(true)
+  })
+  it('图片 / Markdown 预览数据不命中', () => {
+    expect(isPdfPreviewData({ kind: 'image', path: '/a/b.png' })).toBe(false)
+    expect(isPdfPreviewData({ content: '# hi', path: '/a/b.md' })).toBe(false)
+  })
+  it('空值安全', () => {
+    expect(isPdfPreviewData(null)).toBe(false)
+    expect(isPdfPreviewData(undefined)).toBe(false)
+    expect(isPdfPreviewData('pdf')).toBe(false)
+  })
+})
 describe('isImagePath', () => {
   it('命中白名单后缀（大小写不敏感）', () => {
     expect(isImagePath('/tmp/a.png')).toBe(true)
@@ -226,6 +241,7 @@ describe('previewPaneTitle（停靠预览 pane 标题）', () => {
   })
   it('无 title 与 path 时按类型给默认文案', () => {
     expect(previewPaneTitle(null, 'image')).toBe('图片预览')
+    expect(previewPaneTitle(null, 'pdf')).toBe('PDF 预览')
     expect(previewPaneTitle({}, 'markdown')).toBe('Markdown 预览')
     expect(previewPaneTitle(undefined)).toBe('Markdown 预览')
   })

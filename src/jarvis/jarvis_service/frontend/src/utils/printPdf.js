@@ -223,6 +223,23 @@ button,
   margin: 14mm 12mm;
 }
 `
+// PDF 原样打印的覆盖样式：PDF 自带版式，不能再叠加页边距；embed 占满整页。
+// 追加在 PRINT_OVERRIDE_CSS 之后，用 !important 覆盖上面的 @page margin。
+const PDF_PRINT_CSS = `
+@page {
+  margin: 0 !important;
+}
+html, body {
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.pdf-print-embed {
+  display: block;
+  width: 100%;
+  height: 100vh;
+  border: 0;
+}
+`
 
 /**
  * 从当前页面收集可复用的样式表（<style> 与同源 <link rel=stylesheet>）。
@@ -455,5 +472,29 @@ export async function exportImageAsPdf({ src, title = '', styleSelector = '', im
   const doc = buildPrintHtml({ title: title || '图片预览', bodyHtml, styles, bodyClass: '' })
   return printHtmlAsPdf({ html: doc, imageTimeoutMs })
 }
-
+/**
+ * 导出 PDF 预览为 PDF（浏览器打印，原样输出）。
+ *
+ * 说明：PDF 预览本身已是 PDF，这里不做任何转换/重排，只是把同一份字节塞进
+ * 隐藏 iframe 的 <embed type="application/pdf">，由浏览器内置阅读器渲染后
+ * 走打印对话框「另存为 PDF」（用于合并/重排/加水印等场景）。
+ * 注意：部分浏览器对 iframe 内 <embed> 的打印支持有限（可能打出空白），
+ * 此时提示用户改用阅读器自带的下载/打印入口。
+ *
+ * @param {Object} opts
+ * @param {string} opts.src PDF 的 data URL（data:application/pdf;base64,...）
+ * @param {string} [opts.title] 标题
+ * @param {string} [opts.styleSelector] 需要复制的页面样式选择器（默认全部）
+ * @returns {Promise<{ok: boolean, error?: string}>}
+ */
+export async function exportPdfAsPdf({ src, title = '', styleSelector = '', imageTimeoutMs } = {}) {
+  if (!src) {
+    return { ok: false, error: '没有可导出的 PDF' }
+  }
+  const styles = [collectPageStyles(styleSelector), PRINT_OVERRIDE_CSS, PDF_PRINT_CSS].join('\n')
+  const safeTitle = String(title || 'PDF').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c])
+  const bodyHtml = `<embed class="pdf-print-embed" type="application/pdf" src="${src}" title="${safeTitle}">`
+  const doc = buildPrintHtml({ title: title || 'PDF 预览', bodyHtml, styles, bodyClass: '' })
+  return printHtmlAsPdf({ html: doc, imageTimeoutMs })
+}
 export { PRINT_OVERRIDE_CSS }

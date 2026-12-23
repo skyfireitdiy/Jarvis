@@ -439,10 +439,25 @@
                       />
                       <ImagePreviewFooter :imagePreview="imagePreview" />
                     </template>
+                    <template v-else-if="isPreviewPaneShowingPdf(pane)">
+                      <div class="workspace-pane-preview-toolbar">
+                        <PdfPreviewActions
+                          :pdfPreview="pdfPreview"
+                          :docked="true"
+                          :showDock="false"
+                          @refresh="refreshPdfPreview"
+                          @export-pdf="exportPdfPreviewPdf"
+                          @undock="floatPdfPreview"
+                          @close="closePreviewPane"
+                        />
+                      </div>
+                      <PdfPreviewStage :pdfPreview="pdfPreview" />
+                      <ImagePreviewFooter :imagePreview="pdfPreview" />
+                    </template>
                     <div v-else class="workspace-pane-placeholder">
                       <div class="workspace-placeholder-icon">👁</div>
                       <div class="workspace-placeholder-title">预览区域</div>
-                      <div class="workspace-placeholder-text">在目录树右键文件选择「预览」，即可在此区域查看 Markdown 或图片。</div>
+                      <div class="workspace-placeholder-text">在目录树右键文件选择「预览」，即可在此区域查看 Markdown、图片或 PDF。</div>
                     </div>
                   </div>
                 </template>
@@ -1053,6 +1068,31 @@
           @load-size="onImagePreviewImgLoad"
         />
         <ImagePreviewFooter :imagePreview="imagePreview" />
+      </div>
+    </div>
+    <!-- PDF 预览（目录树右键 / 会话文件路径 插件回调，display: preview + kind: pdf）。
+         与图片预览同构：两种形态（浮动全屏模态 / 停靠工作区 pane）。 -->
+    <div
+      v-if="pdfPreview && !pdfPreviewPaneId"
+      class="diff-modal-overlay image-preview-overlay"
+      @click.self="closePdfPreview"
+    >
+      <div class="diff-modal image-preview-modal">
+        <div class="diff-modal-header">
+          <h3>PDF 预览<span v-if="pdfPreview.title" class="diff-modal-count">（{{ pdfPreview.title }}）</span></h3>
+          <div class="diff-modal-header-actions">
+            <PdfPreviewActions
+              :pdfPreview="pdfPreview"
+              :docked="false"
+              @refresh="refreshPdfPreview"
+              @export-pdf="exportPdfPreviewPdf"
+              @dock="dockPdfPreview"
+              @close="closePdfPreview"
+            />
+          </div>
+        </div>
+        <PdfPreviewStage :pdfPreview="pdfPreview" />
+        <ImagePreviewFooter :imagePreview="pdfPreview" />
       </div>
     </div>
 
@@ -1789,7 +1829,7 @@ import SessionPanel from './components/SessionPanel.vue'
 import { renderSideBySideDiff, escapeHtml } from './diffRenderer.js'
 import { parseUnifiedDiff, extractDiffContext } from './gitDiffParser.js'
 import { exportElementAsImage } from './utils/exportImage.js'
-import { exportMarkdownAsPdf, exportImageAsPdf } from './utils/printPdf.js'
+import { exportMarkdownAsPdf, exportImageAsPdf, exportPdfAsPdf } from './utils/printPdf.js'
 import { useDiff } from './composables/useDiff.js'
 import RenameAgentModal from './components/RenameAgentModal.vue'
 import InputPromptModal from './components/InputPromptModal.vue'
@@ -1833,6 +1873,7 @@ import {
 } from './sessionLocalImages.js'
 import {
   isImagePreviewData,
+  isPdfPreviewData,
   clampScale,
   zoomAt,
   normalizeRotation,
@@ -1862,6 +1903,8 @@ import MdPreviewContent from './components/preview/MdPreviewContent.vue'
 import ImagePreviewActions from './components/preview/ImagePreviewActions.vue'
 import ImagePreviewStage from './components/preview/ImagePreviewStage.vue'
 import ImagePreviewFooter from './components/preview/ImagePreviewFooter.vue'
+import PdfPreviewStage from './components/preview/PdfPreviewStage.vue'
+import PdfPreviewActions from './components/preview/PdfPreviewActions.vue'
 import UserAgreementModal from './components/UserAgreementModal.vue'
 import ForcePasswordChangeModal from './components/ForcePasswordChangeModal.vue'
 
@@ -3939,6 +3982,7 @@ const {
   getCurrentAgentOrNull: () => getCurrentAgentOrNull,
   openMarkdownPreview: (...args) => openMarkdownPreview(...args),
   openImagePreview: (...args) => openImagePreview(...args),
+  openPdfPreview: (...args) => openPdfPreview(...args),
 })
 
 // 目录树右键菜单项
@@ -6474,8 +6518,9 @@ async function runFileLinkContextPluginItem(item) {
     if (item.display === 'preview' && typeof openMarkdownPreview === 'function') {
       // 透传 nodeId：预览里的本地图片要从该节点读取（与读取 .md 的是同一节点）
       const payload = { data: { ...(data || {}), node_id: nodeId } }
-      // 插件回调声明 kind: 'image' 时走图片预览弹窗，否则维持原有 Markdown 预览
+      // 插件回调声明 kind: 'image' / 'pdf' 时走对应预览通道，否则维持原有 Markdown 预览
       if (isImagePreviewData(payload.data)) openImagePreview(payload)
+      else if (isPdfPreviewData(payload.data)) openPdfPreview(payload)
       else openMarkdownPreview(payload)
     } else {
       showToast('操作完成', 'success')
@@ -7227,9 +7272,10 @@ const {
 const mdPreview = ref(null) // { title, path, content, html, loading, error } | null
 // ===== 预览停靠（嵌入工作区 pane，与 Agent 面板并排共存）=====
 // 记录当前承载预览的 pane id：非空表示处于停靠态（浮动弹窗隐藏），
-// 为空表示浮动态。Markdown 与图片共用同一个 preview pane（单例）。
+// 为空表示浮动态。Markdown / 图片 / PDF 共用同一个 preview pane（单例）。
 const mdPreviewPaneId = ref(null)
 const imagePreviewPaneId = ref(null)
+const pdfPreviewPaneId = ref(null)
 // ImagePreviewStage 组件实例（读取容器尺寸做「适应窗口」）
 const imagePreviewStageRef = ref(null)
 const IMAGE_PREVIEW_ZOOM_STEP = 1.25
@@ -7241,16 +7287,30 @@ function dockPreviewToPane(kind) {
   if (!paneId) return null
   const pane = findWorkspacePaneById(workspacePaneTree.value, paneId)
   if (pane && pane.view !== 'preview') setActivePaneViewForPane(pane, 'preview')
+  // 记录预览类型到 leaf.previewKind：布局持久化（serializeWorkspacePaneTree）据此写
+  // content.previewKind，刷新后 onPreviewPaneRestored 才能把停靠记录指回正确的预览通道。
+  // 不写的话刷新后一律落回 'markdown'（PDF / 图片停靠态丢失）。
+  if (pane) pane.previewKind = kind
   persistWorkspacePaneLayout()
   // 同一时刻只有一个预览占用 preview pane：记录当前类型，并清掉另一类型的预览状态，
   // 否则两种预览会同时「存活」，造成 pane 内容与记录不一致（切换文件后状态混乱）。
   if (kind === 'image') {
     mdPreview.value = null
     mdPreviewPaneId.value = null
+    pdfPreview.value = null
+    pdfPreviewPaneId.value = null
     imagePreviewPaneId.value = paneId
+  } else if (kind === 'pdf') {
+    mdPreview.value = null
+    mdPreviewPaneId.value = null
+    imagePreview.value = null
+    imagePreviewPaneId.value = null
+    pdfPreviewPaneId.value = paneId
   } else {
     imagePreview.value = null
     imagePreviewPaneId.value = null
+    pdfPreview.value = null
+    pdfPreviewPaneId.value = null
     mdPreviewPaneId.value = paneId
   }
   return pane
@@ -7263,6 +7323,10 @@ function dockImagePreview() {
   if (!imagePreview.value) return
   dockPreviewToPane('image')
 }
+function dockPdfPreview() {
+  if (!pdfPreview.value) return
+  dockPreviewToPane('pdf')
+}
 // 从停靠态切回浮动态（pane 保留为空预览区，不销毁布局）
 function floatMarkdownPreview() {
   mdPreviewPaneId.value = null
@@ -7270,6 +7334,10 @@ function floatMarkdownPreview() {
 }
 function floatImagePreview() {
   imagePreviewPaneId.value = null
+  persistWorkspacePaneLayout()
+}
+function floatPdfPreview() {
+  pdfPreviewPaneId.value = null
   persistWorkspacePaneLayout()
 }
 // 关闭预览：浮动态下「关闭」等同「停靠到面板」（用户诉求：不真正关闭文件预览），
@@ -7291,28 +7359,39 @@ function resetStalePreviewDock() {
   }
   if (mdPreviewPaneId.value && !paneStillPreview(mdPreviewPaneId.value)) mdPreviewPaneId.value = null
   if (imagePreviewPaneId.value && !paneStillPreview(imagePreviewPaneId.value)) imagePreviewPaneId.value = null
+  if (pdfPreviewPaneId.value && !paneStillPreview(pdfPreviewPaneId.value)) pdfPreviewPaneId.value = null
 }
 // 新预览打开时统一收敛状态：同一时刻只保留一种预览，且停靠记录必须指向真实存在的
 // preview pane；否则会出现「pane 里显示旧文件、浮窗不出现、标题不更新」的错乱。
 // 返回 true 表示新预览应继续以「停靠」形态展示（已停靠且 pane 仍承载 preview 视图）。
 function preparePreviewOpen(kind) {
   resetStalePreviewDock()
-  const paneId = kind === 'image' ? imagePreviewPaneId.value : mdPreviewPaneId.value
+  const paneIdOf = (k) => (
+    k === 'image' ? imagePreviewPaneId.value
+      : k === 'pdf' ? pdfPreviewPaneId.value
+        : mdPreviewPaneId.value
+  )
+  // 清掉「非当前类型」的预览状态（同一时刻只保留一种预览，避免两个浮窗叠在一起）
+  const clearOthers = (k) => {
+    if (k !== 'markdown') mdPreview.value = null
+    if (k !== 'image') imagePreview.value = null
+    if (k !== 'pdf') pdfPreview.value = null
+  }
+  const paneId = paneIdOf(kind)
   if (!paneId) {
-    // 浮动态：清掉另一种预览，避免两个浮窗叠在一起
-    if (kind === 'image') mdPreview.value = null
-    else imagePreview.value = null
+    // 浮动态：清掉其它类型的预览
+    clearOthers(kind)
     return false
   }
   const pane = findWorkspacePaneById(workspacePaneTree.value, paneId)
   if (!pane || pane.view !== 'preview') {
     if (kind === 'image') imagePreviewPaneId.value = null
+    else if (kind === 'pdf') pdfPreviewPaneId.value = null
     else mdPreviewPaneId.value = null
     return false
   }
   // 停靠态：新预览直接替换 pane 内内容
-  if (kind === 'image') mdPreview.value = null
-  else imagePreview.value = null
+  clearOthers(kind)
   return true
 }
 // 默认以「嵌入工作区 pane」形态打开预览（用户偏好：预览默认停靠，不再弹浮窗）。
@@ -7321,7 +7400,10 @@ function preparePreviewOpen(kind) {
 //   与其它视图（diff / chat / terminal）的打开方式一致，不额外抢占布局。
 // 用户主动点「浮动」后，pane 已不是 preview 视图，这里不会强行拉回停靠态。
 function autoDockPreview(kind) {
-  if (kind === 'image' ? imagePreviewPaneId.value : mdPreviewPaneId.value) return
+  const paneId = kind === 'image' ? imagePreviewPaneId.value
+    : kind === 'pdf' ? pdfPreviewPaneId.value
+      : mdPreviewPaneId.value
+  if (paneId) return
   dockPreviewToPane(kind)
 }
 // 插件 pane 动态标题表：view -> 标题（插件经 window.__jarvisSetPluginPaneTitle 上报）。
@@ -7334,11 +7416,17 @@ function getPluginPaneDynamicTitle(pane) {
 // 预览 pane 标题（供 pane 头部显示）：带类型前缀，便于和其它 pane 区分
 function getPreviewPaneTitle() {
   const withKind = (kind) => {
-    const name = previewPaneTitle(kind === 'image' ? imagePreview.value : mdPreview.value, kind)
-    const prefix = kind === 'image' ? '图片预览' : 'Markdown 预览'
+    const state = kind === 'image' ? imagePreview.value
+      : kind === 'pdf' ? pdfPreview.value
+        : mdPreview.value
+    const name = previewPaneTitle(state, kind)
+    const prefix = kind === 'image' ? '图片预览'
+      : kind === 'pdf' ? 'PDF 预览'
+        : 'Markdown 预览'
     return name === prefix ? prefix : `${prefix}：${name}`
   }
   if (imagePreviewPaneId.value && imagePreview.value) return withKind('image')
+  if (pdfPreviewPaneId.value && pdfPreview.value) return withKind('pdf')
   if (mdPreviewPaneId.value && mdPreview.value) return withKind('markdown')
   return '预览'
 }
@@ -7346,15 +7434,20 @@ function getPreviewPaneTitle() {
 function isPreviewPaneShowingImage(pane) {
   return !!imagePreview.value && imagePreviewPaneId.value === pane.id
 }
+function isPreviewPaneShowingPdf(pane) {
+  return !!pdfPreview.value && pdfPreviewPaneId.value === pane.id
+}
 function isPreviewPaneShowingMarkdown(pane) {
   return !!mdPreview.value && mdPreviewPaneId.value === pane.id
 }
-// 关闭整个预览 pane（pane 内关闭按钮）：清两个预览状态与停靠记录
+// 关闭整个预览 pane（pane 内关闭按钮）：清全部预览状态与停靠记录
 function closePreviewPane() {
   mdPreview.value = null
   imagePreview.value = null
+  pdfPreview.value = null
   mdPreviewPaneId.value = null
   imagePreviewPaneId.value = null
+  pdfPreviewPaneId.value = null
   persistWorkspacePaneLayout()
 }
 // 预览 pane 被关闭 / 切走（由 useWorkspacePane 回调）：清停靠记录与预览状态
@@ -7367,6 +7460,10 @@ function onPreviewPaneClosed(paneId) {
     imagePreviewPaneId.value = null
     imagePreview.value = null
   }
+  if (pdfPreviewPaneId.value === paneId) {
+    pdfPreviewPaneId.value = null
+    pdfPreview.value = null
+  }
 }
 // 预览 pane 内容恢复完成（刷新后）：把停靠记录重新指向该 pane。
 // 预览内容（HTML / 图片）不持久化，因此这里只恢复「停靠关系」，正文由用户重新触发预览填充；
@@ -7374,9 +7471,13 @@ function onPreviewPaneClosed(paneId) {
 function onPreviewPaneRestored(paneId) {
   const pane = findWorkspacePaneById(workspacePaneTree.value, paneId)
   if (!pane || pane.view !== 'preview') return
-  const kind = pane.content?.previewKind === 'image' ? 'image' : 'markdown'
+  const kind = pane.content?.previewKind === 'image' ? 'image'
+    : pane.content?.previewKind === 'pdf' ? 'pdf'
+      : 'markdown'
   if (kind === 'image') {
     if (!imagePreviewPaneId.value) imagePreviewPaneId.value = paneId
+  } else if (kind === 'pdf') {
+    if (!pdfPreviewPaneId.value) pdfPreviewPaneId.value = paneId
   } else if (!mdPreviewPaneId.value) {
     mdPreviewPaneId.value = paneId
   }
@@ -7559,6 +7660,111 @@ async function refreshImagePreview() {
   const nodeId = state.nodeId
   imagePreview.value = { ...state, loading: true, error: null }
   await loadImagePreviewSource(absPath, nodeId)
+}
+// ===== PDF 预览（display: preview 且回调 data.kind === 'pdf'） =====
+// 与图片预览同一套思路：PDF 是二进制，插件回调只返回元信息
+// （kind/path/title/mime/size），字节由前端经节点 /file-content-base64 读取
+// （权限 file:read），组装成 data URL 后交给浏览器内置 PDF 阅读器渲染
+// （<iframe src="data:application/pdf;base64,...">，见 PdfPreviewStage.vue）。
+// 宿主不引入 pdf.js 等第三方库：现代浏览器（Chrome/Edge/Firefox/Safari）自带
+// PDF 阅读器，能「原样」显示页面、文本与矢量内容。
+const pdfPreview = ref(null)
+// 关闭 PDF 预览：浮动态下等同「停靠到面板」，停靠态下才真正关闭（同图片预览）。
+function closePdfPreview() {
+  if (pdfPreview.value && !pdfPreviewPaneId.value) {
+    if (dockPreviewToPane('pdf')) return
+  }
+  pdfPreview.value = null
+  pdfPreviewPaneId.value = null
+}
+// 打开 PDF 预览：与 openImagePreview 同构，只是渲染端换成 <iframe>。
+async function openPdfPreview({ data, node_id: explicitNodeId } = {}) {
+  const info = data || {}
+  const absPath = String(info.path || '').trim()
+  const nodeId = resolvePreviewNodeId(info.agent_id || null, info.node_id || explicitNodeId)
+  // 收敛上一次预览的残留状态（停靠记录/另一类预览），保证新预览形态明确
+  preparePreviewOpen('pdf')
+  // 默认嵌入工作区 pane（preview pane 已存在时）
+  autoDockPreview('pdf')
+  pdfPreview.value = {
+    title: info.title || (absPath ? absPath.split('/').pop() : ''),
+    path: absPath,
+    mime: info.mime || 'application/pdf',
+    size: Number(info.size) || 0,
+    nodeId,
+    src: '',
+    loading: true,
+    error: null,
+  }
+  if (!absPath) {
+    pdfPreview.value = { ...pdfPreview.value, loading: false, error: '插件未返回 PDF 路径' }
+    return
+  }
+  await loadPdfPreviewSource(absPath, nodeId)
+}
+// 按 path+nodeId 读取 PDF 字节并写入 pdfPreview.src（openPdfPreview 与刷新共用）。
+// 读取期间若预览被关闭/替换（path 变化），丢弃结果避免覆盖。
+async function loadPdfPreviewSource(absPath, nodeId) {
+  try {
+    const { host, port } = getGatewayAddress()
+    const response = await fetchWithAuth(
+      buildNodeHttpUrl(host, port, nodeId, 'file-content-base64'),
+      {
+        method: 'POST',
+        body: JSON.stringify({ path: absPath, node_id: nodeId }),
+      },
+    )
+    const result = await response.json()
+    if (!response.ok || !result.success || !result.data) {
+      const err = (result && result.error) || {}
+      throw new Error(err.message || err.code || `读取 PDF 失败（HTTP ${response.status}）`)
+    }
+    // 预览可能在加载期间被关闭/替换，避免覆盖
+    if (!pdfPreview.value || pdfPreview.value.path !== absPath) return
+    pdfPreview.value = {
+      ...pdfPreview.value,
+      mime: result.data.mime || pdfPreview.value.mime || 'application/pdf',
+      size: Number(result.data.size) || pdfPreview.value.size,
+      src: toDataUrl(result.data.mime || 'application/pdf', result.data.content_base64),
+      loading: false,
+      error: null,
+    }
+  } catch (err) {
+    console.error('[pdf-preview] 读取 PDF 失败:', absPath, err)
+    if (!pdfPreview.value || pdfPreview.value.path !== absPath) return
+    pdfPreview.value = {
+      ...pdfPreview.value,
+      loading: false,
+      error: err?.message || '读取 PDF 失败',
+    }
+  }
+}
+// 刷新 PDF 预览：磁盘文件可能已变更，用已保存的 path+nodeId 重新读取并重新渲染。
+async function refreshPdfPreview() {
+  const state = pdfPreview.value
+  if (!state || !state.path || state.loading) return
+  const absPath = state.path
+  const nodeId = state.nodeId
+  pdfPreview.value = { ...state, loading: true, error: null }
+  await loadPdfPreviewSource(absPath, nodeId)
+}
+// 导出 PDF 预览为 PDF：走浏览器打印（原样输出，不重排）。
+// 与 Markdown / 图片的「导出 PDF」同一套 printPdf 管线，只是正文换成 <embed type=pdf>。
+async function exportPdfPreviewPdf() {
+  const state = pdfPreview.value
+  if (!state || !state.src) {
+    showToast('没有可导出的 PDF', 'error')
+    return
+  }
+  const result = await exportPdfAsPdf({
+    src: state.src,
+    title: state.title || state.path || 'PDF 预览',
+  })
+  if (!result.ok) {
+    showToast(result.error || '导出 PDF 失败', 'error')
+    return
+  }
+  showToast('已打开打印对话框，选择「另存为 PDF」即可导出', 'success')
 }
 // 复制预览原始 Markdown 文本（照 SessionPanel 复制文字逻辑：clipboard 优先，降级 textarea+execCommand）
 async function copyMarkdownPreviewText() {
@@ -8202,9 +8408,12 @@ const {
   globalSearchFileGlob,
   ensureWorkspaceSidebarFileTree,
   pluginContextMenuItems,
-  onPluginContextMenuResult: (payload) =>
-    // 插件回调 data.kind === 'image' 时打开图片预览弹窗，否则维持 Markdown 预览
-    (isImagePreviewData(payload?.data) ? openImagePreview(payload) : openMarkdownPreview(payload)),
+  onPluginContextMenuResult: (payload) => {
+    // 插件回调 data.kind === 'image' / 'pdf' 时打开对应预览通道，否则维持 Markdown 预览
+    if (isImagePreviewData(payload?.data)) return openImagePreview(payload)
+    if (isPdfPreviewData(payload?.data)) return openPdfPreview(payload)
+    return openMarkdownPreview(payload)
+  },
 })
 
 // 读取流水线工作目录下的文件（如审批报告 .df/approval.md）。

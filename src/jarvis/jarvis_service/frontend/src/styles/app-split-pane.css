@@ -285,6 +285,11 @@
   flex: 1 1 auto;
   min-height: 0;
 }
+/* 停靠态 PDF 舞台：与图片同款（占满剩余高度，iframe 撑满） */
+.workspace-pane-preview-wrap .pdf-preview-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
 /* 停靠态底部信息条：不换行挤压 */
 .workspace-pane-preview-wrap .image-preview-footer {
   flex: 0 0 auto;

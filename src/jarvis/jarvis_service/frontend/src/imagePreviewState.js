@@ -28,6 +28,13 @@ export const MAX_SCALE = 8
 export function isImagePreviewData(data) {
   return !!data && typeof data === 'object' && data.kind === 'image'
 }
+// 判断插件回调数据是否为「PDF 预览」数据（kind 由插件显式声明）。
+// PDF 与图片同属「按路径读字节」的二进制预览：回调只返回元信息
+// （{ kind: 'pdf', path, title, mime, size }），字节由前端经节点
+// /file-content-base64 读取后交给浏览器内置 PDF 阅读器（<iframe src=dataURL>）渲染。
+export function isPdfPreviewData(data) {
+  return !!data && typeof data === 'object' && data.kind === 'pdf'
+}
 // 是否为可预览的图片路径（按后缀判断，供前端提示/兜底使用）
 export function isImagePath(path) {
   const p = String(path || '').trim().toLowerCase()
@@ -116,9 +123,11 @@ export function formatScalePercent(scale) {
   return `${Math.round(clampScale(scale) * 100)}%`
 }
 // 预览停靠 pane 的标题：优先文件名（title），其次路径末段，最后给默认文案。
-// preview 为当前停靠的预览状态（Markdown / 图片共用），kind 决定默认文案。
+// preview 为当前停靠的预览状态（Markdown / 图片 / PDF 共用），kind 决定默认文案。
 export function previewPaneTitle(preview, kind = 'markdown') {
-  const fallback = kind === 'image' ? '图片预览' : 'Markdown 预览'
+  const fallback = kind === 'image' ? '图片预览'
+    : kind === 'pdf' ? 'PDF 预览'
+      : 'Markdown 预览'
   if (!preview || typeof preview !== 'object') return fallback
   const title = String(preview.title || '').trim()
   if (title) return title
