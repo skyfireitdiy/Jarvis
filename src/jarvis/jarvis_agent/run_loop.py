@@ -695,12 +695,19 @@ class AgentRunLoop:
             ag.session.prompt = join_prompts([ag.session.prompt, abort_msg])
             return True, abort_msg, abort_msg
 
-        if repeat_level in ("block", "compress"):
+        if repeat_level in ("warn", "block", "compress"):
             # 阻断本次执行：回填提示让模型自行脱困
-            block_msg = (
-                f"该工具调用因连续 {ag._same_tool_call_count} 次以相同参数重复调用已被阻断，"
-                "未执行。请改变参数、换用其他工具，或直接给出结论。"
-            )
+            if repeat_level == "warn":
+                block_msg = (
+                    f"该工具调用因连续 {ag._same_tool_call_count} 次以相同参数重复调用已被阻断，"
+                    "未执行。请停止重复调用：重新审视已有结果，改变参数或换用其他工具，"
+                    "或直接给出结论。"
+                )
+            else:
+                block_msg = (
+                    f"该工具调用因连续 {ag._same_tool_call_count} 次以相同参数重复调用已被阻断，"
+                    "未执行。请改变参数、换用其他工具，或直接给出结论。"
+                )
             ag.session.prompt = join_prompts([ag.session.prompt, block_msg])
             if repeat_level == "compress":
                 ag._compress_for_repeated_tool_call()

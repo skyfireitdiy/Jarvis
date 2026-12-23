@@ -1210,8 +1210,13 @@ class Agent:
             return "none"
 
     def _should_block_repeated_tool_call(self) -> bool:
-        """当前是否应阻断本次重复工具调用（block 及以上级别）。"""
-        return self._get_same_tool_call_repeat_level() in ("block", "compress", "abort")
+        """当前是否应阻断本次重复工具调用（warn 及以上级别）。"""
+        return self._get_same_tool_call_repeat_level() in (
+            "warn",
+            "block",
+            "compress",
+            "abort",
+        )
 
     def _compress_for_repeated_tool_call(self) -> None:
         """重复工具调用达到 compress 级别：压缩上下文并注入强指令。
@@ -1427,12 +1432,19 @@ class Agent:
             self._native_continue = False
             self._repeat_tool_call_abort_result = abort_msg
             return
-        if repeat_level in ("block", "compress"):
+        if repeat_level in ("warn", "block", "compress"):
             # 阻断本次执行：回填提示让模型自行脱困
-            block_msg = (
-                f"该工具调用因连续 {self._same_tool_call_count} 次以相同参数重复调用已被阻断，"
-                "未执行。请改变参数、换用其他工具，或直接给出结论。"
-            )
+            if repeat_level == "warn":
+                block_msg = (
+                    f"该工具调用因连续 {self._same_tool_call_count} 次以相同参数重复调用已被阻断，"
+                    "未执行。请停止重复调用：重新审视已有结果，改变参数或换用其他工具，"
+                    "或直接给出结论。"
+                )
+            else:
+                block_msg = (
+                    f"该工具调用因连续 {self._same_tool_call_count} 次以相同参数重复调用已被阻断，"
+                    "未执行。请改变参数、换用其他工具，或直接给出结论。"
+                )
             for call in calls:
                 call_id = call.get("id", "") or ""
                 name = call.get("name", "") or "unknown"
