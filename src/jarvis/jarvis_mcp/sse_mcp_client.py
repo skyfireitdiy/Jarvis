@@ -16,6 +16,7 @@ from urllib.parse import urljoin
 import requests  # 导入第三方库requests
 
 from jarvis.jarvis_mcp import McpClient
+from jarvis.jarvis_mcp.proxy_utils import configure_session_proxy_bypass
 from jarvis.jarvis_utils.output import PrettyOutput
 
 
@@ -37,6 +38,8 @@ class SSEMcpClient(McpClient):
 
         # 设置HTTP客户端
         self.session = requests.Session()
+        # 对 loopback 地址强制绕过代理，避免本地 MCP 服务被 http_proxy 劫持
+        configure_session_proxy_bypass(self.session, self.base_url)
         self.session.headers.update(
             {
                 "Content-Type": "application/json",
