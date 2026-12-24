@@ -337,3 +337,12 @@ class TestToolRegistry:
     #     # 检查尾部保留
     #     assert "line_249" in result_lines[-1]
     #     assert "line_150" in result  # 尾部起始行出现在结果中
+
+
+class TestRegisterMcpToolByConfig:
+    """register_mcp_tool_by_config 对非法配置的容错"""
+
+    def test_non_dict_config_returns_false(self):
+        reg = ToolRegistry()
+        assert reg.register_mcp_tool_by_config("config_file") is False
+        assert reg.register_mcp_tool_by_config(None) is False

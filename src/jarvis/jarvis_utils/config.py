@@ -1876,8 +1876,14 @@ def get_mcp_config() -> List[Dict[str, Any]]:
 
     返回:
         List[Dict[str, Any]]: MCP配置项列表，如果未配置则返回空列表
+
+    兼容 ``mcp`` 为字典的写法（如插件声明 ``mcp.config_file`` 指向
+    mcp.json），此时返回空列表，避免把字典的 key 当作配置项遍历。
     """
-    return cast(List[Dict[str, Any]], GLOBAL_CONFIG_DATA.get("mcp", []))
+    mcp_config = GLOBAL_CONFIG_DATA.get("mcp", [])
+    if not isinstance(mcp_config, list):
+        return []
+    return cast(List[Dict[str, Any]], mcp_config)
 
 
 def get_plugin_platform_dirs() -> List[str]:

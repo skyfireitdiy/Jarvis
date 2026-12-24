@@ -2131,3 +2131,24 @@ class TestGetEventCallbacks:
         assert result["event_callbacks"][0]["events"] == ["task_started"]
         # 私有字段仍隔离
         assert result["plugin_configs"]["plugin"]["private_key"] == "pv"
+
+
+class TestMcpConfigCompat:
+    """mcp 配置为字典时的向后兼容（如插件声明 mcp.config_file）"""
+
+    def test_get_mcp_config_returns_empty_for_dict(self, monkeypatch):
+        from jarvis.jarvis_utils import config as config_mod
+
+        monkeypatch.setitem(
+            config_mod.GLOBAL_CONFIG_DATA,
+            "mcp",
+            {"config_file": "/plugin/03-mcp/mcp.json"},
+        )
+        assert config_mod.get_mcp_config() == []
+
+    def test_get_mcp_config_returns_list_as_is(self, monkeypatch):
+        from jarvis.jarvis_utils import config as config_mod
+
+        items = [{"type": "stdio", "name": "a", "command": "x"}]
+        monkeypatch.setitem(config_mod.GLOBAL_CONFIG_DATA, "mcp", items)
+        assert config_mod.get_mcp_config() == items

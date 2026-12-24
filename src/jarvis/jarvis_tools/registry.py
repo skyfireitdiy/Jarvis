@@ -699,6 +699,10 @@ class ToolRegistry(OutputHandlerProtocol):
             bool: 工具是否加载成功
         """
         try:
+            if not isinstance(config, dict):
+                PrettyOutput.auto_print(f"⚠️ MCP配置项格式错误（应为字典）: {config!r}")
+                return False
+
             if "type" not in config:
                 PrettyOutput.auto_print(f"⚠️ 配置{config.get('name', '')}缺少type字段")
                 return False
