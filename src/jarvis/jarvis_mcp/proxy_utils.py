@@ -9,7 +9,6 @@ requests 会把发往 127.0.0.1 / localhost 的请求也交给代理转发。
 本模块提供 helper：对 loopback 地址强制绕过代理，避免依赖环境变量写法。
 """
 
-from typing import Any
 from urllib.parse import urlparse
 
 import requests
