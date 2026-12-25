@@ -24,3 +24,29 @@ defineProps({
   pdfPreview: { type: Object, default: null },
 })
 </script>
+<style scoped>
+/* 本组件的布局样式必须写在组件内（scoped）：宿主 App.vue 的 scoped 样式
+   只能命中子组件根元素（.pdf-preview-body），命中不了内部的 iframe——
+   写在宿主侧的 .pdf-preview-frame 规则从不生效，iframe 会塌陷到浏览器
+   默认尺寸（300x150），表现为预览区「中间矮矮一横条」。
+   iframe 用绝对定位填满容器：高度只由容器决定，与 flex 分配解耦
+   （flex 链任何一环失效也不会塌陷）。 */
+.pdf-preview-body {
+  /* flex 居中仅作用于加载/错误/空态文案；iframe 绝对定位脱离文档流，不受影响 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--color-bg-tertiary);
+}
+.pdf-preview-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--color-bg-tertiary);
+}
+</style>

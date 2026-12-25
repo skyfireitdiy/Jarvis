@@ -513,29 +513,15 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-/* PDF 预览（浮动弹窗与停靠 pane 共用）：正文由 <iframe> 承载浏览器内置 PDF 阅读器，
-   故容器只做「占满剩余高度」的布局，不做任何几何变换（缩放/旋转交给阅读器自身）。
-   注意：iframe 不参与 flex 高度分配——flex 链任何一环失效（如父容器无显式高度）时
-   iframe 会塌陷到浏览器默认高度（约 150px），表现为「中间矮矮一横条」。
-   因此这里用绝对定位让 iframe 填满容器：容器 position:relative，iframe inset:0，
-   高度只由容器决定，与 flex 分配解耦。 */
+/* PDF 预览（浮动弹窗与停靠 pane 共用）：正文由 <iframe> 承载浏览器内置 PDF 阅读器。
+   注意：.pdf-preview-frame（iframe 本体）的样式在 PdfPreviewStage.vue 组件内定义——
+   宿主的 scoped 样式只能命中子组件根元素（.pdf-preview-body），命中不了组件内部的
+   iframe，写在宿主侧的 frame 规则从不生效（曾因此导致 iframe 塌陷为 300x150 一横条）。
+   这里只保留容器规则：停靠态（workspace-pane-preview-wrap 内）由 flex 拉伸占满剩余高度。 */
 .pdf-preview-body {
   flex: 1 1 auto;
   min-height: 0;
-  /* flex 居中仅作用于加载/错误/空态文案；iframe 绝对定位脱离文档流，不受影响 */
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
   overflow: hidden;
-  background: var(--color-bg-tertiary);
-}
-.pdf-preview-frame {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
   background: var(--color-bg-tertiary);
 }
 .image-preview-body {
