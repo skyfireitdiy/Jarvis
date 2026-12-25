@@ -170,3 +170,115 @@ class TestIsFileInGitRepo:
 
         result = is_file_in_git_repo("file.py")
         assert result is False
+
+
+class TestConfirmAddNewFilesAddedLinesList:
+    """测试 confirm_add_new_files 在新增代码行数超阈值时打印文件清单"""
+
+    @staticmethod
+    def _make_run(numstat_stdout: str, new_files: str = ""):
+        """构造 subprocess.run 的 side_effect：区分 git diff --numstat / ls-files
+
+        注意：必须返回真实的 CompletedProcess 对象，不能用 MagicMock(stdout=...)
+        —— MagicMock 的 stdout 会被 mock 自身吞掉，导致 diff_stats 恒为空。
+        """
+        import subprocess as _sp
+
+        def _run(cmd, *args, **kwargs):
+            cmd_str = " ".join(cmd) if isinstance(cmd, (list, tuple)) else str(cmd)
+            if "numstat" in cmd_str:
+                return _sp.CompletedProcess(cmd, 0, numstat_stdout, "")
+            if "ls-files" in cmd_str:
+                return _sp.CompletedProcess(cmd, 0, new_files, "")
+            return _sp.CompletedProcess(cmd, 0, "", "")
+
+        return _run
+
+    def test_added_lines_over_threshold_prints_file_list(self):
+        """新增行数 > 500 时应打印按新增行数降序的文件清单"""
+        from jarvis.jarvis_utils import git_utils
+
+        numstat = "300\t0\tsrc/big.py\n250\t5\tsrc/small.py\n10\t0\tsrc/tiny.py\n"
+        printed = []
+
+        with patch.object(
+            git_utils.subprocess, "run", side_effect=self._make_run(numstat)
+        ), patch.object(
+            git_utils.PrettyOutput,
+            "auto_print",
+            side_effect=lambda msg, *a, **k: printed.append(msg),
+        ), patch.object(git_utils, "user_confirm", return_value=True):
+            git_utils.reset_confirm_add_new_files_flag()
+            git_utils.confirm_add_new_files()
+
+        assert printed, "应打印提示信息"
+        text = printed[0]
+        assert "检测到560行新增代码" in text
+        assert "新增代码文件列表" in text
+        # 按新增行数降序
+        assert text.index("src/big.py (+300)") < text.index("src/small.py (+250)")
+        assert text.index("src/small.py (+250)") < text.index("src/tiny.py (+10)")
+
+    def test_binary_files_skipped_in_numstat(self):
+        """numstat 中二进制文件（-）应被跳过，不参与行数统计"""
+        from jarvis.jarvis_utils import git_utils
+
+        numstat = "-\t-\tassets/logo.png\n600\t0\tsrc/a.py\n"
+        printed = []
+
+        with patch.object(
+            git_utils.subprocess, "run", side_effect=self._make_run(numstat)
+        ), patch.object(
+            git_utils.PrettyOutput,
+            "auto_print",
+            side_effect=lambda msg, *a, **k: printed.append(msg),
+        ), patch.object(git_utils, "user_confirm", return_value=True):
+            git_utils.reset_confirm_add_new_files_flag()
+            git_utils.confirm_add_new_files()
+
+        text = printed[0]
+        assert "检测到600行新增代码" in text
+        assert "src/a.py (+600)" in text
+        assert "assets/logo.png" not in text
+
+    def test_file_list_truncated_when_too_many(self):
+        """文件过多时清单应截断并提示总数"""
+        from jarvis.jarvis_utils import git_utils
+
+        lines = [f"20\t0\tsrc/f{i}.py" for i in range(40)]
+        numstat = "\n".join(lines) + "\n"
+        printed = []
+
+        with patch.object(
+            git_utils.subprocess, "run", side_effect=self._make_run(numstat)
+        ), patch.object(
+            git_utils.PrettyOutput,
+            "auto_print",
+            side_effect=lambda msg, *a, **k: printed.append(msg),
+        ), patch.object(git_utils, "user_confirm", return_value=True):
+            git_utils.reset_confirm_add_new_files_flag()
+            git_utils.confirm_add_new_files()
+
+        text = printed[0]
+        assert "检测到800行新增代码" in text
+        assert "共 40 个文件" in text
+        assert text.count("src/f") == git_utils.MAX_ADDED_LINES_FILE_LIST
+
+    def test_no_warning_when_below_threshold(self):
+        """新增行数未超阈值时不打印提示"""
+        from jarvis.jarvis_utils import git_utils
+
+        numstat = "100\t0\tsrc/a.py\n"
+        printed = []
+
+        with patch.object(
+            git_utils.subprocess, "run", side_effect=self._make_run(numstat)
+        ), patch.object(
+            git_utils.PrettyOutput,
+            "auto_print",
+            side_effect=lambda msg, *a, **k: printed.append(msg),
+        ), patch.object(git_utils, "user_confirm", return_value=True):
+            git_utils.reset_confirm_add_new_files_flag()
+            git_utils.confirm_add_new_files()
+
+        assert printed == []

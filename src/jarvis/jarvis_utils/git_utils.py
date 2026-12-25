@@ -32,6 +32,9 @@ from jarvis.jarvis_utils.utils import decode_output
 # 用于避免在同一流程中重复询问用户是否添加新文件/二进制文件/大代码
 _confirm_add_new_files_called = False
 
+# 新增代码行数超阈值时，提示中最多列出的文件个数（超出部分以 "共 N 个文件" 概括）
+MAX_ADDED_LINES_FILE_LIST = 30
+
 # 记录 handle_commit_workflow 最近一次返回 False 时的具体拒绝原因，
 # 供上层（如 code_agent._on_after_tool_call）在"修改被拒绝"提示中展示，
 # 避免用户/Agent 看不到原因而反复重试。
@@ -1761,8 +1764,13 @@ def confirm_add_new_files() -> None:
 
     _confirm_add_new_files_called = True
 
-    def _get_added_lines() -> int:
-        """获取新增代码行数"""
+    def _get_added_lines() -> Tuple[int, List[Tuple[str, int]]]:
+        """获取新增代码行数，并返回逐文件新增行数（按新增行数降序）
+
+        返回 (added_lines, [(path, added), ...])。
+        `git diff --numstat` 每行格式为 "added\\tdeleted\\tpath"，
+        二进制文件 added 列为 "-"，此处跳过（与原有行为一致）。
+        """
         diff_stats_result = subprocess.run(
             ["git", "diff", "--numstat"],
             capture_output=True,
@@ -1771,14 +1779,25 @@ def confirm_add_new_files() -> None:
         diff_stats = decode_output(diff_stats_result.stdout).splitlines()
 
         added_lines = 0
+        per_file: List[Tuple[str, int]] = []
         for stat in diff_stats:
-            parts = stat.split()
-            if len(parts) >= 1:
-                try:
-                    added_lines += int(parts[0])
-                except ValueError:
-                    pass
-        return added_lines
+            parts = stat.split("\t")
+            if len(parts) < 3:
+                parts = stat.split()
+            if len(parts) < 1:
+                continue
+            try:
+                added = int(parts[0])
+            except ValueError:
+                # 二进制文件为 "-"，跳过
+                continue
+            added_lines += added
+            path = parts[-1] if len(parts) >= 3 else ""
+            if path:
+                per_file.append((path, added))
+
+        per_file.sort(key=lambda item: item[1], reverse=True)
+        return added_lines, per_file
 
     def _get_binary_files(files: List[str]) -> List[str]:
         """从文件列表中识别二进制文件"""
@@ -1793,7 +1812,10 @@ def confirm_add_new_files() -> None:
         return binary_files
 
     def _check_conditions(
-        new_files: List[str], added_lines: int, binary_files: List[str]
+        new_files: List[str],
+        added_lines: int,
+        binary_files: List[str],
+        per_file_added: Optional[List[Tuple[str, int]]] = None,
     ) -> bool:
         """检查各种条件并打印提示信息"""
         need_confirm = False
@@ -1807,6 +1829,14 @@ def confirm_add_new_files() -> None:
 
         if added_lines > 500:
             output_lines.append(f"检测到{added_lines}行新增代码(选择N将重新检测)")
+            if per_file_added:
+                output_lines.append("新增代码文件列表(按新增行数降序):")
+                for path, added in per_file_added[:MAX_ADDED_LINES_FILE_LIST]:
+                    output_lines.append(f"  - {path} (+{added})")
+                if len(per_file_added) > MAX_ADDED_LINES_FILE_LIST:
+                    output_lines.append(
+                        f"  ... 共 {len(per_file_added)} 个文件"
+                    )
             need_confirm = True
 
         if binary_files:
@@ -1825,10 +1855,12 @@ def confirm_add_new_files() -> None:
 
     while True:
         new_files = _get_new_files()
-        added_lines = _get_added_lines()
+        added_lines, per_file_added = _get_added_lines()
         binary_files = _get_binary_files(new_files)
 
-        if not _check_conditions(new_files, added_lines, binary_files):
+        if not _check_conditions(
+            new_files, added_lines, binary_files, per_file_added
+        ):
             break
 
         if not user_confirm(
