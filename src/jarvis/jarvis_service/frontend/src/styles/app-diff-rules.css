@@ -514,21 +514,27 @@
   font-variant-numeric: tabular-nums;
 }
 /* PDF 预览（浮动弹窗与停靠 pane 共用）：正文由 <iframe> 承载浏览器内置 PDF 阅读器，
-   故容器只做「占满剩余高度」的布局，不做任何几何变换（缩放/旋转交给阅读器自身）。 */
+   故容器只做「占满剩余高度」的布局，不做任何几何变换（缩放/旋转交给阅读器自身）。
+   注意：iframe 不参与 flex 高度分配——flex 链任何一环失效（如父容器无显式高度）时
+   iframe 会塌陷到浏览器默认高度（约 150px），表现为「中间矮矮一横条」。
+   因此这里用绝对定位让 iframe 填满容器：容器 position:relative，iframe inset:0，
+   高度只由容器决定，与 flex 分配解耦。 */
 .pdf-preview-body {
   flex: 1 1 auto;
   min-height: 0;
+  /* flex 居中仅作用于加载/错误/空态文案；iframe 绝对定位脱离文档流，不受影响 */
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
+  align-items: center;
   justify-content: center;
+  position: relative;
   overflow: hidden;
   background: var(--color-bg-tertiary);
 }
 .pdf-preview-frame {
-  flex: 1 1 auto;
+  position: absolute;
+  inset: 0;
   width: 100%;
-  min-height: 0;
+  height: 100%;
   border: 0;
   background: var(--color-bg-tertiary);
 }
