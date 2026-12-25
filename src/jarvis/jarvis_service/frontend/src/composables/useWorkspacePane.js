@@ -77,6 +77,9 @@ export function useWorkspacePane({
   syncPaneViewPath: syncPaneViewPathGetter,
   // 预览 pane 标题生成器（App 侧按当前预览内容提供；未提供时标题回退「预览」）
   previewPaneTitle: previewPaneTitleGetter = null,
+  // 插件 pane 动态标题 getter（App 侧提供；插件经 window.__jarvisSetPluginPaneTitle 上报）。
+  // 与 previewPaneTitle 同理：getter 返回「函数本体」，内部需二次求值。
+  pluginPaneTitleGetter: pluginPaneTitleGetterFn = null,
   // 预览 pane 被关闭 / 切走时的回调：宿主据此清掉「停靠记录」，
   // 否则预览会误判为仍处于停靠态（浮动弹窗不显示、pane 已不再渲染预览）。
   onPreviewPaneClosed: onPreviewPaneClosedCb = null,
@@ -112,6 +115,14 @@ export function useWorkspacePane({
   const previewPaneTitle = typeof previewPaneTitleGetter === 'function'
     ? (pane) => {
       const fn = previewPaneTitleGetter()
+      return typeof fn === 'function' ? fn(pane) : ''
+    }
+    : null
+  // 插件 pane 动态标题：App 侧以 getter 形式注入（可选）。
+  // 与 previewPaneTitle 同理，getter 返回「函数本体」，需二次求值。
+  const resolvePluginPaneDynamicTitle = typeof pluginPaneTitleGetterFn === 'function'
+    ? (pane) => {
+      const fn = pluginPaneTitleGetterFn()
       return typeof fn === 'function' ? fn(pane) : ''
     }
     : null
@@ -395,7 +406,6 @@ const {
   pluginSidebarTitle,
   pluginToolPanelTitle,
   pluginPaneTitle,
-  pluginPaneTitleGetter,
   WORKSPACE_SIDEBAR_TITLES,
   workspaceSidebarTitle,
   loadPluginExtensionsForUi,
@@ -2024,7 +2034,7 @@ function getWorkspacePaneTitle(pane) {
     // 插件 pane 视图：优先用 App 侧按插件上报的动态标题（getter 注入，内部二次求值），
     // 其次取插件声明的静态 title，最后回退通用文案。
     const dynamic =
-      typeof pluginPaneTitleGetter === 'function' ? pluginPaneTitleGetter(pane) : ''
+      typeof resolvePluginPaneDynamicTitle === 'function' ? resolvePluginPaneDynamicTitle(pane) : ''
     if (dynamic) return dynamic
     return pluginPaneTitle(pane.view) || '插件面板'
   }
@@ -2890,7 +2900,6 @@ watch([workspaceSecondarySidebarView, showWorkspaceSecondarySidebar], () => {
     pluginSidebarTitle,
     pluginToolPanelTitle,
     pluginPaneTitle,
-    pluginPaneTitleGetter,
     WORKSPACE_SIDEBAR_TITLES,
     workspaceSidebarTitle,
     loadPluginExtensionsForUi,

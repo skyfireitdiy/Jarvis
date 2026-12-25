@@ -771,6 +771,30 @@ describe('useWorkspacePane', () => {
     pluginStateShell.pluginPaneTitle.mockReturnValue('我的插件面板')
     expect(api.getWorkspacePaneTitle(pane)).toBe('我的插件面板')
   })
+  it('getWorkspacePaneTitle：plugin-pane 动态标题（pluginPaneTitleGetter 注入，内部二次求值）', () => {
+    // 与 App.vue 一致：getter 注入，返回「函数本体」，useWorkspacePane 内部二次求值
+    const dynamicTitles = { 'plugin-pane:p1': '动态标题A' }
+    const pluginPaneTitleGetter = () => (pane) => dynamicTitles[pane.view] || ''
+    const { api } = makeHarness({ pluginPaneTitleGetter })
+    const pane = api.workspacePaneTree.value
+    pane.view = 'plugin-pane:p1'
+    // 动态标题优先于插件声明的静态 title
+    pluginStateShell.pluginPaneTitle.mockReturnValue('静态标题')
+    expect(api.getWorkspacePaneTitle(pane)).toBe('动态标题A')
+    // 动态标题为空 → 回退静态 title
+    delete dynamicTitles['plugin-pane:p1']
+    expect(api.getWorkspacePaneTitle(pane)).toBe('静态标题')
+    // 静态 title 也为空 → 回退通用文案
+    pluginStateShell.pluginPaneTitle.mockReturnValue('')
+    expect(api.getWorkspacePaneTitle(pane)).toBe('插件面板')
+  })
+  it('getWorkspacePaneTitle：未注入 pluginPaneTitleGetter 时回退静态 title（兼容旧调用方）', () => {
+    const { api } = makeHarness()
+    const pane = api.workspacePaneTree.value
+    pane.view = 'plugin-pane:p1'
+    pluginStateShell.pluginPaneTitle.mockReturnValue('静态标题')
+    expect(api.getWorkspacePaneTitle(pane)).toBe('静态标题')
+  })
 
   it('getWorkspacePaneTitle：各视图标题', () => {
     const { api } = makeHarness()
