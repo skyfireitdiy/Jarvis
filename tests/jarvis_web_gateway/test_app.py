@@ -292,6 +292,89 @@ def test_set_node_config_rejects_schema_invalid_config():
     assert body2["error"]["code"] == "NODE_NOT_FOUND"
 
 
+def test_set_node_config_local_hot_reload(tmp_path, monkeypatch):
+    """保存配置到本地节点后应热重载网关内存配置（免重启生效）。
+
+    通过 HOME + cwd 双重隔离：把 Path.home() 指向临时目录，避免读写真实
+    ~/.jarvis/config.yaml；cwd 指向临时目录，避免 load_config 向上扫描到
+    仓库内的 .jarvis/config.yaml。
+    """
+    import pathlib as _pathlib
+
+    # 构造隔离的 HOME：预置 config.yaml（含 llm_group 与 llms/llm_groups）
+    fake_home = tmp_path / "home"
+    fake_home.mkdir(parents=True)
+    # load_config 用 os.path.expanduser("~/.jarvis/config.yaml") 定位配置，
+    # expanduser 读 HOME 环境变量，因此必须 patch HOME 而非 Path.home()
+    monkeypatch.setenv("HOME", str(fake_home))
+    jarvis_dir = fake_home / ".jarvis"
+    jarvis_dir.mkdir()
+    config_file = jarvis_dir / "config.yaml"
+    config_file.write_text(
+        "# yaml-language-server: $schema=schema\n"
+        "llm_group: group-a\n"
+        "llms:\n"
+        "  openai_test_a:\n"
+        "    platform: openai\n"
+        "    model: model-a\n"
+        "    max_input_token_count: 100000\n"
+        "    llm_config:\n"
+        "      openai_api_base: https://example.invalid/v1\n"
+        "      openai_api_key: sk-test-a\n"
+        "  openai_test_b:\n"
+        "    platform: openai\n"
+        "    model: model-b\n"
+        "    max_input_token_count: 100000\n"
+        "    llm_config:\n"
+        "      openai_api_base: https://example.invalid/v1\n"
+        "      openai_api_key: sk-test-b\n"
+        "llm_groups:\n"
+        "  group-a:\n"
+        "    normal_llm: openai_test_a\n"
+        "    cheap_llm: openai_test_a\n"
+        "    smart_llm: openai_test_a\n"
+        "  group-b:\n"
+        "    normal_llm: openai_test_b\n"
+        "    cheap_llm: openai_test_b\n"
+        "    smart_llm: openai_test_b\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(_pathlib.Path, "home", classmethod(lambda cls: fake_home))
+    monkeypatch.chdir(tmp_path)
+    # 禁用插件自动发现，避免 load_config 扫描内置插件目录产生噪音
+    monkeypatch.setenv("JARVIS_DISABLE_AUTO_DISCOVER", "1")
+
+    from jarvis.jarvis_utils.config import get_llm_group, get_global_config_data
+    from jarvis.jarvis_utils.utils import load_config
+
+    # 先加载一次，让网关内存配置处于 group-a
+    load_config()
+    assert get_llm_group() == "group-a"
+
+    client = create_test_client()
+    headers = get_auth_headers()
+    resp = client.post(
+        "/api/nodes/master/config",
+        headers=headers,
+        json={
+            "config_sections": ["llm_group"],
+            "config_data": {"llm_group": "group-b"},
+        },
+    )
+    body = resp.json()
+    assert body["success"] is True, body
+    data = body["data"]
+    # 保存成功且热重载成功
+    assert data.get("config_reloaded") is True
+    assert data.get("reload_error") is None
+    # 网关内存配置已切换到 group-b（免重启生效）
+    assert get_llm_group() == "group-b"
+    # 配置文件也已落盘
+    assert "group-b" in config_file.read_text(encoding="utf-8")
+    # 备份文件存在
+    assert (jarvis_dir / "config.yaml.bak").exists()
+
+
 def test_fuzzy_match_score_prefers_contiguous():
     """连续匹配得分应优于跳跃匹配。"""
     assert _fuzzy_match_score("mod", "mod.rs") is not None

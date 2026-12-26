@@ -370,3 +370,141 @@ describe('SettingsModal 外观设置 - 跨终端发现网关壁纸', () => {
     expect(getToken).toHaveBeenCalled()
   })
 })
+
+// ===== 模型组区块 =====
+// fetchWithAuth 通用 mock：按 URL 分发响应
+function makeRoutedFetchMock(routes) {
+  return vi.fn().mockImplementation((url, options) => {
+    for (const [pattern, body] of Object.entries(routes)) {
+      if (url.includes(pattern)) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => body })
+      }
+    }
+    return Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true }) })
+  })
+}
+const MODEL_GROUPS_BODY = {
+  success: true,
+  data: [
+    { name: 'ds', smart_model: 'deepseek-flash', normal_model: 'deepseek-flash', cheap_model: 'deepseek-flash' },
+    { name: 'nvidia', smart_model: 'nemotron', normal_model: 'nemotron', cheap_model: 'nemotron' },
+  ],
+  default_llm_group: 'ds',
+}
+
+describe('SettingsModal 模型组 - 渲染与权限', () => {
+  it('渲染模型组列表并高亮当前组', async () => {
+    const fetchWithAuth = makeRoutedFetchMock({
+      '/api/wallpaper': { success: true, url: null, wallpapers: [] },
+      '/api/model-groups': MODEL_GROUPS_BODY,
+    })
+    const wrapper = mountModal({ fetchWithAuth })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(wrapper.text()).toContain('模型组')
+    const rows = wrapper.findAll('.model-group-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).toContain('ds')
+    expect(rows[0].classes()).toContain('active')
+    expect(rows[0].text()).toContain('当前')
+    // 当前组不显示切换按钮
+    expect(rows[0].findAll('button').length).toBe(0)
+  })
+
+  it('有 admin:config 权限时非当前组显示切换按钮', async () => {
+    const fetchWithAuth = makeRoutedFetchMock({
+      '/api/wallpaper': { success: true, url: null, wallpapers: [] },
+      '/api/model-groups': MODEL_GROUPS_BODY,
+    })
+    const wrapper = mountModal({ fetchWithAuth, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    const rows = wrapper.findAll('.model-group-row')
+    expect(rows[1].find('button').exists()).toBe(true)
+  })
+
+  it('无权限时不显示切换按钮，提示需要权限', async () => {
+    const fetchWithAuth = makeRoutedFetchMock({
+      '/api/wallpaper': { success: true, url: null, wallpapers: [] },
+      '/api/model-groups': MODEL_GROUPS_BODY,
+    })
+    const wrapper = mountModal({ fetchWithAuth, hasPermission: () => false })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(wrapper.findAll('.model-group-row button').length).toBe(0)
+    expect(wrapper.text()).toContain('admin:config')
+  })
+})
+
+describe('SettingsModal 模型组 - 切换', () => {
+  it('点击切换按钮提交 llm_group 单节并提示热生效', async () => {
+    const fetchWithAuth = makeRoutedFetchMock({
+      '/api/wallpaper': { success: true, url: null, wallpapers: [] },
+      '/api/model-groups': MODEL_GROUPS_BODY,
+      '/api/nodes/master/config': { success: true, data: { config_reloaded: true } },
+    })
+    const showToast = vi.fn()
+    const wrapper = mountModal({ fetchWithAuth, showToast, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    const rows = wrapper.findAll('.model-group-row')
+    const switchBtn = rows[1].find('button')
+    await switchBtn.trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    const postCalls = callsOfMethod(fetchWithAuth, 'POST')
+    expect(postCalls).toHaveLength(1)
+    expect(postCalls[0][0]).toContain('/api/nodes/master/config')
+    const payload = JSON.parse(postCalls[0][1].body)
+    expect(payload.config_sections).toEqual(['llm_group'])
+    expect(payload.config_data).toEqual({ llm_group: 'nvidia' })
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('热生效'), 'success')
+    // 切换后当前组高亮转移
+    expect(rows[1].classes()).toContain('active')
+  })
+
+  it('后端热重载失败时提示需重启网关', async () => {
+    const fetchWithAuth = makeRoutedFetchMock({
+      '/api/wallpaper': { success: true, url: null, wallpapers: [] },
+      '/api/model-groups': MODEL_GROUPS_BODY,
+      '/api/nodes/master/config': {
+        success: true,
+        data: { config_reloaded: false, reload_error: '配置加载失败' },
+      },
+    })
+    const showToast = vi.fn()
+    const wrapper = mountModal({ fetchWithAuth, showToast, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    const switchBtn = wrapper.findAll('.model-group-row')[1].find('button')
+    await switchBtn.trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('热重载失败'), 'error')
+  })
+
+  it('切换接口失败时提示错误且不高亮转移', async () => {
+    const fetchWithAuth = makeRoutedFetchMock({
+      '/api/wallpaper': { success: true, url: null, wallpapers: [] },
+      '/api/model-groups': MODEL_GROUPS_BODY,
+    })
+    // 覆盖 POST 分支返回失败
+    fetchWithAuth.mockImplementation((url, options) => {
+      if (url.includes('/api/nodes/master/config')) {
+        return Promise.resolve({
+          ok: false,
+          status: 403,
+          json: async () => ({ success: false, error: { message: 'Permission denied' } }),
+        })
+      }
+      if (url.includes('/api/model-groups')) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => MODEL_GROUPS_BODY })
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true, url: null, wallpapers: [] }) })
+    })
+    const showToast = vi.fn()
+    const wrapper = mountModal({ fetchWithAuth, showToast, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    const switchBtn = wrapper.findAll('.model-group-row')[1].find('button')
+    await switchBtn.trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('Permission denied'), 'error')
+    // 当前组仍是 ds
+    const rows = wrapper.findAll('.model-group-row')
+    expect(rows[0].classes()).toContain('active')
+    expect(rows[1].classes()).not.toContain('active')
+  })
+})

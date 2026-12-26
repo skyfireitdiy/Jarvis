@@ -875,6 +875,7 @@
       :socket="socket"
       :auth="auth"
       :fetchWithAuth="fetchWithAuth"
+      :hasPermission="hasPermission"
       :getToken="getAuthToken"
       :gatewayUrl="gatewayUrl"
       :getHttpProtocol="getHttpProtocol"

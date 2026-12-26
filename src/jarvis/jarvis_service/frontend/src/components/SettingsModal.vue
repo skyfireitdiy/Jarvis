@@ -45,6 +45,35 @@
         </div>
       </div>
 
+      <!-- 模型组 -->
+      <div class="form-group">
+        <label>模型组</label>
+        <div class="form-help" style="margin-bottom:10px">网关当前使用的模型组。切换后立即热生效（无需重启网关），新对话即使用新模型组；已在运行的 Agent 不受影响。{{ canSwitchModelGroup ? '' : '切换需要 admin:config 权限。' }}</div>
+        <div v-if="modelGroupsLoading" class="form-help">加载中…</div>
+        <template v-else>
+          <div v-if="!modelGroups.length" class="form-help">未配置任何模型组（请检查 ~/.jarvis/config.yaml 的 llm_groups）。</div>
+          <div v-else class="model-group-list">
+            <div
+              v-for="group in modelGroups"
+              :key="group.name"
+              class="model-group-row"
+              :class="{ active: group.name === currentLlmGroup }"
+            >
+              <div class="model-group-info">
+                <span class="model-group-name">{{ group.name }}</span>
+                <span class="model-group-models" :title="modelGroupModelsText(group)">{{ modelGroupModelsText(group) }}</span>
+              </div>
+              <span v-if="group.name === currentLlmGroup" class="model-group-current">当前</span>
+              <button
+                v-else-if="canSwitchModelGroup"
+                class="ghost-btn model-group-switch-btn"
+                :disabled="switchingGroup"
+                @click="switchModelGroup(group.name)"
+              >切换</button>
+            </div>
+          </div>
+        </template>
+      </div>
       <!-- 我的账户 -->
       <div class="form-group">
         <label>当前用户</label>
@@ -339,6 +368,8 @@ const props = defineProps({
   },
   auth: { type: Object, default: () => ({}) },
   fetchWithAuth: { type: Function, default: null },
+  // 权限判断函数（来自 useAgents.hasPermission），用于控制模型组切换按钮显隐
+  hasPermission: { type: Function, default: null },
   // 取当前有效 token（会从 localStorage 回填到内存），用于跨终端发现网关壁纸
   getToken: { type: Function, default: null },
   gatewayUrl: { type: String, default: '127.0.0.1:8000' },
@@ -426,6 +457,94 @@ const changePasswordForm = ref({ old_password: '', new_password: '', confirm_pas
 const loading = ref(false)
 // 节点显示名本地副本（编辑中，input 时即时更新并向上同步）
 const localNodeDisplayNames = ref({ ...(props.nodeDisplayNames || {}) })
+
+// ===== 模型组 =====
+// 模型组列表（GET /api/model-groups：免 admin，每次请求网关重读磁盘，天然反映最新配置）
+const modelGroups = ref([])
+const modelGroupsLoading = ref(false)
+// 网关当前生效模型组（接口返回的 default_llm_group）
+const currentLlmGroup = ref('')
+// 是否可切换模型组（需 admin:config 权限，走 POST /api/nodes/master/config）
+const canSwitchModelGroup = computed(() => {
+  try {
+    return typeof props.hasPermission === 'function' && props.hasPermission('admin:config')
+  } catch (e) {
+    return false
+  }
+})
+const switchingGroup = ref(false)
+
+// 各组模型映射展示文本（smart/normal/cheap 去重后拼接）
+function modelGroupModelsText(group) {
+  const parts = [group?.smart_model, group?.normal_model, group?.cheap_model]
+    .map((m) => String(m || '').trim())
+    .filter((m) => m && m !== '-')
+  return [...new Set(parts)].join(' / ') || '-'
+}
+
+// 查询模型组列表与当前生效组
+async function fetchModelGroupsForSettings() {
+  if (modelGroupsLoading.value) return
+  modelGroupsLoading.value = true
+  try {
+    // fetchWithAuth 在内存 token 为空时直接返回模拟 401，先回填 token
+    try {
+      if (typeof props.getToken === 'function') props.getToken()
+    } catch (e) {
+      // 忽略：token 回填失败时按未登录处理
+    }
+    const response = await props.fetchWithAuth(buildApiUrl('/api/model-groups'))
+    const result = await response.json()
+    if (!response.ok || !result?.success) {
+      // 未登录或接口异常时静默忽略（不打扰用户）
+      return
+    }
+    modelGroups.value = Array.isArray(result.data) ? result.data : []
+    currentLlmGroup.value = String(result.default_llm_group || '')
+  } catch (error) {
+    console.warn('[MODEL GROUP] Failed to fetch model groups:', error)
+  } finally {
+    modelGroupsLoading.value = false
+  }
+}
+
+// 切换模型组：仅提交 llm_group 单节（保留配置文件其余内容），后端保存后热重载
+async function switchModelGroup(groupName) {
+  const target = String(groupName || '').trim()
+  if (!target || switchingGroup.value) return
+  if (target === currentLlmGroup.value) return
+  switchingGroup.value = true
+  try {
+    const response = await props.fetchWithAuth(buildApiUrl('/api/nodes/master/config'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        config_sections: ['llm_group'],
+        config_data: { llm_group: target },
+      }),
+    })
+    const result = await response.json()
+    if (!response.ok || !result?.success) {
+      const message = result?.error?.message || result?.error?.detail?.message || `切换失败（HTTP ${response.status}）`
+      props.showToast(message, 'error')
+      return
+    }
+    const data = result.data || {}
+    currentLlmGroup.value = target
+    if (data.config_reloaded === false) {
+      // 配置已落盘但热重载失败：提示需重启网关
+      const detail = data.reload_error ? `：${data.reload_error}` : ''
+      props.showToast(`模型组已保存但热重载失败${detail}，请重启网关后生效`, 'error')
+    } else {
+      props.showToast(`已切换到模型组「${target}」（热生效）`, 'success')
+    }
+  } catch (error) {
+    console.warn('[MODEL GROUP] Switch failed:', error)
+    props.showToast('切换模型组失败，请检查网络或权限', 'error')
+  } finally {
+    switchingGroup.value = false
+  }
+}
 
 // 节点列表（去重，value 为原始 node_id）
 const nodeList = computed(() => {
@@ -781,7 +900,11 @@ watch(() => props.themeColor, (newVal) => {
 // 设置弹窗打开时查询网关壁纸：换电脑/换浏览器后本机 localStorage 没有记录，
 // 但网关已保存壁纸，需要让用户看到并启用（否则会以为壁纸丢了）。
 watch(() => props.visible, (visible) => {
-  if (visible) fetchGatewayWallpaper()
+  if (visible) {
+    fetchGatewayWallpaper()
+    // 同时刷新模型组列表（网关每次请求重读磁盘，能反映其他终端的修改）
+    fetchModelGroupsForSettings()
+  }
 }, { immediate: true })
 
 // 本机后台服务端口输入：更新本地副本并向上同步（父组件负责持久化到 localStorage）。
@@ -1415,6 +1538,68 @@ async function changePassword() {
 /* 原生 file input 隐藏，由「选择图片」按钮触发 */
 .wallpaper-file-input {
   display: none;
+}
+
+/* ========== 模型组 ========== */
+.model-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.model-group-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--tile-radius-xs, 8px);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border, color-mix(in srgb, var(--color-accent) 12%, transparent));
+}
+
+.model-group-row.active {
+  border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 8%, var(--color-bg-primary));
+}
+
+.model-group-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.model-group-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.model-group-models {
+  font-size: 11px;
+  color: var(--text-secondary, #8ba3b8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.model-group-current {
+  flex: none;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--color-accent);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+
+.model-group-switch-btn {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 4px 12px;
+  font-size: 12px;
+  border-radius: var(--tile-radius-xs);
 }
 
 /* 网关壁纸库缩略图 */

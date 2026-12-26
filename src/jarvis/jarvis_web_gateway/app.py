@@ -7362,6 +7362,28 @@ def create_app(
                 },
             }
 
+    def _reload_gateway_config() -> Tuple[bool, Optional[str]]:
+        """热重载网关进程内存中的全局配置（保存配置后调用）。
+
+        重新执行 load_config()（用户配置 + 项目配置 + 插件配置合并），
+        使 llm_group / llms / llm_groups 等修改免重启生效。平台实例在
+        每次调用时按全局配置现建，重载即生效。
+
+        Returns:
+            (是否成功, 失败原因)；失败不影响已落盘的配置文件。
+        """
+        try:
+            from jarvis.jarvis_utils.utils import load_config
+
+            load_config()
+            return True, None
+        except SystemExit as e:
+            # load_config 在配置损坏时会 sys.exit，这里拦截转为失败状态
+            return False, f"配置加载失败（进程退出码 {e}），请检查配置文件格式"
+        except Exception as e:
+            logger.error("[CONFIG RELOAD] failed: %s", e, exc_info=True)
+            return False, str(e)
+
     @app.post("/api/nodes/{node_id}/config", dependencies=[Depends(verify_token)])
     async def set_node_config(
         node_id: str, request_body: Dict[str, Any], request: Request
@@ -7451,12 +7473,18 @@ def create_app(
                             default_flow_style=False,
                         )
 
+                    # 热重载网关内存配置，使新配置免重启生效。
+                    # 平台实例在每次调用时按全局配置现建，重载即生效；
+                    # 重载失败不影响保存结果（文件已写入），仅标记状态。
+                    reload_ok, reload_error = _reload_gateway_config()
                     return {
                         "success": True,
                         "data": {
                             "node_id": node_id,
                             "message": "配置设置成功",
                             "backup_file": str(backup_file),
+                            "config_reloaded": reload_ok,
+                            "reload_error": reload_error,
                         },
                     }
                 except Exception as e:

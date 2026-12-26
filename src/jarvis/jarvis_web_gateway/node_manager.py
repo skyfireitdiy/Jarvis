@@ -2710,6 +2710,26 @@ class NodeConnectionManager:
                 "[NODE CONFIG SET] child config set completed request_id=%s",
                 request_id,
             )
+            # 热重载子节点进程内存配置，使新配置免重启生效
+            # （平台实例每次调用时按全局配置现建，重载即生效）。
+            reload_ok, reload_error = True, None
+            try:
+                from jarvis.jarvis_utils.utils import load_config
+
+                load_config()
+            except SystemExit as reload_exc:
+                reload_ok = False
+                reload_error = (
+                    f"配置加载失败（进程退出码 {reload_exc}），请检查配置文件格式"
+                )
+            except Exception as reload_exc:
+                reload_ok = False
+                reload_error = str(reload_exc)
+                logger.error(
+                    "[NODE CONFIG SET] child config reload failed: %s",
+                    reload_exc,
+                    exc_info=True,
+                )
             return build_node_message(
                 CONFIG_SET_RESPONSE,
                 {
@@ -2717,6 +2737,8 @@ class NodeConnectionManager:
                     "data": {
                         "message": "配置设置成功",
                         "backup_file": str(backup_file),
+                        "config_reloaded": reload_ok,
+                        "reload_error": reload_error,
                     },
                 },
                 request_id=request_id,
