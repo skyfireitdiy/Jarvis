@@ -344,7 +344,7 @@ def test_set_node_config_local_hot_reload(tmp_path, monkeypatch):
     # 禁用插件自动发现，避免 load_config 扫描内置插件目录产生噪音
     monkeypatch.setenv("JARVIS_DISABLE_AUTO_DISCOVER", "1")
 
-    from jarvis.jarvis_utils.config import get_llm_group, get_global_config_data
+    from jarvis.jarvis_utils.config import get_llm_group
     from jarvis.jarvis_utils.utils import load_config
 
     # 先加载一次，让网关内存配置处于 group-a
