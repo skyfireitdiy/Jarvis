@@ -160,3 +160,24 @@ describe("PetLobby daemon 节点右键菜单", () => {
     }
   });
 });
+
+describe("PetLobby 工作区切换按钮", () => {
+  test("默认显示「打开工作区」，点击 emit toggleWorkspace", async () => {
+    stubGlobals();
+    const wrapper = mount(PetLobby, { props: baseProps() });
+    await flushPromises();
+    const btn = wrapper.findAll(".pet-lobby-display-toggle").find(b => b.text().includes("打开工作区"));
+    expect(btn).toBeTruthy();
+    await btn.trigger("click");
+    expect(wrapper.emitted("toggleWorkspace")).toBeTruthy();
+  });
+  test("workspaceVisible=true 时显示「关闭工作区」", async () => {
+    stubGlobals();
+    const wrapper = mount(PetLobby, { props: baseProps({ workspaceVisible: true }) });
+    await flushPromises();
+    const btn = wrapper.findAll(".pet-lobby-display-toggle").find(b => b.text().includes("关闭工作区"));
+    expect(btn).toBeTruthy();
+    await btn.trigger("click");
+    expect(wrapper.emitted("toggleWorkspace")).toBeTruthy();
+  });
+});

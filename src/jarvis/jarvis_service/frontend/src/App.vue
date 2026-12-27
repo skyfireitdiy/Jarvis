@@ -585,6 +585,8 @@
           @renameNode="onLobbyRenameNode"
           @addAgentToGroup="onLobbyAddAgentToGroup"
           @removeAgentFromGroup="onLobbyRemoveAgentFromGroup"
+          :workspaceVisible="showWorkspacePanel"
+          @toggleWorkspace="toggleLobbyWorkspace"
         />
       </div>
     </main>
@@ -6679,6 +6681,14 @@ async function restartNodeService(nodeId) {
   }
 }
 
+// 大厅「打开/关闭工作区」按钮：与 Ctrl+E 行为一致（切换编辑器面板显隐）
+function toggleLobbyWorkspace() {
+  if (showWorkspacePanel.value) {
+    closeWorkspacePanel()
+  } else {
+    showWorkspacePanel.value = true
+  }
+}
 // 大厅节点重命名：写入节点名称映射（与设置界面同一份数据，留空则恢复为节点 ID）
 function onLobbyRenameNode({ nodeId, name }) {
   const normalizedNodeId = String(nodeId || '').trim()

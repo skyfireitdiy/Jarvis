@@ -254,6 +254,15 @@
         <span class="pet-lobby-display-icon" v-html="PET_ICONS.monitor"></span>
         <span class="pet-lobby-display-label">本地后台服务</span>
       </button>
+      <!-- 打开/关闭工作区：与 Ctrl+E 行为一致（切换编辑器面板显隐），文案为将要执行的操作 -->
+      <button
+        class="pet-lobby-display-toggle"
+        :title="workspaceVisible ? '关闭工作区' : '打开工作区'"
+        @click.stop="emit('toggleWorkspace')"
+      >
+        <span class="pet-lobby-display-icon" v-html="PET_ICONS.layout"></span>
+        <span class="pet-lobby-display-label">{{ workspaceVisible ? '关闭工作区' : '打开工作区' }}</span>
+      </button>
     </div>
     <!-- 无 Agent 时的空状态引导：暂时移除（两端都不展示），后续会重新设计 -->
     <!-- 宠物群 -->
@@ -734,9 +743,11 @@ const props = defineProps({
   // 本机是否已安装并运行后台服务（daemon）：由父组件探测本机回环 /api/status 后传入，
   // 为 true 时隐藏「安装本地后台服务」按钮（弹层仍可经命令面板打开）
   localDaemonOnline: { type: Boolean, default: false },
+  // 工作区面板是否可见：控制「打开/关闭工作区」按钮文案（与 Ctrl+E 状态一致）
+  workspaceVisible: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['selectAgent', 'sendInput', 'complete', 'openCompletions', 'activePetChange', 'activeNodeChange', 'createAgentOnNode', 'contextAgent', 'contextRun', 'nodeContextRun', 'renameNode', 'addAgentToGroup', 'removeAgentFromGroup', 'openOnboarding'])
+const emit = defineEmits(['selectAgent', 'sendInput', 'complete', 'openCompletions', 'activePetChange', 'activeNodeChange', 'createAgentOnNode', 'contextAgent', 'contextRun', 'nodeContextRun', 'renameNode', 'addAgentToGroup', 'removeAgentFromGroup', 'openOnboarding', 'toggleWorkspace'])
 
 // 宠物尺寸常量（与 CSS 中的 .lobby-pet 宽高保持一致）
 const PET_W = 72
@@ -762,6 +773,7 @@ const PET_ICONS = {
   puzzle: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5A1.5 1.5 0 0 1 9 3.5V4h1.5A1.5 1.5 0 0 1 12 5.5V7h.5a1.5 1.5 0 0 1 0 3H12v1.5A1.5 1.5 0 0 1 10.5 13H9v.5a1.5 1.5 0 0 1-3 0V13H4.5A1.5 1.5 0 0 1 3 11.5V10h-.5a1.5 1.5 0 0 1 0-3H3V5.5A1.5 1.5 0 0 1 4.5 4H6z"/></svg>',
   monitor: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="8" rx="1.5"/><path d="M5.5 13.5h5M8 11v2.5"/></svg>',
   image: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><circle cx="5.5" cy="6" r="1"/><path d="M3.5 12.5l3.5-3.5 2.5 2.5 2-2 1 1"/></svg>',
+  layout: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6.5 2.5v11M6.5 8H14"/></svg>',
   terminal: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 6.5 7 8l-2 1.5M9 10h2.5"/></svg>',
   refresh: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3h-3"/></svg>',
   restart: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5A5.5 5.5 0 1 0 13.5 8"/><path d="M13.5 2.5v3h-3"/><path d="M8 8.5l2-2"/></svg>',
