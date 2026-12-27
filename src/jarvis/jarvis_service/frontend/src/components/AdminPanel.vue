@@ -5,19 +5,24 @@
         <h2>系统管理</h2>
         <button class="close-btn" @click="close">×</button>
       </div>
-      <div class="admin-tabs">
-        <button class="admin-tab" :class="{ active: activeTab === 'users' }" @click="switchTab('users')">用户管理</button>
-        <button class="admin-tab" :class="{ active: activeTab === 'groups' }" @click="switchTab('groups')">权限组</button>
-        <button class="admin-tab" :class="{ active: activeTab === 'system' }" @click="switchTab('system')">系统配置</button>
-        <button class="admin-tab" :class="{ active: activeTab === 'config' }" @click="switchTab('config')">配置文件</button>
-        <button
-          v-for="ext in pluginAdminTabs"
-          :key="'plugin-tab-' + ext.id"
-          class="admin-tab"
-          :class="{ active: activeTab === ('plugin-tab:' + ext.id) }"
-          @click="switchTab('plugin-tab:' + ext.id)"
-        >{{ ext.title }}</button>
-      </div>
+      <!-- 左侧竖排 tab 导航（与 SettingsModal 统一风格） -->
+      <div class="settings-body">
+        <nav class="settings-nav" role="tablist" aria-label="管理分类">
+          <button
+            v-for="tab in adminTabDefs"
+            :key="tab.id"
+            type="button"
+            class="settings-tab"
+            :class="{ active: activeTab === tab.id }"
+            role="tab"
+            :aria-selected="activeTab === tab.id"
+            @click="switchTab(tab.id)"
+          >
+            <span class="settings-tab-icon" aria-hidden="true">{{ tab.icon }}</span>
+            <span class="settings-tab-label">{{ tab.label }}</span>
+          </button>
+        </nav>
+        <div class="settings-content">
       <!-- 用户管理 -->
       <div v-if="activeTab === 'users'" class="tab-content">
         <div class="form-group" v-if="showCreateUser">
@@ -296,6 +301,8 @@
           :showToast="props.showToast"
         />
       </div>
+      </div>
+      </div>
       <!-- 配置文件编辑器弹窗 -->
       <ConfigEditorModal
         :visible="showConfigEditor"
@@ -337,6 +344,16 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:visible', 'confirmRestartGateway', 'confirmRestartAllNodes', 'syncConfig', 'updateCodeToMain', 'confirmUpdateCodeToMain', 'confirmUpdateSystem'])
+
+// ===== Tab 导航（与 SettingsModal 统一：左侧竖排图标+文字） =====
+// 固定 tab：用户管理 / 权限组 / 系统配置 / 配置文件；插件注册的 admin tab 动态追加
+const adminTabDefs = computed(() => [
+  { id: 'users', label: '用户管理', icon: '👥' },
+  { id: 'groups', label: '权限组', icon: '🛡' },
+  { id: 'system', label: '系统配置', icon: '⚙' },
+  { id: 'config', label: '配置文件', icon: '📄' },
+  ...props.pluginAdminTabs.map((ext) => ({ id: 'plugin-tab:' + ext.id, label: ext.title, icon: '🧩' })),
+])
 
 // 节点展示名：优先宿主传入的 getNodeDisplayName（别名），否则回退 node_id
 function displayNodeName(nodeId) {
@@ -917,26 +934,62 @@ const maskedNodeSecret = computed(() => {
 }
 .close-btn:hover { color: var(--text-primary, #d6e4f0); background: color-mix(in srgb, var(--color-accent) 10%, transparent); }
 
-/* Tab导航 */
-.admin-tabs {
-  display: flex; border-bottom: 1px solid var(--border-color, #1a2a3a);
-  padding: 0 24px;
+/* Tab导航：左侧竖排（与 SettingsModal 统一风格） */
+.settings-body {
+  display: flex;
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
 }
-.admin-tab {
-  padding: 10px 20px; cursor: pointer; border: none; background: none;
-  color: var(--text-secondary, #8ba3b8); font-size: 14px;
-  border-bottom: 2px solid transparent; transition: all 0.2s;
-  border-radius: 8px 8px 0 0;
+.settings-nav {
+  flex: 0 0 132px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: var(--color-bg-secondary);
+  border-radius: var(--tile-radius-sm);
+  box-shadow: 0 2px 8px var(--color-shadow);
+  align-self: flex-start;
+  overflow-y: auto;
 }
-.admin-tab:hover {
+.settings-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  background: transparent;
+  border: none;
+  border-radius: var(--tile-radius-sm);
+  color: var(--text-secondary, #8ba3b8);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.settings-tab:hover {
+  background: var(--color-bg-tertiary);
   color: var(--text-primary, #d6e4f0);
-  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
 }
-.admin-tab.active {
-  color: var(--accent, var(--color-accent));
-  border-bottom-color: var(--accent, var(--color-accent));
-  background: linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 14%, transparent) 0%, transparent 100%);
-  text-shadow: 0 0 10px color-mix(in srgb, var(--color-accent) 50%, transparent);
+.settings-tab.active {
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  color: var(--text-primary, #d6e4f0);
+}
+.settings-tab-icon {
+  font-size: 15px;
+  line-height: 1;
+}
+.settings-tab-label {
+  letter-spacing: 0.01em;
+}
+.settings-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 /* Tab内容区 */

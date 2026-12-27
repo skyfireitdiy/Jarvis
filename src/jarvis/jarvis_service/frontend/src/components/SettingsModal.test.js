@@ -508,3 +508,53 @@ describe('SettingsModal 模型组 - 切换', () => {
     expect(rows[1].classes()).not.toContain('active')
   })
 })
+
+describe('SettingsModal Tab 导航', () => {
+  it('渲染 5 个 tab（通用/外观/模型/连接/账户），默认激活通用', () => {
+    const wrapper = mountModal()
+    const tabs = wrapper.findAll('.settings-tab')
+    expect(tabs).toHaveLength(5)
+    expect(tabs.map((t) => t.text())).toEqual(['⚙通用', '🎨外观', '🧠模型', '🔌连接', '👤账户'])
+    expect(tabs[0].classes()).toContain('active')
+    expect(tabs[0].attributes('aria-selected')).toBe('true')
+    // 默认只显示通用面板
+    const visiblePanels = wrapper.findAll('.settings-panel').filter((p) => p.attributes('aria-hidden') !== 'true')
+    expect(visiblePanels).toHaveLength(1)
+    // 通用面板包含免登录开关
+    expect(visiblePanels[0].find('.toggle-switch').exists()).toBe(true)
+  })
+
+  it('点击 tab 切换面板显隐与激活态', async () => {
+    const wrapper = mountModal()
+    const tabs = wrapper.findAll('.settings-tab')
+    // 切到外观：壁纸区块可见，通用开关所在面板隐藏
+    await tabs[1].trigger('click')
+    let visiblePanels = wrapper.findAll('.settings-panel').filter((p) => p.attributes('aria-hidden') !== 'true')
+    expect(visiblePanels).toHaveLength(1)
+    expect(visiblePanels[0].find('.wallpaper-preview').exists()).toBe(true)
+    expect(tabs[1].classes()).toContain('active')
+    expect(tabs[0].classes()).not.toContain('active')
+    // 切到模型：模型组列表可见
+    await tabs[2].trigger('click')
+    visiblePanels = wrapper.findAll('.settings-panel').filter((p) => p.attributes('aria-hidden') !== 'true')
+    expect(visiblePanels[0].find('.model-group-list, .form-help').exists()).toBe(true)
+    // 切到连接：终端名称输入可见
+    await tabs[3].trigger('click')
+    visiblePanels = wrapper.findAll('.settings-panel').filter((p) => p.attributes('aria-hidden') !== 'true')
+    expect(visiblePanels[0].find('.node-name-input').exists()).toBe(true)
+    // 切到账户：修改密码表单可见
+    await tabs[4].trigger('click')
+    visiblePanels = wrapper.findAll('.settings-panel').filter((p) => p.attributes('aria-hidden') !== 'true')
+    expect(visiblePanels[0].find('input[type="password"]').exists()).toBe(true)
+  })
+
+  it('重新打开弹窗时重置到通用 tab', async () => {
+    const wrapper = mountModal()
+    await wrapper.findAll('.settings-tab')[4].trigger('click')
+    expect(wrapper.findAll('.settings-tab')[4].classes()).toContain('active')
+    await wrapper.setProps({ visible: false })
+    await wrapper.setProps({ visible: true })
+    expect(wrapper.findAll('.settings-tab')[0].classes()).toContain('active')
+    expect(wrapper.findAll('.settings-tab')[4].classes()).not.toContain('active')
+  })
+})

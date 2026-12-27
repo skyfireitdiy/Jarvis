@@ -6,331 +6,356 @@
         <h2>设置</h2>
         <button class="close-btn" @click="close">×</button>
       </div>
-      <div class="form-group">
-        <div class="toggle-wrapper">
-          <label class="toggle-switch">
-            <input type="checkbox" v-model="localAutoLoginEnabled" @change="handleAutoLoginChange" class="toggle-input" />
-            <span class="toggle-slider"></span>
-          </label>
-          <div class="toggle-info">
-            <span class="toggle-label-text">免登录（记住Token）</span>
-            <span class="form-help">启用后，登录成功时将Token保存在浏览器本地，下次打开时自动尝试连接。</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="form-group">
-        <div class="toggle-wrapper">
-          <label class="toggle-switch">
-            <input type="checkbox" v-model="localNotifyOnExit" @change="handleNotifyOnExitChange" class="toggle-input" />
-            <span class="toggle-slider"></span>
-          </label>
-          <div class="toggle-info">
-            <span class="toggle-label-text">Agent 退出时弹出通知</span>
-            <span class="form-help">启用后，Agent 结束运行时弹出系统通知提醒（不影响提示音）。</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="form-group">
-        <div class="toggle-wrapper">
-          <label class="toggle-switch">
-            <input type="checkbox" v-model="localNotifyOnInput" @change="handleNotifyOnInputChange" class="toggle-input" />
-            <span class="toggle-slider"></span>
-          </label>
-          <div class="toggle-info">
-            <span class="toggle-label-text">需要输入时弹出通知</span>
-            <span class="form-help">启用后，Agent 等待输入时弹出系统通知提醒（不影响提示音）。</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- 模型组 -->
-      <div class="form-group">
-        <label>模型组</label>
-        <div class="form-help" style="margin-bottom:10px">网关当前使用的模型组。切换后立即热生效（无需重启网关），新对话即使用新模型组；已在运行的 Agent 不受影响。{{ canSwitchModelGroup ? '' : '切换需要 admin:config 权限。' }}</div>
-        <div v-if="modelGroupsLoading" class="form-help">加载中…</div>
-        <template v-else>
-          <div v-if="!modelGroups.length" class="form-help">未配置任何模型组（请检查 ~/.jarvis/config.yaml 的 llm_groups）。</div>
-          <div v-else class="model-group-list">
-            <div
-              v-for="group in modelGroups"
-              :key="group.name"
-              class="model-group-row"
-              :class="{ active: group.name === currentLlmGroup }"
-            >
-              <div class="model-group-info">
-                <span class="model-group-name">{{ group.name }}</span>
-                <span class="model-group-models" :title="modelGroupModelsText(group)">{{ modelGroupModelsText(group) }}</span>
-              </div>
-              <span v-if="group.name === currentLlmGroup" class="model-group-current">当前</span>
-              <button
-                v-else-if="canSwitchModelGroup"
-                class="ghost-btn model-group-switch-btn"
-                :disabled="switchingGroup"
-                @click="switchModelGroup(group.name)"
-              >切换</button>
+      <div class="settings-body">
+        <nav class="settings-nav" role="tablist" aria-label="设置分类">
+          <button
+            v-for="tab in settingsTabs"
+            :key="tab.id"
+            type="button"
+            class="settings-tab"
+            :class="{ active: activeTab === tab.id }"
+            role="tab"
+            :aria-selected="activeTab === tab.id"
+            @click="activeTab = tab.id"
+          >
+            <span class="settings-tab-icon" aria-hidden="true">{{ tab.icon }}</span>
+            <span class="settings-tab-label">{{ tab.label }}</span>
+          </button>
+        </nav>
+        <div class="settings-content">
+      <!-- 通用 -->
+      <div v-show="activeTab === 'general'" class="settings-panel" role="tabpanel" :aria-hidden="activeTab !== 'general'">
+        <div class="form-group">
+          <div class="toggle-wrapper">
+            <label class="toggle-switch">
+              <input type="checkbox" v-model="localAutoLoginEnabled" @change="handleAutoLoginChange" class="toggle-input" />
+              <span class="toggle-slider"></span>
+            </label>
+            <div class="toggle-info">
+              <span class="toggle-label-text">免登录（记住Token）</span>
+              <span class="form-help">启用后，登录成功时将Token保存在浏览器本地，下次打开时自动尝试连接。</span>
             </div>
           </div>
-        </template>
-      </div>
-      <!-- 我的账户 -->
-      <div class="form-group">
-        <label>当前用户</label>
-        <div style="font-size:14px">{{ currentUserInfo?.username || '-' }}<span v-if="currentUserInfo?.display_name" style="color:var(--text-secondary,#8ba3b8);margin-left:8px">({{ currentUserInfo.display_name }})</span></div>
-      </div>
-      <div class="form-group">
-        <label>修改密码</label>
-        <div class="form-row"><label>旧密码</label><input v-model="changePasswordForm.old_password" type="password" placeholder="输入旧密码" /></div>
-        <div class="form-row"><label>新密码</label><input v-model="changePasswordForm.new_password" type="password" placeholder="输入新密码" /></div>
-        <div class="form-row"><label>确认密码</label><input v-model="changePasswordForm.confirm_password" type="password" placeholder="再次输入新密码" /></div>
-        <button class="ghost-btn" @click="changePassword" :disabled="loading">修改密码</button>
+        </div>
+
+        <div class="form-group">
+          <div class="toggle-wrapper">
+            <label class="toggle-switch">
+              <input type="checkbox" v-model="localNotifyOnExit" @change="handleNotifyOnExitChange" class="toggle-input" />
+              <span class="toggle-slider"></span>
+            </label>
+            <div class="toggle-info">
+              <span class="toggle-label-text">Agent 退出时弹出通知</span>
+              <span class="form-help">启用后，Agent 结束运行时弹出系统通知提醒（不影响提示音）。</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <div class="toggle-wrapper">
+            <label class="toggle-switch">
+              <input type="checkbox" v-model="localNotifyOnInput" @change="handleNotifyOnInputChange" class="toggle-input" />
+              <span class="toggle-slider"></span>
+            </label>
+            <div class="toggle-info">
+              <span class="toggle-label-text">需要输入时弹出通知</span>
+              <span class="form-help">启用后，Agent 等待输入时弹出系统通知提醒（不影响提示音）。</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <div class="toggle-wrapper">
+            <label class="toggle-switch">
+              <input type="checkbox" v-model="localCollapseMessagesByDefault" @change="handleCollapseMessagesByDefaultChange" class="toggle-input" />
+              <span class="toggle-slider"></span>
+            </label>
+            <div class="toggle-info">
+              <span class="toggle-label-text">消息默认折叠</span>
+              <span class="form-help">开启后，会话中的每条消息只显示一行摘要，点击可展开；关闭后消息默认全部展开（仅本机浏览器生效）。</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <div class="toggle-wrapper">
+            <label class="toggle-switch">
+              <input type="checkbox" v-model="localHideWorkingDir" @change="handleHideWorkingDirChange" class="toggle-input" />
+              <span class="toggle-slider"></span>
+            </label>
+            <div class="toggle-info">
+              <span class="toggle-label-text">隐藏工作目录</span>
+              <span class="form-help">启用后，界面上的 Agent 工作目录将显示为占位符，适合录屏或截图时使用（仅本机浏览器生效）。</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <div class="history-info">
+            <div class="history-stat">
+              <span class="history-stat-label">历史消息数量:</span>
+              <span class="history-stat-value">{{ historyStorage.getTotalCount() }}</span>
+            </div>
+            <div class="history-stat">
+              <span class="history-stat-label">存储空间:</span>
+              <span class="history-stat-value">{{ historyStorage.getStorageInfo().totalSizeFormatted }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <button class="danger-btn" @click="confirmClearHistory" :disabled="historyStorage.getTotalCount() === 0">
+            清除历史记录
+          </button>
+        </div>
       </div>
 
-      <!-- 历史消息管理 -->
-      <div class="form-group">
-        <div class="history-info">
-          <div class="history-stat">
-            <span class="history-stat-label">历史消息数量:</span>
-            <span class="history-stat-value">{{ historyStorage.getTotalCount() }}</span>
+      <!-- 外观 -->
+      <div v-show="activeTab === 'appearance'" class="settings-panel" role="tabpanel" :aria-hidden="activeTab !== 'appearance'">
+        <div class="form-group">
+          <label>工作区壁纸</label>
+          <div class="form-help" style="margin-bottom:10px">上传图片作为工作区背景（支持 png / jpeg / webp / gif，单张不超过 8MB，最多 {{ WALLPAPER_MAX_COUNT }} 张）。壁纸保存在网关，所有终端共享同一套。</div>
+          <div class="wallpaper-row">
+            <div class="wallpaper-preview" :class="{ empty: !wallpaperPreviewUrl }">
+              <img v-if="wallpaperPreviewUrl" :src="wallpaperPreviewUrl" alt="壁纸预览" />
+              <span v-else>未设置壁纸</span>
+            </div>
+            <div class="wallpaper-actions">
+              <button class="ghost-btn" @click="triggerWallpaperPick" :disabled="wallpaperUploading || !canUploadMore">
+                {{ wallpaperUploading ? '上传中…' : '添加图片' }}
+              </button>
+              <button class="ghost-btn" @click="fetchGatewayWallpaper" :disabled="wallpaperUploading || wallpaperLoading">
+                {{ wallpaperLoading ? '读取中…' : '使用网关壁纸' }}
+              </button>
+              <button class="danger-btn" @click="removeWallpaper" :disabled="wallpaperUploading || !wallpaperUrl">
+                移除壁纸
+              </button>
+              <input
+                ref="wallpaperInputRef"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                multiple
+                class="wallpaper-file-input"
+                @change="handleWallpaperFileChange"
+              />
+            </div>
           </div>
-          <div class="history-stat">
-            <span class="history-stat-label">存储空间:</span>
-            <span class="history-stat-value">{{ historyStorage.getStorageInfo().totalSizeFormatted }}</span>
+          <!-- 网关壁纸库：所有终端共享，点击缩略图切换当前壁纸 -->
+          <div v-if="gatewayWallpapers.length" class="wallpaper-gallery">
+            <div
+              v-for="item in gatewayWallpapers"
+              :key="item.url"
+              class="wallpaper-thumb"
+              :class="{ active: item.url === wallpaperUrl }"
+              :title="item.url === wallpaperUrl ? '当前壁纸' : '点击使用这张壁纸'"
+              @click="useGatewayWallpaper(item.url)"
+            >
+              <img :src="buildWallpaperAbsoluteUrl(item.url)" :alt="item.name || '壁纸'" />
+              <button
+                class="wallpaper-thumb-remove"
+                title="从网关删除这张壁纸"
+                :disabled="wallpaperUploading"
+                @click.stop="deleteGatewayWallpaper(item.url)"
+              >×</button>
+            </div>
+          </div>
+          <!-- 网关壁纸状态：本机未启用但网关已有壁纸时，提示可一键启用 -->
+          <div v-if="gatewayWallpapers.length && !wallpaperUrl" class="wallpaper-hint">
+            网关已保存 {{ gatewayWallpapers.length }} 张壁纸，本机尚未启用。点击缩略图或「使用网关壁纸」即可启用。
+          </div>
+          <div v-else-if="wallpaperUrl && gatewayWallpapers.length && !gatewayWallpapers.some((item) => item.url === wallpaperUrl)" class="wallpaper-hint">
+            本机壁纸与网关当前壁纸不一致（网关壁纸可能已被其他终端更新）。
+          </div>
+          <div v-else-if="wallpaperChecked && !gatewayWallpapers.length" class="wallpaper-hint">
+            网关尚未保存任何壁纸。
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>界面透明度</label>
+          <div class="form-help" style="margin-bottom:10px">调整工作区各面板与控件的背景透明度，数值越低越透明（壁纸透出越明显），100 为完全不透明。</div>
+          <div class="opacity-row">
+            <input
+              type="range"
+              min="20"
+              max="100"
+              step="1"
+              class="opacity-slider"
+              :value="localUiOpacity"
+              @input="onUiOpacityInput($event.target.value)"
+              @change="onUiOpacityCommit"
+            />
+            <span class="opacity-value">{{ localUiOpacity }}%</span>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>会话消息字号</label>
+          <div class="form-help" style="margin-bottom:10px">调整会话消息正文的字体大小（像素），不同用户可依习惯设置，默认 11px。</div>
+          <div class="opacity-row">
+            <input
+              type="range"
+              min="9"
+              max="20"
+              step="1"
+              class="opacity-slider"
+              :value="localMessageFontSize"
+              @input="onMessageFontSizeInput($event.target.value)"
+              @change="onMessageFontSizeCommit"
+            />
+            <span class="opacity-value">{{ localMessageFontSize }}px</span>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>主题色</label>
+          <div class="form-help" style="margin-bottom:10px">选择一个基础色，界面强调色、边框、光晕等会自动推导出一整套配色。</div>
+          <div class="theme-color-row">
+            <button
+              v-for="preset in themeColorPresets"
+              :key="preset.value"
+              type="button"
+              class="theme-color-swatch"
+              :class="{ active: preset.value === localThemeColor }"
+              :style="{ background: preset.value }"
+              :title="preset.name || preset.value"
+              @click="selectThemeColor(preset.value)"
+            ></button>
+            <label class="theme-color-custom" title="自定义颜色">
+              <input
+                type="color"
+                :value="localThemeColor"
+                @input="selectThemeColor($event.target.value)"
+              />
+              <span>自定义</span>
+            </label>
+            <button
+              type="button"
+              class="ghost-btn theme-color-reset"
+              @click="selectThemeColor(defaultThemeColor)"
+            >恢复默认</button>
           </div>
         </div>
       </div>
-      <div class="form-group">
-        <button class="danger-btn" @click="confirmClearHistory" :disabled="historyStorage.getTotalCount() === 0">
-          清除历史记录
-        </button>
-      </div>
 
-
-      <!-- 隐藏工作目录 -->
-      <div class="form-group">
-        <div class="toggle-wrapper">
-          <label class="toggle-switch">
-            <input type="checkbox" v-model="localHideWorkingDir" @change="handleHideWorkingDirChange" class="toggle-input" />
-            <span class="toggle-slider"></span>
-          </label>
-          <div class="toggle-info">
-            <span class="toggle-label-text">隐藏工作目录</span>
-            <span class="form-help">启用后，界面上的 Agent 工作目录将显示为占位符，适合录屏或截图时使用（仅本机浏览器生效）。</span>
-          </div>
+      <!-- 模型 -->
+      <div v-show="activeTab === 'models'" class="settings-panel" role="tabpanel" :aria-hidden="activeTab !== 'models'">
+        <div class="form-group">
+          <label>模型组</label>
+          <div class="form-help" style="margin-bottom:10px">网关当前使用的模型组。切换后立即热生效（无需重启网关），新对话即使用新模型组；已在运行的 Agent 不受影响。{{ canSwitchModelGroup ? '' : '切换需要 admin:config 权限。' }}</div>
+          <div v-if="modelGroupsLoading" class="form-help">加载中…</div>
+          <template v-else>
+            <div v-if="!modelGroups.length" class="form-help">未配置任何模型组（请检查 ~/.jarvis/config.yaml 的 llm_groups）。</div>
+            <div v-else class="model-group-list">
+              <div
+                v-for="group in modelGroups"
+                :key="group.name"
+                class="model-group-row"
+                :class="{ active: group.name === currentLlmGroup }"
+              >
+                <div class="model-group-info">
+                  <span class="model-group-name">{{ group.name }}</span>
+                  <span class="model-group-models" :title="modelGroupModelsText(group)">{{ modelGroupModelsText(group) }}</span>
+                </div>
+                <span v-if="group.name === currentLlmGroup" class="model-group-current">当前</span>
+                <button
+                  v-else-if="canSwitchModelGroup"
+                  class="ghost-btn model-group-switch-btn"
+                  :disabled="switchingGroup"
+                  @click="switchModelGroup(group.name)"
+                >切换</button>
+              </div>
+            </div>
+          </template>
         </div>
       </div>
 
-      <!-- 消息默认折叠 -->
-      <div class="form-group">
-        <div class="toggle-wrapper">
-          <label class="toggle-switch">
-            <input type="checkbox" v-model="localCollapseMessagesByDefault" @change="handleCollapseMessagesByDefaultChange" class="toggle-input" />
-            <span class="toggle-slider"></span>
-          </label>
-          <div class="toggle-info">
-            <span class="toggle-label-text">消息默认折叠</span>
-            <span class="form-help">开启后，会话中的每条消息只显示一行摘要，点击可展开；关闭后消息默认全部展开（仅本机浏览器生效）。</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- 自动安装/更新浏览器扩展 -->
-      <div class="form-group">
-        <div class="toggle-wrapper">
-          <label class="toggle-switch">
-            <input type="checkbox" v-model="localAutoInstallBrowserExt" @change="handleAutoInstallBrowserExtChange" class="toggle-input" />
-            <span class="toggle-slider"></span>
-          </label>
-          <div class="toggle-info">
-            <span class="toggle-label-text">自动安装/更新浏览器扩展</span>
-            <span class="form-help">默认关闭。开启后，本机 daemon 会在网关上的扩展版本变化时自动下载并覆盖本地扩展目录；不会重启浏览器，需在 chrome://extensions 点击「刷新」使新版本生效。</span>
-          </div>
-        </div>
-      </div>
-      <!-- 终端名称 -->
-      <div class="form-group">
-        <label>终端名称</label>
-        <div class="form-help" style="margin-bottom:10px">用于在网关侧区分不同终端（如「家里的台式机」「办公笔记本」）。留空则使用默认名称；修改后会自动同步给浏览器扩展与本机 daemon，Agent 即可按名称定位到这台机器。</div>
-        <input
-          class="node-name-input"
-          :value="localTerminalName"
-          placeholder="例如：办公笔记本"
-          @input="onTerminalNameInput($event.target.value)"
-          @keydown.enter="$event.target.blur()"
-        />
-      </div>
-
-      <!-- 本机后台服务端口 -->
-      <div class="form-group">
-        <label>本机后台服务端口</label>
-        <div class="form-help" style="margin-bottom:10px">本机 jarvis-daemon 的监听端口（默认 17800）。若默认端口被占用、daemon 改用了其它端口，请在此填写新端口号，浏览器将据此连接本机后台服务（地址恒为本机 127.0.0.1）。留空或填默认端口即恢复默认。</div>
-        <input
-          class="node-name-input"
-          :value="localDaemonPort"
-          placeholder="17800"
-          inputmode="numeric"
-          @input="onDaemonPortInput($event.target.value)"
-          @change="onDaemonPortCommit"
-          @keydown.enter="$event.target.blur()"
-          @blur="onDaemonPortCommit"
-        />
-      </div>
-
-      <!-- 节点显示名映射 -->
-      <div class="form-group">
-        <label>节点显示名</label>
-        <div class="form-help" style="margin-bottom:10px">为节点自定义显示名称（仅本机浏览器生效，留空则显示原始节点 ID）。</div>
-        <div v-if="nodeList.length === 0" class="form-help">暂无可用节点。</div>
-        <div v-for="node in nodeList" :key="node.value" class="node-name-row">
-          <span class="node-name-origin" :title="node.value">{{ node.value }}</span>
+      <!-- 连接 -->
+      <div v-show="activeTab === 'connection'" class="settings-panel" role="tabpanel" :aria-hidden="activeTab !== 'connection'">
+        <div class="form-group">
+          <label>终端名称</label>
+          <div class="form-help" style="margin-bottom:10px">用于在网关侧区分不同终端（如「家里的台式机」「办公笔记本」）。留空则使用默认名称；修改后会自动同步给浏览器扩展与本机 daemon，Agent 即可按名称定位到这台机器。</div>
           <input
             class="node-name-input"
-            :value="localNodeDisplayNames[node.value] || ''"
-            :placeholder="'自定义显示名'"
-            @input="onNodeNameInput(node.value, $event.target.value)"
+            :value="localTerminalName"
+            placeholder="例如：办公笔记本"
+            @input="onTerminalNameInput($event.target.value)"
             @keydown.enter="$event.target.blur()"
           />
         </div>
-      </div>
 
-      <!-- 连接管理 -->
-      <div class="form-group">
-        <label>连接管理</label>
-        <div class="connection-management-section">
-          <button class="danger-btn" @click="disconnectAll" :disabled="!socket">
-            断开连接
-          </button>
-          <span class="form-help">断开所有 WebSocket 连接并刷新页面</span>
+        <div class="form-group">
+          <label>本机后台服务端口</label>
+          <div class="form-help" style="margin-bottom:10px">本机 jarvis-daemon 的监听端口（默认 17800）。若默认端口被占用、daemon 改用了其它端口，请在此填写新端口号，浏览器将据此连接本机后台服务（地址恒为本机 127.0.0.1）。留空或填默认端口即恢复默认。</div>
+          <input
+            class="node-name-input"
+            :value="localDaemonPort"
+            placeholder="17800"
+            inputmode="numeric"
+            @input="onDaemonPortInput($event.target.value)"
+            @change="onDaemonPortCommit"
+            @keydown.enter="$event.target.blur()"
+            @blur="onDaemonPortCommit"
+          />
         </div>
-      </div>
 
-      <!-- 外观：壁纸与界面透明度 -->
-      <div class="form-group">
-        <label>工作区壁纸</label>
-        <div class="form-help" style="margin-bottom:10px">上传图片作为工作区背景（支持 png / jpeg / webp / gif，单张不超过 8MB，最多 {{ WALLPAPER_MAX_COUNT }} 张）。壁纸保存在网关，所有终端共享同一套。</div>
-        <div class="wallpaper-row">
-          <div class="wallpaper-preview" :class="{ empty: !wallpaperPreviewUrl }">
-            <img v-if="wallpaperPreviewUrl" :src="wallpaperPreviewUrl" alt="壁纸预览" />
-            <span v-else>未设置壁纸</span>
-          </div>
-          <div class="wallpaper-actions">
-            <button class="ghost-btn" @click="triggerWallpaperPick" :disabled="wallpaperUploading || !canUploadMore">
-              {{ wallpaperUploading ? '上传中…' : '添加图片' }}
-            </button>
-            <button class="ghost-btn" @click="fetchGatewayWallpaper" :disabled="wallpaperUploading || wallpaperLoading">
-              {{ wallpaperLoading ? '读取中…' : '使用网关壁纸' }}
-            </button>
-            <button class="danger-btn" @click="removeWallpaper" :disabled="wallpaperUploading || !wallpaperUrl">
-              移除壁纸
-            </button>
+        <div class="form-group">
+          <label>节点显示名</label>
+          <div class="form-help" style="margin-bottom:10px">为节点自定义显示名称（仅本机浏览器生效，留空则显示原始节点 ID）。</div>
+          <div v-if="nodeList.length === 0" class="form-help">暂无可用节点。</div>
+          <div v-for="node in nodeList" :key="node.value" class="node-name-row">
+            <span class="node-name-origin" :title="node.value">{{ node.value }}</span>
             <input
-              ref="wallpaperInputRef"
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              multiple
-              class="wallpaper-file-input"
-              @change="handleWallpaperFileChange"
+              class="node-name-input"
+              :value="localNodeDisplayNames[node.value] || ''"
+              :placeholder="'自定义显示名'"
+              @input="onNodeNameInput(node.value, $event.target.value)"
+              @keydown.enter="$event.target.blur()"
             />
           </div>
         </div>
-        <!-- 网关壁纸库：所有终端共享，点击缩略图切换当前壁纸 -->
-        <div v-if="gatewayWallpapers.length" class="wallpaper-gallery">
-          <div
-            v-for="item in gatewayWallpapers"
-            :key="item.url"
-            class="wallpaper-thumb"
-            :class="{ active: item.url === wallpaperUrl }"
-            :title="item.url === wallpaperUrl ? '当前壁纸' : '点击使用这张壁纸'"
-            @click="useGatewayWallpaper(item.url)"
-          >
-            <img :src="buildWallpaperAbsoluteUrl(item.url)" :alt="item.name || '壁纸'" />
-            <button
-              class="wallpaper-thumb-remove"
-              title="从网关删除这张壁纸"
-              :disabled="wallpaperUploading"
-              @click.stop="deleteGatewayWallpaper(item.url)"
-            >×</button>
+
+        <div class="form-group">
+          <div class="toggle-wrapper">
+            <label class="toggle-switch">
+              <input type="checkbox" v-model="localAutoInstallBrowserExt" @change="handleAutoInstallBrowserExtChange" class="toggle-input" />
+              <span class="toggle-slider"></span>
+            </label>
+            <div class="toggle-info">
+              <span class="toggle-label-text">自动安装/更新浏览器扩展</span>
+              <span class="form-help">默认关闭。开启后，本机 daemon 会在网关上的扩展版本变化时自动下载并覆盖本地扩展目录；不会重启浏览器，需在 chrome://extensions 点击「刷新」使新版本生效。</span>
+            </div>
           </div>
         </div>
-        <!-- 网关壁纸状态：本机未启用但网关已有壁纸时，提示可一键启用 -->
-        <div v-if="gatewayWallpapers.length && !wallpaperUrl" class="wallpaper-hint">
-          网关已保存 {{ gatewayWallpapers.length }} 张壁纸，本机尚未启用。点击缩略图或「使用网关壁纸」即可启用。
-        </div>
-        <div v-else-if="wallpaperUrl && gatewayWallpapers.length && !gatewayWallpapers.some((item) => item.url === wallpaperUrl)" class="wallpaper-hint">
-          本机壁纸与网关当前壁纸不一致（网关壁纸可能已被其他终端更新）。
-        </div>
-        <div v-else-if="wallpaperChecked && !gatewayWallpapers.length" class="wallpaper-hint">
-          网关尚未保存任何壁纸。
+
+        <div class="form-group">
+          <label>连接管理</label>
+          <div class="connection-management-section">
+            <button class="danger-btn" @click="disconnectAll" :disabled="!socket">
+              断开连接
+            </button>
+            <span class="form-help">断开所有 WebSocket 连接并刷新页面</span>
+          </div>
         </div>
       </div>
 
-      <div class="form-group">
-        <label>界面透明度</label>
-        <div class="form-help" style="margin-bottom:10px">调整工作区各面板与控件的背景透明度，数值越低越透明（壁纸透出越明显），100 为完全不透明。</div>
-        <div class="opacity-row">
-          <input
-            type="range"
-            min="20"
-            max="100"
-            step="1"
-            class="opacity-slider"
-            :value="localUiOpacity"
-            @input="onUiOpacityInput($event.target.value)"
-            @change="onUiOpacityCommit"
-          />
-          <span class="opacity-value">{{ localUiOpacity }}%</span>
+      <!-- 账户 -->
+      <div v-show="activeTab === 'account'" class="settings-panel" role="tabpanel" :aria-hidden="activeTab !== 'account'">
+        <div class="form-group">
+          <label>当前用户</label>
+          <div style="font-size:14px">{{ currentUserInfo?.username || '-' }}<span v-if="currentUserInfo?.display_name" style="color:var(--text-secondary,#8ba3b8);margin-left:8px">({{ currentUserInfo.display_name }})</span></div>
+        </div>
+
+        <div class="form-group">
+          <label>修改密码</label>
+          <div class="form-row"><label>旧密码</label><input v-model="changePasswordForm.old_password" type="password" placeholder="输入旧密码" /></div>
+          <div class="form-row"><label>新密码</label><input v-model="changePasswordForm.new_password" type="password" placeholder="输入新密码" /></div>
+          <div class="form-row"><label>确认密码</label><input v-model="changePasswordForm.confirm_password" type="password" placeholder="再次输入新密码" /></div>
+          <button class="ghost-btn" @click="changePassword" :disabled="loading">修改密码</button>
         </div>
       </div>
-
-      <div class="form-group">
-        <label>会话消息字号</label>
-        <div class="form-help" style="margin-bottom:10px">调整会话消息正文的字体大小（像素），不同用户可依习惯设置，默认 11px。</div>
-        <div class="opacity-row">
-          <input
-            type="range"
-            min="9"
-            max="20"
-            step="1"
-            class="opacity-slider"
-            :value="localMessageFontSize"
-            @input="onMessageFontSizeInput($event.target.value)"
-            @change="onMessageFontSizeCommit"
-          />
-          <span class="opacity-value">{{ localMessageFontSize }}px</span>
         </div>
       </div>
-
-      <div class="form-group">
-        <label>主题色</label>
-        <div class="form-help" style="margin-bottom:10px">选择一个基础色，界面强调色、边框、光晕等会自动推导出一整套配色。</div>
-        <div class="theme-color-row">
-          <button
-            v-for="preset in themeColorPresets"
-            :key="preset.value"
-            type="button"
-            class="theme-color-swatch"
-            :class="{ active: preset.value === localThemeColor }"
-            :style="{ background: preset.value }"
-            :title="preset.name || preset.value"
-            @click="selectThemeColor(preset.value)"
-          ></button>
-          <label class="theme-color-custom" title="自定义颜色">
-            <input
-              type="color"
-              :value="localThemeColor"
-              @input="selectThemeColor($event.target.value)"
-            />
-            <span>自定义</span>
-          </label>
-          <button
-            type="button"
-            class="ghost-btn theme-color-reset"
-            @click="selectThemeColor(defaultThemeColor)"
-          >恢复默认</button>
-        </div>
-      </div>
-
       <div class="modal-actions">
         <button class="ghost-btn" @click="close">关闭</button>
       </div>
@@ -424,6 +449,17 @@ const emit = defineEmits([
   'update:messageFontSize',
   'saveMessageFontSizeSetting'
 ])
+
+// ===== Tab 导航 =====
+// 设置分类：通用（本机行为）/ 外观 / 模型 / 连接（本机与网关、扩展）/ 账户
+const settingsTabs = [
+  { id: 'general', label: '通用', icon: '⚙' },
+  { id: 'appearance', label: '外观', icon: '🎨' },
+  { id: 'models', label: '模型', icon: '🧠' },
+  { id: 'connection', label: '连接', icon: '🔌' },
+  { id: 'account', label: '账户', icon: '👤' },
+]
+const activeTab = ref('general')
 
 // 本地状态
 const localAutoLoginEnabled = ref(props.autoLoginEnabled)
@@ -901,6 +937,8 @@ watch(() => props.themeColor, (newVal) => {
 // 但网关已保存壁纸，需要让用户看到并启用（否则会以为壁纸丢了）。
 watch(() => props.visible, (visible) => {
   if (visible) {
+    // 每次打开都回到第一个 tab，避免上次停留位置造成困惑
+    activeTab.value = 'general'
     fetchGatewayWallpaper()
     // 同时刷新模型组列表（网关每次请求重读磁盘，能反映其他终端的修改）
     fetchModelGroupsForSettings()
@@ -1261,16 +1299,76 @@ async function changePassword() {
 /* ========== SettingsModal 特有样式 ========== */
 .settings-modal {
   max-width: 720px;
+  width: 720px;
   max-height: 86vh;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 20px 22px 14px;
 }
 
 .settings-modal h2 {
-  margin: 0 0 24px 0;
+  margin: 0;
   font-size: 24px;
   font-weight: 700;
   color: var(--color-text-primary);
   letter-spacing: -0.03em;
+}
+
+/* ========== 双栏布局：左 tab 导航 + 右内容区 ========== */
+.settings-body {
+  display: flex;
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+}
+.settings-nav {
+  flex: 0 0 132px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: var(--color-bg-secondary);
+  border-radius: var(--tile-radius-sm);
+  box-shadow: 0 2px 8px var(--color-shadow);
+  align-self: flex-start;
+}
+.settings-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  background: transparent;
+  border: none;
+  border-radius: var(--tile-radius-sm);
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.settings-tab:hover {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+}
+.settings-tab.active {
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  color: var(--color-text-primary);
+}
+.settings-tab-icon {
+  font-size: 15px;
+  line-height: 1;
+}
+.settings-tab-label {
+  letter-spacing: 0.01em;
+}
+.settings-content {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 2px 4px 2px 0;
 }
 
 .modal-header {

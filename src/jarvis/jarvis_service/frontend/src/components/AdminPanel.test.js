@@ -44,7 +44,7 @@ describe("AdminPanel 配置备份与恢复节点下拉", () => {
     const wrapper = mountAdmin({ getNodeDisplayName });
     await flushPromises();
     // 切换到「配置文件」tab
-    const configTab = wrapper.findAll(".admin-tab").find((b) => b.text() === "配置文件");
+    const configTab = wrapper.findAll(".settings-tab").find((b) => b.text() === "📄配置文件");
     await configTab.trigger("click");
     await flushPromises();
     const options = wrapper.findAll(".config-backup-row .node-select option");
@@ -56,7 +56,7 @@ describe("AdminPanel 配置备份与恢复节点下拉", () => {
   test("不传 getNodeDisplayName 时回退 node_id", async () => {
     const wrapper = mountAdmin();
     await flushPromises();
-    const configTab = wrapper.findAll(".admin-tab").find((b) => b.text() === "配置文件");
+    const configTab = wrapper.findAll(".settings-tab").find((b) => b.text() === "📄配置文件");
     await configTab.trigger("click");
     await flushPromises();
     const options = wrapper.findAll(".config-backup-row .node-select option");
