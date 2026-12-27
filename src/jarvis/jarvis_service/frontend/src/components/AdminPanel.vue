@@ -1500,5 +1500,11 @@ const maskedNodeSecret = computed(() => {
   .config-backup-actions {
     flex-wrap: wrap;
   }
+  /* 侧边 tab 导航不透明：移动端弹窗全屏，半透明背景会透出下层内容 */
+  .settings-nav {
+    background: var(--color-bg-base);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 </style>

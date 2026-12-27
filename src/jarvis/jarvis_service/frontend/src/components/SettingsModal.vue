@@ -1944,5 +1944,13 @@ async function changePassword() {
   margin-top: 16px;
 }
 
-
+/* ========== 移动端适配 ========== */
+@media (max-width: 768px) {
+  /* 侧边 tab 导航不透明：移动端弹窗近全屏，半透明背景会透出下层内容 */
+  .settings-nav {
+    background: var(--color-bg-base);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
 </style>
