@@ -2872,10 +2872,10 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   pointer-events: auto;
 }
 .lobby-node.is-local .lobby-node-label {
-  fill: rgba(180, 220, 240, 0.6);
+  fill: rgba(180, 220, 240, 0.9);
 }
 .lobby-node.is-local .lobby-node-count {
-  fill: rgba(150, 190, 210, 0.5);
+  fill: rgba(150, 190, 210, 0.75);
 }
 /* 本机执行面曲线连线 */
 .lobby-links-local .lobby-link {
@@ -2906,19 +2906,19 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
 
 .lobby-node-label {
   font-size: 11px;
-  fill: rgba(180, 220, 240, 0.55);
+  fill: rgba(180, 220, 240, 0.85);
   pointer-events: none;
 }
 
 .lobby-node-count {
   font-size: 10px;
-  fill: rgba(150, 190, 210, 0.45);
+  fill: rgba(150, 190, 210, 0.7);
   pointer-events: none;
 }
 
 .lobby-node-version {
   font-size: 9px;
-  fill: rgba(150, 190, 210, 0.4);
+  fill: rgba(150, 190, 210, 0.65);
   pointer-events: none;
 }
 
