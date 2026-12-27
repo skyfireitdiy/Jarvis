@@ -912,7 +912,7 @@ const maskedNodeSecret = computed(() => {
 .admin-modal {
   background: var(--color-bg-modal); color: var(--text-primary, #d6e4f0);
   border: 1px solid color-mix(in srgb, var(--color-accent) 15%, transparent);
-  border-radius: 14px; width: 80%; max-width: 1200px; max-height: 90vh;
+  border-radius: 14px; width: 80%; max-width: 1200px; height: 90vh; max-height: 90vh;
   display: flex; flex-direction: column; overflow: hidden;
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px color-mix(in srgb, var(--color-accent) 6%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.04);

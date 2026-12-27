@@ -1300,6 +1300,7 @@ async function changePassword() {
 .settings-modal {
   max-width: 720px;
   width: 720px;
+  height: 86vh;
   max-height: 86vh;
   display: flex;
   flex-direction: column;
