@@ -2829,8 +2829,6 @@ defineExpose({ insertCompletionText, toggleAgentOutput, isOutputHidden, openInst
   inset: 0;
   pointer-events: none;
   z-index: 0;
-  /* 主角是 Agent：整体弱化节点与连线，避免喧宾夺主 */
-  opacity: 0.4;
 }
 
 .pet-lobby-links {
