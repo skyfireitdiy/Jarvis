@@ -816,7 +816,9 @@ class OpenAIModel(BasePlatform):
                             f"⚠️ 模型输出为空或陷入重复，重试中 ({attempt + 1}/{max_retries})，等待 {sleep_time}s..."
                         )
                         # 分段睡眠以便及时响应中断信号
-                        for _ in range(sleep_time):
+                        # _retry_wait 返回 float（fixed delay / exponential base_delay*2**n），
+                        # range() 不接受 float，必须取整（与下方异常重试路径的 int(wait) 一致）
+                        for _ in range(int(sleep_time)):
                             if get_interrupt() > 0:
                                 break
                             time.sleep(1)
