@@ -509,6 +509,478 @@ describe('SettingsModal 模型组 - 切换', () => {
   })
 })
 
+// ===== 模型定义（llms）与模型组（llm_groups）管理 =====
+const NODE_CONFIG_BODY = {
+  success: true,
+  data: {
+    node_id: 'master',
+    config: {
+      llms: {
+        'deepseek-main': { platform: 'openai', model: 'deepseek-chat', max_input_token_count: 128000, llm_config: { api_key: 'sk-x' } },
+        'nemotron-main': { platform: 'claude', model: 'nemotron', retry_policy: { type: 'exponential', base_delay: 2.0, max_retries: 5 } },
+        'spare-llm': { platform: 'jev', model: 'spare-model' },
+      },
+      llm_groups: {
+        ds: { normal_llm: 'deepseek-main', cheap_llm: 'deepseek-main', smart_llm: 'deepseek-main', ENV: { K: 'V' } },
+        nvidia: { normal_llm: 'nemotron-main', smart_llm: 'nemotron-main' },
+      },
+      llm_group: 'ds',
+      other_section: { keep: true },
+    },
+  },
+}
+// 有权限时的通用 mock：壁纸空 + 模型组列表 + 完整配置
+function makeAdminFetchMock({ configBody = NODE_CONFIG_BODY, groupsBody = MODEL_GROUPS_BODY } = {}) {
+  return makeRoutedFetchMock({
+    '/api/wallpaper': { success: true, url: null, wallpapers: [] },
+    '/api/model-groups': groupsBody,
+    '/api/nodes/master/config': configBody,
+  })
+}
+describe('SettingsModal 模型/模型组管理 - 渲染与权限', () => {
+  it('有 admin:config 权限时渲染模型定义与模型组管理列表', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const wrapper = mountModal({ fetchWithAuth, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(wrapper.text()).toContain('模型定义')
+    expect(wrapper.text()).toContain('模型组管理')
+    // 模型定义：三条，摘要含平台与模型名，保留的 llm_config 不展示但存在
+    const llmSection = wrapper.find('.llm-manage-section')
+    const groupSection = wrapper.find('.group-manage-section')
+    expect(llmSection.findAll('.model-group-row')).toHaveLength(3)
+    expect(groupSection.findAll('.model-group-row')).toHaveLength(2)
+    expect(wrapper.text()).toContain('deepseek-main')
+    expect(wrapper.text()).toContain('openai · deepseek-chat')
+    expect(wrapper.text()).toContain('claude · nemotron · 重试:exponential')
+    // 模型组管理：当前组高亮
+    const groupRows = groupSection.findAll('.model-group-row').filter((r) => r.text().includes('ds'))
+    expect(groupRows.length).toBeGreaterThan(0)
+    expect(groupRows[0].classes()).toContain('active')
+    // 有新增按钮
+    expect(wrapper.findAll('.model-add-btn').length).toBe(2)
+  })
+  it('无权限时不请求节点配置，模型/模型组区块只读', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const wrapper = mountModal({ fetchWithAuth, hasPermission: () => false })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(wrapper.text()).toContain('只读')
+    const configCalls = fetchWithAuth.mock.calls.filter(([url]) => String(url).includes('/api/nodes/master/config'))
+    expect(configCalls).toHaveLength(0)
+    expect(wrapper.find('.model-add-btn').exists()).toBe(false)
+    expect(wrapper.find('.config-editor-overlay').exists()).toBe(false)
+  })
+  it('配置加载失败时显示空态文案且无新增按钮可用入口异常', async () => {
+    const fetchWithAuth = makeRoutedFetchMock({
+      '/api/wallpaper': { success: true, url: null, wallpapers: [] },
+      '/api/model-groups': MODEL_GROUPS_BODY,
+      '/api/nodes/master/config': { success: false, error: { message: 'Config file not found' } },
+    })
+    const wrapper = mountModal({ fetchWithAuth, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(wrapper.text()).toContain('未定义任何模型')
+    expect(wrapper.text()).toContain('未配置任何模型组')
+  })
+})
+describe('SettingsModal 模型定义 - 新增/编辑/删除', () => {
+  it('新增模型：填写表单后提交 llms+llm_groups 完整两节', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const showToast = vi.fn()
+    const wrapper = mountModal({ fetchWithAuth, showToast, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    await wrapper.findAll('.model-add-btn')[0].trigger('click')
+    expect(wrapper.find('.config-editor-overlay').exists()).toBe(true)
+    expect(wrapper.find('.config-editor-title').text()).toBe('新增模型')
+    // 填表
+    const inputs = wrapper.findAll('.config-editor-field input')
+    await inputs[0].setValue('new-llm') // 名称
+    await inputs[1].setValue('jev') // 平台
+    await inputs[2].setValue('glm-4') // 模型名
+    await inputs[3].setValue('99999') // max_input_token_count
+    // 重试策略选 fixed
+    const select = wrapper.find('.config-editor-select')
+    await select.setValue('fixed')
+    await wrapper.findAll('.config-editor-field input')[4].setValue('3') // 固定延迟（delay 字段）
+    await wrapper.findAll('.config-editor-field input')[5].setValue('4') // 最大重试
+    await wrapper.find('.config-editor-save-btn').trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    const postCalls = callsOfMethod(fetchWithAuth, 'POST')
+    expect(postCalls).toHaveLength(1)
+    const payload = JSON.parse(postCalls[0][1].body)
+    expect(payload.config_sections).toEqual(['llms', 'llm_groups'])
+    // 新条目写入 llms，原有条目保留（含 llm_config 等未知字段）
+    // fixed 类型的延迟字段名是 delay（与后端 get_retry_policy 约定一致）
+    expect(payload.config_data.llms['new-llm']).toEqual({
+      platform: 'jev', model: 'glm-4', max_input_token_count: 99999,
+      retry_policy: { type: 'fixed', delay: 3, max_retries: 4 },
+    })
+    expect(payload.config_data.llms['deepseek-main'].llm_config).toEqual({ api_key: 'sk-x' })
+    // llm_groups 原样透传（含 ENV）
+    expect(payload.config_data.llm_groups.ds.ENV).toEqual({ K: 'V' })
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('热生效'), 'success')
+    // 保存成功后编辑器关闭
+    expect(wrapper.find('.config-editor-overlay').exists()).toBe(false)
+  })
+  it('新增模型缺平台/模型名或重名时提示错误且不提交', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const showToast = vi.fn()
+    const wrapper = mountModal({ fetchWithAuth, showToast, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    // 缺模型名
+    await wrapper.findAll('.model-add-btn')[0].trigger('click')
+    let inputs = wrapper.findAll('.config-editor-field input')
+    await inputs[0].setValue('x')
+    await inputs[1].setValue('openai')
+    await wrapper.find('.config-editor-save-btn').trigger('click')
+    expect(showToast).toHaveBeenCalledWith('请填写平台与模型名', 'error')
+    // 重名
+    await inputs[2].setValue('deepseek-chat')
+    await inputs[0].setValue('deepseek-main')
+    await wrapper.find('.config-editor-save-btn').trigger('click')
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('已存在'), 'error')
+    expect(callsOfMethod(fetchWithAuth, 'POST')).toHaveLength(0)
+  })
+  it('编辑模型：回填表单、名称锁定，保存后保留未在表单中的字段', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const wrapper = mountModal({ fetchWithAuth, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    // 点击第一条（deepseek-main）的编辑按钮
+    const llmRow = wrapper.findAll('.model-group-row').find((r) => r.text().includes('deepseek-main'))
+    const editBtn = llmRow.findAll('button').find((b) => b.text() === '编辑')
+    await editBtn.trigger('click')
+    expect(wrapper.find('.config-editor-title').text()).toBe('编辑模型')
+    const inputs = wrapper.findAll('.config-editor-field input')
+    expect(inputs[0].element.value).toBe('deepseek-main')
+    expect(inputs[0].element.disabled).toBe(true) // 编辑态名称锁定
+    expect(inputs[1].element.value).toBe('openai')
+    expect(inputs[2].element.value).toBe('deepseek-chat')
+    expect(inputs[3].element.value).toBe('128000')
+    // exponential 类型的延迟字段是 base_delay
+    const select = wrapper.find('.config-editor-select')
+    expect(select.element.value).toBe('')
+    await select.setValue('exponential')
+    const expInputs = wrapper.findAll('.config-editor-field input')
+    await expInputs[4].setValue('2.5')
+    await expInputs[5].setValue('6')
+    await wrapper.find('.config-editor-save-btn').trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    const payload = JSON.parse(callsOfMethod(fetchWithAuth, 'POST')[0][1].body)
+    expect(payload.config_data.llms['deepseek-main'].retry_policy).toEqual({
+      type: 'exponential', base_delay: 2.5, max_retries: 6,
+    })
+    // 重新打开编辑器，修改模型名保存
+    const llmRow2 = wrapper.findAll('.model-group-row').find((r) => r.text().includes('deepseek-main'))
+    await llmRow2.findAll('button').find((b) => b.text() === '编辑').trigger('click')
+    await wrapper.findAll('.config-editor-field input')[2].setValue('deepseek-v3')
+    await wrapper.find('.config-editor-save-btn').trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    const payload2 = JSON.parse(callsOfMethod(fetchWithAuth, 'POST')[1][1].body)
+    expect(payload2.config_data.llms['deepseek-main'].model).toBe('deepseek-v3')
+    // 未在表单中的字段保留
+    expect(payload2.config_data.llms['deepseek-main'].llm_config).toEqual({ api_key: 'sk-x' })
+    expect(payload2.config_data.llms['deepseek-main'].max_input_token_count).toBe(128000)
+  })
+  it('编辑模型可清除可选字段（max_input_token_count/retry_policy）', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const wrapper = mountModal({ fetchWithAuth, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    const llmRow = wrapper.findAll('.model-group-row').find((r) => r.text().includes('nemotron-main'))
+    await llmRow.findAll('button').find((b) => b.text() === '编辑').trigger('click')
+    const inputs = wrapper.findAll('.config-editor-field input')
+    expect(inputs[3].element.value).toBe('') // nemotron 无 max_input_token_count
+    // 清空 token 输入（先填再清）并把重试类型切回「不配置」
+    await inputs[3].setValue('100')
+    await inputs[3].setValue('')
+    const select = wrapper.find('.config-editor-select')
+    expect(select.element.value).toBe('exponential')
+    await select.setValue('')
+    await wrapper.find('.config-editor-save-btn').trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    const payload = JSON.parse(callsOfMethod(fetchWithAuth, 'POST')[0][1].body)
+    expect(payload.config_data.llms['nemotron-main'].max_input_token_count).toBeUndefined()
+    expect(payload.config_data.llms['nemotron-main'].retry_policy).toBeUndefined()
+  })
+  it('删除被引用的模型被阻止并提示引用方', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const showToast = vi.fn()
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = mountModal({ fetchWithAuth, showToast, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    const llmRow = wrapper.findAll('.model-group-row').find((r) => r.text().includes('deepseek-main'))
+    const delBtn = llmRow.findAll('button').find((b) => b.text() === '删除')
+    expect(delBtn.attributes('title')).toContain('被模型组引用')
+    await delBtn.trigger('click')
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('被模型组引用'), 'error')
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(callsOfMethod(fetchWithAuth, 'POST')).toHaveLength(0)
+    confirmSpy.mockRestore()
+  })
+  it('删除未被引用的模型：确认后整节提交且条目移除', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const showToast = vi.fn()
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = mountModal({ fetchWithAuth, showToast, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    // spare-llm 未被任何模型组引用，可删除
+    const llmRow = wrapper.find('.llm-manage-section').findAll('.model-group-row').find((r) => r.text().includes('spare-llm'))
+    await llmRow.findAll('button').find((b) => b.text() === '删除').trigger('click')
+    expect(confirmSpy).toHaveBeenCalled()
+    await new Promise((r) => setTimeout(r, 20))
+    const payload = JSON.parse(callsOfMethod(fetchWithAuth, 'POST')[0][1].body)
+    expect(payload.config_data.llms['spare-llm']).toBeUndefined()
+    expect(payload.config_data.llms['deepseek-main']).toBeDefined()
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('已删除'), 'success')
+    confirmSpy.mockRestore()
+  })
+  it('删除确认取消时不提交', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const wrapper = mountModal({ fetchWithAuth, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    const llmRow = wrapper.find('.llm-manage-section').findAll('.model-group-row').find((r) => r.text().includes('spare-llm'))
+    await llmRow.findAll('button').find((b) => b.text() === '删除').trigger('click')
+    expect(callsOfMethod(fetchWithAuth, 'POST')).toHaveLength(0)
+    confirmSpy.mockRestore()
+  })
+})
+describe('SettingsModal 模型定义 - 测试连接', () => {
+  it('点击测试按钮调用 /api/llms/{name}/test，成功时提示耗时与响应预览', async () => {
+    const fetchWithAuth = makeRoutedFetchMock({
+      '/api/wallpaper': { success: true, url: null, wallpapers: [] },
+      '/api/model-groups': MODEL_GROUPS_BODY,
+      '/api/nodes/master/config': NODE_CONFIG_BODY,
+      '/api/llms/deepseek-main/test': {
+        success: true,
+        data: { elapsed_ms: 812, model: 'deepseek-chat', platform: 'openai', response_preview: 'pong' },
+      },
+    })
+    const showToast = vi.fn()
+    const wrapper = mountModal({ fetchWithAuth, hasPermission: () => true, showToast })
+    await new Promise((r) => setTimeout(r, 20))
+    const llmRow = wrapper.find('.llm-manage-section').findAll('.model-group-row').find((r) => r.text().includes('deepseek-main'))
+    await llmRow.findAll('button').find((b) => b.text() === '测试').trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    const testCalls = fetchWithAuth.mock.calls.filter(([url, options]) => String(url).includes('/api/llms/deepseek-main/test'))
+    expect(testCalls).toHaveLength(1)
+    expect(testCalls[0][1].method).toBe('POST')
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('连接正常'), 'success')
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('812ms'), 'success')
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('pong'), 'success')
+  })
+  it('测试中按钮显示「测试中…」并禁用，完成后恢复', async () => {
+    let resolveTest
+    const fetchWithAuth = makeRoutedFetchMock({
+      '/api/wallpaper': { success: true, url: null, wallpapers: [] },
+      '/api/model-groups': MODEL_GROUPS_BODY,
+      '/api/nodes/master/config': NODE_CONFIG_BODY,
+    })
+    const origImpl = fetchWithAuth.getMockImplementation()
+    fetchWithAuth.mockImplementation((url, options) => {
+      if (String(url).includes('/api/llms/deepseek-main/test')) {
+        return new Promise((resolve) => { resolveTest = () => resolve({ ok: true, status: 200, json: async () => ({ success: true, data: { elapsed_ms: 5, response_preview: 'hi' } }) }) })
+      }
+      return origImpl(url, options)
+    })
+    const wrapper = mountModal({ fetchWithAuth, hasPermission: () => true, showToast: vi.fn() })
+    await new Promise((r) => setTimeout(r, 20))
+    const llmRow = wrapper.find('.llm-manage-section').findAll('.model-group-row').find((r) => r.text().includes('deepseek-main'))
+    const testBtn = llmRow.findAll('button').find((b) => b.text() === '测试')
+    await testBtn.trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    // 请求挂起中：按钮文案变为「测试中…」
+    const pendingBtn = wrapper.find('.llm-manage-section').findAll('button').find((b) => b.text() === '测试中…')
+    expect(pendingBtn).toBeDefined()
+    expect(pendingBtn.attributes('disabled')).toBeDefined()
+    resolveTest()
+    await new Promise((r) => setTimeout(r, 20))
+    // 完成后恢复
+    expect(wrapper.find('.llm-manage-section').findAll('button').find((b) => b.text() === '测试中…')).toBeUndefined()
+    expect(wrapper.find('.llm-manage-section').findAll('button').find((b) => b.text() === '测试')).toBeDefined()
+  })
+  it('后端返回失败时提示错误信息', async () => {
+    const fetchWithAuth = makeRoutedFetchMock({
+      '/api/wallpaper': { success: true, url: null, wallpapers: [] },
+      '/api/model-groups': MODEL_GROUPS_BODY,
+      '/api/nodes/master/config': NODE_CONFIG_BODY,
+      '/api/llms/deepseek-main/test': {
+        success: false,
+        error: { code: 'TEST_FAILED', message: 'boom: connection refused' },
+      },
+    })
+    const showToast = vi.fn()
+    const wrapper = mountModal({ fetchWithAuth, hasPermission: () => true, showToast })
+    await new Promise((r) => setTimeout(r, 20))
+    const llmRow = wrapper.find('.llm-manage-section').findAll('.model-group-row').find((r) => r.text().includes('deepseek-main'))
+    await llmRow.findAll('button').find((b) => b.text() === '测试').trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('连接测试失败'), 'error')
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('boom'), 'error')
+  })
+})
+describe('SettingsModal 模型组管理 - 新增/编辑/删除', () => {
+  it('新增模型组：下拉引用已有模型，normal_llm 必填', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const showToast = vi.fn()
+    const wrapper = mountModal({ fetchWithAuth, showToast, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    await wrapper.findAll('.model-add-btn')[1].trigger('click')
+    expect(wrapper.find('.config-editor-title').text()).toBe('新增模型组')
+    const selects = wrapper.findAll('.config-editor-select')
+    // 填名称但未选 normal_llm 时保存被拦
+    const nameInput = wrapper.findAll('.config-editor-field input')[0]
+    await nameInput.setValue('new-group')
+    await wrapper.find('.config-editor-save-btn').trigger('click')
+    expect(showToast).toHaveBeenCalledWith('请选择常规模型 normal_llm', 'error')
+    // 选择引用后保存
+    await selects[0].setValue('deepseek-main')
+    await selects[1].setValue('deepseek-main')
+    await selects[2].setValue('nemotron-main') // smart_llm
+    await wrapper.find('.config-editor-save-btn').trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    const payload = JSON.parse(callsOfMethod(fetchWithAuth, 'POST')[0][1].body)
+    expect(payload.config_data.llm_groups['']).toBeUndefined()
+    const newNames = Object.keys(payload.config_data.llm_groups)
+    expect(newNames.length).toBe(3)
+    expect(newNames).toContain('new-group')
+    expect(payload.config_data.llm_groups['new-group']).toEqual({
+      normal_llm: 'deepseek-main', cheap_llm: 'deepseek-main', smart_llm: 'nemotron-main',
+    })
+    // 未配置的可选字段不写入
+    expect(payload.config_data.llm_groups[newNames.find((n) => !['ds', 'nvidia'].includes(n))].eval_llm).toBeUndefined()
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('热生效'), 'success')
+  })
+  it('新增模型组未填名称时提示且不提交', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const showToast = vi.fn()
+    const wrapper = mountModal({ fetchWithAuth, showToast, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    await wrapper.findAll('.model-add-btn')[1].trigger('click')
+    const selects = wrapper.findAll('.config-editor-select')
+    await selects[0].setValue('deepseek-main')
+    await wrapper.find('.config-editor-save-btn').trigger('click')
+    expect(showToast).toHaveBeenCalledWith('请填写名称', 'error')
+    expect(callsOfMethod(fetchWithAuth, 'POST')).toHaveLength(0)
+  })
+  it('编辑模型组：回填引用并保留 ENV 等未在表单中的字段', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const wrapper = mountModal({ fetchWithAuth, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    const groupRow = wrapper.find('.group-manage-section').findAll('.model-group-row').find((r) => r.text().includes('nvidia'))
+    await groupRow.findAll('button').find((b) => b.text() === '编辑').trigger('click')
+    expect(wrapper.find('.config-editor-title').text()).toBe('编辑模型组')
+    const selects = wrapper.findAll('.config-editor-select')
+    expect(selects[0].element.value).toBe('nemotron-main')
+    expect(selects[1].element.value).toBe('') // cheap 未配置
+    await selects[1].setValue('nemotron-main') // 补配 cheap
+    await wrapper.find('.config-editor-save-btn').trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    const payload = JSON.parse(callsOfMethod(fetchWithAuth, 'POST')[0][1].body)
+    expect(payload.config_data.llm_groups.nvidia.cheap_llm).toBe('nemotron-main')
+    // ds 的 ENV 不受影响
+    expect(payload.config_data.llm_groups.ds.ENV).toEqual({ K: 'V' })
+  })
+  it('删除当前生效模型组被阻止', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const showToast = vi.fn()
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = mountModal({ fetchWithAuth, showToast, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    const groupRow = wrapper.find('.group-manage-section').findAll('.model-group-row').find((r) => r.text().includes('ds'))
+    const delBtn = groupRow.findAll('button').find((b) => b.text() === '删除')
+    expect(delBtn.attributes('title')).toContain('当前生效')
+    await delBtn.trigger('click')
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('当前生效'), 'error')
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(callsOfMethod(fetchWithAuth, 'POST')).toHaveLength(0)
+    confirmSpy.mockRestore()
+  })
+  it('删除非当前模型组：确认后整节提交且条目移除', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const showToast = vi.fn()
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = mountModal({ fetchWithAuth, showToast, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    const groupRow = wrapper.find('.group-manage-section').findAll('.model-group-row').find((r) => r.text().includes('nvidia'))
+    await groupRow.findAll('button').find((b) => b.text() === '删除').trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    const payload = JSON.parse(callsOfMethod(fetchWithAuth, 'POST')[0][1].body)
+    expect(payload.config_data.llm_groups.nvidia).toBeUndefined()
+    expect(payload.config_data.llm_groups.ds).toBeDefined()
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('已删除'), 'success')
+    confirmSpy.mockRestore()
+  })
+  it('保存失败（schema 校验不通过）时提示详情且编辑器不关闭', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    fetchWithAuth.mockImplementation((url, options) => {
+      if (String(url).includes('/api/nodes/master/config') && options?.method === 'POST') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: false,
+            error: { code: 'CONFIG_SCHEMA_VALIDATION_FAILED', message: '配置不符合 Schema 规范，未写入', details: [{ path: 'llms.a', message: 'bad' }] },
+          }),
+        })
+      }
+      if (String(url).includes('/api/nodes/master/config')) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => NODE_CONFIG_BODY })
+      }
+      if (String(url).includes('/api/model-groups')) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => MODEL_GROUPS_BODY })
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true, url: null, wallpapers: [] }) })
+    })
+    const showToast = vi.fn()
+    const wrapper = mountModal({ fetchWithAuth, showToast, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    await wrapper.findAll('.model-add-btn')[0].trigger('click')
+    const inputs = wrapper.findAll('.config-editor-field input')
+    await inputs[0].setValue('bad-llm')
+    await inputs[1].setValue('openai')
+    await inputs[2].setValue('m')
+    await wrapper.find('.config-editor-save-btn').trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('bad'), 'error')
+    expect(wrapper.find('.config-editor-overlay').exists()).toBe(true)
+  })
+  it('热重载失败时提示需重启网关', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    fetchWithAuth.mockImplementation((url, options) => {
+      if (String(url).includes('/api/nodes/master/config') && options?.method === 'POST') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data: { config_reloaded: false, reload_error: '配置加载失败' } }),
+        })
+      }
+      if (String(url).includes('/api/nodes/master/config')) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => NODE_CONFIG_BODY })
+      }
+      if (String(url).includes('/api/model-groups')) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => MODEL_GROUPS_BODY })
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ success: true, url: null, wallpapers: [] }) })
+    })
+    const showToast = vi.fn()
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = mountModal({ fetchWithAuth, showToast, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    // spare-llm 未被引用，可走删除流程触发保存
+    const llmRow = wrapper.find('.llm-manage-section').findAll('.model-group-row').find((r) => r.text().includes('spare-llm'))
+    await llmRow.findAll('button').find((b) => b.text() === '删除').trigger('click')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('热重载失败'), 'error')
+    confirmSpy.mockRestore()
+  })
+  it('取消编辑器不产生提交', async () => {
+    const fetchWithAuth = makeAdminFetchMock()
+    const wrapper = mountModal({ fetchWithAuth, hasPermission: () => true })
+    await new Promise((r) => setTimeout(r, 20))
+    await wrapper.findAll('.model-add-btn')[0].trigger('click')
+    await wrapper.find('.config-editor-actions .ghost-btn').trigger('click')
+    expect(wrapper.find('.config-editor-overlay').exists()).toBe(false)
+    expect(callsOfMethod(fetchWithAuth, 'POST')).toHaveLength(0)
+  })
+})
 describe('SettingsModal Tab 导航', () => {
   it('渲染 5 个 tab（通用/外观/模型/连接/账户），默认激活通用', () => {
     const wrapper = mountModal()

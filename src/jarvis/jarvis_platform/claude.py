@@ -538,7 +538,8 @@ class ClaudeModel(BasePlatform):
 
         # 重试循环：渲染管线检测到输出陷入重复（返回空 content 且无 tool_calls）时重试，
         # 与文本协议路径 chat_until_success 的 while_true 重试机制对齐。
-        max_retries = 7
+        # 配置了 retry_policy 时次数与等待按策略执行，未配置保持既有 7 次指数退避。
+        max_retries = self._retry_max_attempts(7)
         for attempt in range(max_retries):
             # 与文本协议路径 while_true/while_success 对齐：每轮开始前检查中断信号，
             # 用户点击“人工介入”后立即停止重试，避免继续空转重试。
@@ -618,7 +619,7 @@ class ClaudeModel(BasePlatform):
                 # 判定为重复导致空输出，回滚本轮并重试（与文本协议路径一致）。
                 if not content and not tool_calls:
                     if attempt < max_retries - 1:
-                        sleep_time = 2**attempt
+                        sleep_time = self._retry_wait(attempt, 2**attempt)
                         PrettyOutput.auto_print(
                             f"⚠️ 模型输出为空或陷入重复，重试中 ({attempt + 1}/{max_retries})，等待 {sleep_time}s..."
                         )
@@ -649,7 +650,7 @@ class ClaudeModel(BasePlatform):
                 # 429 限流/过载优先尊重 retry-after 头；重试耗尽后再走原逻辑。
                 # 不可重试的确定性错误（如鉴权失败、tools unsupported）直接走下方原逻辑。
                 if _is_retryable_error(e) and attempt < max_retries - 1:
-                    wait = 2**attempt
+                    wait = self._retry_wait(attempt, 2**attempt)
                     if _is_rate_limit_error(e):
                         retry_after = getattr(e, "headers", None)
                         if retry_after:

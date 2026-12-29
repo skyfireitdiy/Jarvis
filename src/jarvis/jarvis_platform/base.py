@@ -30,6 +30,7 @@ from jarvis.jarvis_utils.config import get_pretty_output
 from jarvis.jarvis_utils.config import get_smart_max_input_token_count
 from jarvis.jarvis_utils.config import get_llm_config
 from jarvis.jarvis_utils.config import get_normal_model_name
+from jarvis.jarvis_utils.config import get_retry_policy
 from jarvis.jarvis_utils.config import get_cheap_model_name
 from jarvis.jarvis_utils.config import get_eval_max_input_token_count
 from jarvis.jarvis_utils.config import get_eval_model_name
@@ -93,8 +94,41 @@ class BasePlatform(ABC):
         # 获取 llm_config 供子类使用
         self._llm_config = get_llm_config(platform_type)
 
+        # 重试策略（选配）：来自 llms.<name>.retry_policy，未配置时为 None，
+        # 各重试路径按既有默认行为执行
+        self._retry_policy = get_retry_policy(platform_type)
+
         # 检查是否支持多模态
         self._supports_multimodal = self._llm_config.get("supports_multimodal", False)
+
+    def _retry_max_attempts(self, default: int) -> int:
+        """重试最大次数：配置了 retry_policy 时取其 max_retries，否则用调用方默认值。
+
+        参数:
+            default: 未配置策略时的默认最大重试次数（保持既有硬编码语义）
+        """
+        policy = getattr(self, "_retry_policy", None)
+        if policy:
+            try:
+                return int(policy.get("max_retries", default))
+            except (TypeError, ValueError):
+                return default
+        return default
+
+    def _retry_wait(self, attempt: int, default_wait: float) -> float:
+        """第 attempt 次重试（0-based）前的等待秒数。
+
+        配置 exponential 时等待 base_delay * 2**attempt；fixed 时固定 delay；
+        未配置策略时返回 default_wait（保持既有 2**attempt 等硬编码语义）。
+        """
+        policy = getattr(self, "_retry_policy", None)
+        if policy:
+            policy_type = policy.get("type", "exponential")
+            if policy_type == "fixed":
+                return float(policy.get("delay", default_wait))
+            base_delay = float(policy.get("base_delay", default_wait))
+            return base_delay * (2**attempt)
+        return default_wait
 
     def _get_proxy_extra_headers(self) -> Dict[str, str]:
         """获取代理模式下的动态请求头。
@@ -614,14 +648,20 @@ class BasePlatform(ABC):
 
             result: str = ""
             result = while_true(
-                lambda: while_success(lambda: self._chat(message, max_output))
+                lambda: while_success(
+                    lambda: self._chat(message, max_output), self._retry_policy
+                ),
+                self._retry_policy,
             )
 
             # 模型连续失败时，非交互模式下尝试切换到备用模型组重试一次
             if result is False or result == "":
                 if self._try_switch_to_fallback_group():
                     result = while_true(
-                        lambda: while_success(lambda: self._chat(message, max_output))
+                        lambda: while_success(
+                            lambda: self._chat(message, max_output), self._retry_policy
+                        ),
+                        self._retry_policy,
                     )
 
             # Check if result is empty or False (retry exhausted)

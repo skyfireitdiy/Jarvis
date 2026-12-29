@@ -129,6 +129,34 @@
             "description": "LLM特定的配置参数，会传递给LLM客户端",
             "additionalProperties": true,
             "default": {}
+          },
+          "retry_policy": {
+            "type": "object",
+            "description": "模型重试策略（选配）。type 为 exponential 时按 base_delay*2^(n-1) 指数退避，为 fixed 时固定间隔重试",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["exponential", "fixed"],
+                "description": "重试策略类型：exponential（指数退避）或 fixed（固定间隔）"
+              },
+              "base_delay": {
+                "type": "number",
+                "description": "基础延迟（秒）。仅 exponential 类型使用：指数退避基数（默认 1.0）",
+                "minimum": 0
+              },
+              "delay": {
+                "type": "number",
+                "description": "固定延迟（秒）。仅 fixed 类型使用：每次重试固定等待的秒数（默认 5.0）",
+                "minimum": 0
+              },
+              "max_retries": {
+                "type": "number",
+                "description": "最大重试次数（默认 7）",
+                "minimum": 0
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
           }
         },
         "required": ["platform", "model"]

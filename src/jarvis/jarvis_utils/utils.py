@@ -2254,19 +2254,36 @@ def _reset_retry_count_true() -> None:
     _retry_context_true.count = 0
 
 
-def while_success(func: Callable[[], Any]) -> Any:
+def while_success(
+    func: Callable[[], Any], retry_policy: Optional[Dict[str, Any]] = None
+) -> Any:
     """循环执行函数直到成功（累计日志后统一打印，避免逐次加框）
 
     参数：
     func -- 要执行的函数
+    retry_policy -- 可选重试策略（来自 get_retry_policy()）：
+        exponential: {'type': 'exponential', 'base_delay': 秒, 'max_retries': 次}
+        fixed: {'type': 'fixed', 'delay': 秒, 'max_retries': 次}
+        None 时保持现有行为（6 次、指数退避 2**(count-1)，首次等待 1s）
 
     返回：
     函数执行结果
 
     注意：
-    使用独立的重试计数器，累计重试6次，使用指数退避（第一次等待1s）
+    使用独立的重试计数器，未配置策略时累计重试6次，使用指数退避（第一次等待1s）
     """
-    MAX_RETRIES = 6
+    if retry_policy is None:
+        max_retries = 6
+        policy_type = "exponential"
+        base_delay = 1.0
+    else:
+        max_retries = int(retry_policy.get("max_retries", 6))
+        policy_type = retry_policy.get("type", "exponential")
+        base_delay = float(
+            retry_policy.get("base_delay", 1.0)
+            if policy_type == "exponential"
+            else retry_policy.get("delay", 1.0)
+        )
     result: Any = None
 
     while True:
@@ -2279,17 +2296,20 @@ def while_success(func: Callable[[], Any]) -> Any:
             break
         except Exception as e:
             retry_count = _increment_retry_count_success()
-            if retry_count <= MAX_RETRIES:
-                # 指数退避：第1次等待1s (2^0)，第2次等待2s (2^1)，第3次等待4s (2^2)，第4次等待8s (2^3)，第6次等待32s (2^5)
-                sleep_time = 2 ** (retry_count - 1)
-                if retry_count < MAX_RETRIES:
+            if retry_count <= max_retries:
+                # 未配置策略时与既有行为一致：第1次等待1s (2^0)，第2次等待2s (2^1)，第3次等待4s (2^2)，第4次等待8s (2^3)，第6次等待32s (2^5)
+                if policy_type == "fixed":
+                    sleep_time = base_delay
+                else:
+                    sleep_time = base_delay * (2 ** (retry_count - 1))
+                if retry_count < max_retries:
                     PrettyOutput.auto_print(
-                        f"⚠️ 发生异常:\n{e}\n重试中 ({retry_count}/{MAX_RETRIES})，等待 {sleep_time}s..."
+                        f"⚠️ 发生异常:\n{e}\n重试中 ({retry_count}/{max_retries})，等待 {sleep_time}s..."
                     )
                     time.sleep(sleep_time)
                 else:
                     PrettyOutput.auto_print(
-                        f"⚠️ 发生异常:\n{e}\n已达到最大重试次数 ({retry_count}/{MAX_RETRIES})"
+                        f"⚠️ 发生异常:\n{e}\n已达到最大重试次数 ({retry_count}/{max_retries})"
                     )
                     _reset_retry_count_success()
                     raise
@@ -2299,11 +2319,17 @@ def while_success(func: Callable[[], Any]) -> Any:
     return result
 
 
-def while_true(func: Callable[[], bool]) -> Any:
+def while_true(
+    func: Callable[[], bool], retry_policy: Optional[Dict[str, Any]] = None
+) -> Any:
     """循环执行函数直到返回True（累计日志后统一打印，避免逐次加框）
 
     参数:
         func: 要执行的函数，必须返回布尔值
+        retry_policy: 可选重试策略（来自 get_retry_policy()）：
+            exponential: {'type': 'exponential', 'base_delay': 秒, 'max_retries': 次}
+            fixed: {'type': 'fixed', 'delay': 秒, 'max_retries': 次}
+            None 时保持现有行为（6 次、指数退避 2**(count-1)，首次等待 1s）
 
     返回:
         函数最终返回的True值
@@ -2311,9 +2337,20 @@ def while_true(func: Callable[[], bool]) -> Any:
     注意:
         与while_success不同，此函数只检查返回是否为True，
         不捕获异常，异常会直接抛出。
-        使用独立的重试计数器，累计重试6次，使用指数退避（第一次等待1s）
+        使用独立的重试计数器，未配置策略时累计重试6次，使用指数退避（第一次等待1s）
     """
-    MAX_RETRIES = 6
+    if retry_policy is None:
+        max_retries = 6
+        policy_type = "exponential"
+        base_delay = 1.0
+    else:
+        max_retries = int(retry_policy.get("max_retries", 6))
+        policy_type = retry_policy.get("type", "exponential")
+        base_delay = float(
+            retry_policy.get("base_delay", 1.0)
+            if policy_type == "exponential"
+            else retry_policy.get("delay", 1.0)
+        )
     ret: bool = False
 
     while True:
@@ -2331,17 +2368,20 @@ def while_true(func: Callable[[], bool]) -> Any:
             raise
 
         retry_count = _increment_retry_count_true()
-        if retry_count <= MAX_RETRIES:
-            # 指数退避：第1次等待1s (2^0)，第2次等待2s (2^1)，第3次等待4s (2^2)，第4次等待8s (2^3)，第6次等待32s (2^5)
-            sleep_time = 2 ** (retry_count - 1)
-            if retry_count < MAX_RETRIES:
+        if retry_count <= max_retries:
+            # 未配置策略时与既有行为一致：第1次等待1s (2^0)，第2次等待2s (2^1)，第3次等待4s (2^2)，第4次等待8s (2^3)，第6次等待32s (2^5)
+            if policy_type == "fixed":
+                sleep_time = base_delay
+            else:
+                sleep_time = base_delay * (2 ** (retry_count - 1))
+            if retry_count < max_retries:
                 PrettyOutput.auto_print(
-                    f"⚠️ 返回空值，重试中 ({retry_count}/{MAX_RETRIES})，等待 {sleep_time}s..."
+                    f"⚠️ 返回空值，重试中 ({retry_count}/{max_retries})，等待 {sleep_time}s..."
                 )
                 time.sleep(sleep_time)
             else:
                 PrettyOutput.auto_print(
-                    f"⚠️ 返回空值，已达到最大重试次数 ({retry_count}/{MAX_RETRIES})"
+                    f"⚠️ 返回空值，已达到最大重试次数 ({retry_count}/{max_retries})"
                 )
                 _reset_retry_count_true()
                 break

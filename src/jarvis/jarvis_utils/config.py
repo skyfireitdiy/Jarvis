@@ -638,6 +638,9 @@ def _expand_llm_references(group_config: Dict[str, Any]) -> Dict[str, Any]:
     expanded_config["max_input_token_count"] = llm_ref.get(
         "max_input_token_count", 200000
     )
+    # 重试策略（选配）：引用的 llm 配置了 retry_policy 时透传
+    if "retry_policy" in llm_ref:
+        expanded_config["retry_policy"] = llm_ref["retry_policy"]
     # 合并 llm_config
     if "llm_config" in llm_ref:
         expanded_config["llm_config"] = llm_ref["llm_config"].copy()
@@ -795,10 +798,96 @@ def _get_resolved_model_config() -> Dict[str, Any]:
     return resolved_config
 
 
+# 重试策略默认值
+_RETRY_POLICY_DEFAULTS = {
+    "exponential": {"base_delay": 1.0, "max_retries": 7},
+    "fixed": {"delay": 5.0, "max_retries": 7},
+}
+
+
+def get_retry_policy(platform_type: str = "normal") -> Optional[Dict[str, Any]]:
+    """
+    获取指定平台类型的重试策略配置（选配）。
+
+    配置位置：llms.<name>.retry_policy，两种类型：
+      - exponential: 指数退避，base_delay 基础延迟单位（秒，默认 1.0）、
+        max_retries 最大重试次数（默认 7）
+      - fixed: 固定延迟，delay 每次重试延迟秒数（默认 5.0）、
+        max_retries 最大重试次数（默认 7）
+
+    查找链路：当前模型组 llm_groups.<组>.<platform_type>_llm 引用名 →
+    llms.<引用名>.retry_policy。未指定组或组不存在时按未配置处理。
+
+    未配置或配置非法时返回 None，调用方按现有默认策略执行。
+
+    参数:
+        platform_type: 平台类型，可选值为 'normal'、'cheap'、'smart' 或 'eval'
+
+    返回:
+        归一化后的策略字典 {'type', ...对应字段}，未配置/非法时为 None
+    """
+    from jarvis.jarvis_utils.output import PrettyOutput
+
+    try:
+        # platform_type 到 llm_groups 引用键的映射：normal→normal_llm、cheap→cheap_llm、
+        # smart→smart_llm、eval→eval_llm
+        ref_key = f"{platform_type}_llm"
+        model_group_name = get_llm_group()
+        model_groups = GLOBAL_CONFIG_DATA.get("llm_groups", {})
+        if not model_group_name or not isinstance(model_groups, dict):
+            return None
+        group_config = model_groups.get(model_group_name)
+        if not isinstance(group_config, dict):
+            return None
+        llm_name = group_config.get(ref_key)
+        if not llm_name or not isinstance(llm_name, str):
+            return None
+        llms = GLOBAL_CONFIG_DATA.get("llms", {})
+        llm_config = llms.get(llm_name) if isinstance(llms, dict) else None
+        if not isinstance(llm_config, dict):
+            return None
+        policy = llm_config.get("retry_policy")
+        if policy is None:
+            return None
+        if not isinstance(policy, dict):
+            PrettyOutput.auto_print(
+                f"⚠️ 警告：retry_policy 配置必须是字典，当前为 {type(policy).__name__}，"
+                f"已忽略并使用默认重试策略"
+            )
+            return None
+        policy_type = policy.get("type")
+        if policy_type not in _RETRY_POLICY_DEFAULTS:
+            PrettyOutput.auto_print(
+                f"⚠️ 警告：retry_policy.type 必须是 'exponential' 或 'fixed'，"
+                f"当前为 {policy_type!r}，已忽略并使用默认重试策略"
+            )
+            return None
+        defaults = _RETRY_POLICY_DEFAULTS[policy_type]
+        normalized: Dict[str, Any] = {"type": policy_type}
+        for key, default_value in defaults.items():
+            value = policy.get(key, default_value)
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                PrettyOutput.auto_print(
+                    f"⚠️ 警告：retry_policy.{key} 必须是数字，当前为 {value!r}，"
+                    f"已回退为默认值 {default_value}"
+                )
+                value = default_value
+            if value < 0:
+                PrettyOutput.auto_print(
+                    f"⚠️ 警告：retry_policy.{key} 不能为负数，当前为 {value}，"
+                    f"已回退为默认值 {default_value}"
+                )
+                value = default_value
+            normalized[key] = value
+        return normalized
+    except Exception as e:
+        PrettyOutput.auto_print(f"⚠️ 警告：读取 retry_policy 配置失败：{e}，使用默认重试策略")
+        return None
+
+
 def get_llm_config(platform_type: str = "normal") -> Dict[str, Any]:
     """
     获取指定平台类型的 llm_config 配置。
-
     参数:
         platform_type: 平台类型，可选值为 'normal'、'cheap' 或 'smart'
 

@@ -268,6 +268,179 @@
             </div>
           </template>
         </div>
+
+        <!-- 模型定义管理（llms 增删改查，需 admin:config 权限） -->
+        <div class="form-group llm-manage-section">
+          <label>模型定义</label>
+          <div class="form-help" style="margin-bottom:10px">llms 中可复用的模型配置（供下方模型组引用）。平台可选 openai / claude / jev 或自定义平台名。{{ canSwitchModelGroup ? '' : '编辑需要 admin:config 权限。' }}</div>
+          <template v-if="canSwitchModelGroup">
+            <div v-if="llmsLoading" class="form-help">加载中…</div>
+            <div v-else-if="!Object.keys(llmsConfig).length" class="form-help">未定义任何模型（请检查 ~/.jarvis/config.yaml 的 llms）。</div>
+            <div v-else class="model-group-list">
+              <div v-for="(llm, name) in llmsConfig" :key="name" class="model-group-row">
+                <div class="model-group-info">
+                  <span class="model-group-name">{{ name }}</span>
+                  <span class="model-group-models" :title="llmSummaryText(llm)">{{ llmSummaryText(llm) }}</span>
+                </div>
+                <button
+                  class="ghost-btn model-group-switch-btn"
+                  :disabled="configSaving || llmTesting === name"
+                  @click="testLlmConnection(name)"
+                >{{ llmTesting === name ? '测试中…' : '测试' }}</button>
+                <button class="ghost-btn model-group-switch-btn" :disabled="configSaving" @click="startEditLlm(name)">编辑</button>
+                <button
+                  class="ghost-btn model-group-switch-btn model-delete-btn"
+                  :disabled="configSaving"
+                  :title="llmDeleteBlockReason(name) || ''"
+                  @click="deleteLlm(name)"
+                >删除</button>
+              </div>
+            </div>
+            <button class="ghost-btn model-add-btn" :disabled="configSaving" @click="startAddLlm">+ 新增模型</button>
+          </template>
+          <div v-else class="form-help">无 admin:config 权限，模型定义只读。</div>
+        </div>
+
+        <!-- 模型组管理（llm_groups 增删改查，需 admin:config 权限） -->
+        <div class="form-group group-manage-section">
+          <label>模型组管理</label>
+          <div class="form-help" style="margin-bottom:10px">模型组通过名称引用上方「模型定义」中的模型。删除模型组前请确认它不是网关当前生效的组。{{ canSwitchModelGroup ? '' : '编辑需要 admin:config 权限。' }}</div>
+          <template v-if="canSwitchModelGroup">
+            <div v-if="llmGroupsLoading" class="form-help">加载中…</div>
+            <div v-else-if="!Object.keys(llmGroupsConfig).length" class="form-help">未配置任何模型组（请检查 ~/.jarvis/config.yaml 的 llm_groups）。</div>
+            <div v-else class="model-group-list">
+              <div
+                v-for="(group, name) in llmGroupsConfig"
+                :key="name"
+                class="model-group-row"
+                :class="{ active: name === currentLlmGroup }"
+              >
+                <div class="model-group-info">
+                  <span class="model-group-name">{{ name }}<span v-if="name === currentLlmGroup" class="model-group-current" style="margin-left:8px">当前</span></span>
+                  <span class="model-group-models" :title="llmGroupSummaryText(group)">{{ llmGroupSummaryText(group) }}</span>
+                </div>
+                <button class="ghost-btn model-group-switch-btn" :disabled="configSaving" @click="startEditLlmGroup(name)">编辑</button>
+                <button
+                  class="ghost-btn model-group-switch-btn model-delete-btn"
+                  :disabled="configSaving"
+                  :title="llmGroupDeleteBlockReason(name) || ''"
+                  @click="deleteLlmGroup(name)"
+                >删除</button>
+              </div>
+            </div>
+            <button class="ghost-btn model-add-btn" :disabled="configSaving" @click="startAddLlmGroup">+ 新增模型组</button>
+          </template>
+          <div v-else class="form-help">无 admin:config 权限，模型组只读。</div>
+        </div>
+
+        <!-- 模型/模型组编辑表单（行内展开，保存时整节提交 llms/llm_groups） -->
+        <div v-if="configEditor.visible" class="config-editor-overlay" @click.self="cancelConfigEditor">
+          <div class="config-editor-modal">
+            <div class="config-editor-title">{{ configEditorTitle }}</div>
+            <template v-if="configEditor.type === 'llm'">
+              <div class="config-editor-field">
+                <label>名称</label>
+                <input v-model="configEditor.name" type="text" placeholder="如 deepseek-main" :disabled="configEditor.isEdit" />
+              </div>
+              <div v-if="!configEditor.isEdit && llmsConfig[configEditor.name]" class="form-help" style="color:#e08080">该名称已存在，请换一个。</div>
+              <div class="config-editor-field">
+                <label>平台</label>
+                <input v-model="configEditor.data.platform" type="text" list="model-platform-options" placeholder="openai" />
+                <datalist id="model-platform-options">
+                  <option v-for="p in knownPlatformOptions" :key="p" :value="p" />
+                </datalist>
+              </div>
+              <div class="config-editor-field">
+                <label>模型名</label>
+                <input v-model="configEditor.data.model" type="text" placeholder="如 deepseek-chat" />
+              </div>
+              <div class="config-editor-field">
+                <label>最大输入 token 数（可选）</label>
+                <input
+                  :value="configEditor.data.max_input_token_count"
+                  type="number"
+                  min="1"
+                  placeholder="200000"
+                  @input="onMaxTokensInput($event.target.value)"
+                />
+              </div>
+              <div class="config-editor-field">
+                <label>重试策略类型（可选）</label>
+                <select v-model="configEditor.data.retry_policy.type" class="config-editor-select">
+                  <option value="">不配置（使用默认重试行为）</option>
+                  <option value="exponential">exponential（指数退避）</option>
+                  <option value="fixed">fixed（固定间隔）</option>
+                </select>
+              </div>
+              <template v-if="configEditor.data.retry_policy.type === 'exponential'">
+                <div class="config-editor-field">
+                  <label>基础延迟（秒）</label>
+                  <input :value="configEditor.data.retry_policy.base_delay" type="number" min="0" step="0.1" placeholder="1.0" @input="onRetryNumberInput('base_delay', $event.target.value)" />
+                </div>
+                <div class="config-editor-field">
+                  <label>最大重试次数</label>
+                  <input :value="configEditor.data.retry_policy.max_retries" type="number" min="0" placeholder="7" @input="onRetryNumberInput('max_retries', $event.target.value)" />
+                </div>
+              </template>
+              <template v-else-if="configEditor.data.retry_policy.type === 'fixed'">
+                <div class="config-editor-field">
+                  <label>固定延迟（秒）</label>
+                  <input :value="configEditor.data.retry_policy.delay" type="number" min="0" step="0.1" placeholder="5.0" @input="onRetryNumberInput('delay', $event.target.value)" />
+                </div>
+                <div class="config-editor-field">
+                  <label>最大重试次数</label>
+                  <input :value="configEditor.data.retry_policy.max_retries" type="number" min="0" placeholder="7" @input="onRetryNumberInput('max_retries', $event.target.value)" />
+                </div>
+              </template>
+            </template>
+            <template v-else>
+              <div class="config-editor-field">
+                <label>名称</label>
+                <input v-model="configEditor.name" type="text" placeholder="如 ds" :disabled="configEditor.isEdit" />
+              </div>
+              <div v-if="!configEditor.isEdit && llmGroupsConfig[configEditor.name]" class="form-help" style="color:#e08080">该名称已存在，请换一个。</div>
+              <div class="config-editor-field">
+                <label>常规模型 normal_llm（必需）</label>
+                <select v-model="configEditor.data.normal_llm" class="config-editor-select">
+                  <option value="" disabled>请选择模型</option>
+                  <option v-for="n in llmNames" :key="n" :value="n">{{ n }}</option>
+                </select>
+              </div>
+              <div class="config-editor-field">
+                <label>廉价模型 cheap_llm（可选）</label>
+                <select v-model="configEditor.data.cheap_llm" class="config-editor-select">
+                  <option value="">不配置</option>
+                  <option v-for="n in llmNames" :key="n" :value="n">{{ n }}</option>
+                </select>
+              </div>
+              <div class="config-editor-field">
+                <label>智能模型 smart_llm（可选）</label>
+                <select v-model="configEditor.data.smart_llm" class="config-editor-select">
+                  <option value="">不配置</option>
+                  <option v-for="n in llmNames" :key="n" :value="n">{{ n }}</option>
+                </select>
+              </div>
+              <div class="config-editor-field">
+                <label>评估模型 eval_llm（可选）</label>
+                <select v-model="configEditor.data.eval_llm" class="config-editor-select">
+                  <option value="">不配置</option>
+                  <option v-for="n in llmNames" :key="n" :value="n">{{ n }}</option>
+                </select>
+              </div>
+              <div class="config-editor-field">
+                <label>备用模型组 fallback_group（可选）</label>
+                <select v-model="configEditor.data.fallback_group" class="config-editor-select">
+                  <option value="">不配置</option>
+                  <option v-for="g in llmGroupNames" :key="g" :value="g">{{ g }}</option>
+                </select>
+              </div>
+            </template>
+            <div class="config-editor-actions">
+              <button class="ghost-btn" :disabled="configSaving" @click="cancelConfigEditor">取消</button>
+              <button class="ghost-btn config-editor-save-btn" :disabled="configSaving" @click="saveConfigEditor">{{ configSaving ? '保存中…' : '保存' }}</button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- 连接 -->
@@ -579,6 +752,363 @@ async function switchModelGroup(groupName) {
     props.showToast('切换模型组失败，请检查网络或权限', 'error')
   } finally {
     switchingGroup.value = false
+  }
+}
+
+// ===== 模型定义（llms）与模型组（llm_groups）管理 =====
+// 读写走 GET/POST /api/nodes/master/config（需 admin:config 权限）。
+// POST 是「整节替换」语义：必须先 GET 全量、内存改写、再提交完整节，
+// 绝不能只提交单个条目，否则会覆盖同节其余配置。
+const llmsConfig = ref({})
+const llmGroupsConfig = ref({})
+const llmsLoading = ref(false)
+const llmGroupsLoading = ref(false)
+// 正在测试连接的模型名（null 表示无进行中的测试）
+const llmTesting = ref(null)
+// 配置是否已成功加载：未加载成功时禁止任何写操作（防止用空对象覆盖整节）
+const llmConfigLoaded = ref(false)
+const configSaving = ref(false)
+// 平台提示项（内置平台；平台是动态注册的，仍允许输入任意自定义平台名）
+const knownPlatformOptions = ['openai', 'claude', 'jev']
+// 编辑器状态：type='llm'|'group'，isEdit 区分新增/编辑，data 为表单副本，original 为编辑前的完整条目（保留未知字段）
+const configEditor = ref({ visible: false, type: 'llm', name: '', isEdit: false, data: {}, original: null })
+const configEditorTitle = computed(() => {
+  if (configEditor.value.type === 'llm') return configEditor.value.isEdit ? '编辑模型' : '新增模型'
+  return configEditor.value.isEdit ? '编辑模型组' : '新增模型组'
+})
+// 可选模型/模型组名称（模型组编辑表单的下拉选项）
+const llmNames = computed(() => Object.keys(llmsConfig.value))
+const llmGroupNames = computed(() => Object.keys(llmGroupsConfig.value))
+
+// 模型定义摘要文本（平台 + 模型名 + 重试策略标记）
+function llmSummaryText(llm) {
+  const parts = []
+  if (llm?.platform) parts.push(String(llm.platform))
+  if (llm?.model) parts.push(String(llm.model))
+  if (llm?.retry_policy?.type) parts.push(`重试:${llm.retry_policy.type}`)
+  return parts.join(' · ') || '-'
+}
+
+// 模型组摘要文本（引用的模型名去重拼接）
+function llmGroupSummaryText(group) {
+  const parts = [group?.smart_llm, group?.normal_llm, group?.cheap_llm, group?.eval_llm]
+    .map((m) => String(m || '').trim())
+    .filter((m) => m)
+  return [...new Set(parts)].join(' / ') || '-'
+}
+
+// 查询完整配置中的 llms / llm_groups 两节（需 admin:config，无权限时不请求）
+async function fetchLlmConfig() {
+  if (!canSwitchModelGroup.value) return
+  if (llmsLoading.value || llmGroupsLoading.value) return
+  llmsLoading.value = true
+  llmGroupsLoading.value = true
+  try {
+    // fetchWithAuth 在内存 token 为空时直接返回模拟 401，先回填 token
+    try {
+      if (typeof props.getToken === 'function') props.getToken()
+    } catch (e) {
+      // 忽略：token 回填失败时按未登录处理
+    }
+    const response = await props.fetchWithAuth(buildApiUrl('/api/nodes/master/config'))
+    const result = await response.json()
+    if (!response.ok || !result?.success) {
+      // 无权限或接口异常时静默忽略（界面由权限分支兜底展示只读提示）
+      return
+    }
+    const config = result?.data?.config || {}
+    llmsConfig.value = config.llms && typeof config.llms === 'object' ? config.llms : {}
+    llmGroupsConfig.value = config.llm_groups && typeof config.llm_groups === 'object' ? config.llm_groups : {}
+    llmConfigLoaded.value = true
+  } catch (error) {
+    console.warn('[MODEL CONFIG] Failed to fetch llm config:', error)
+  } finally {
+    llmsLoading.value = false
+    llmGroupsLoading.value = false
+  }
+}
+
+// 测试模型连接：调用后端真实连通性测试端点（需 admin:config 权限）
+async function testLlmConnection(name) {
+  if (llmTesting.value) return
+  llmTesting.value = name
+  try {
+    // fetchWithAuth 在内存 token 为空时直接返回模拟 401，先回填 token
+    try {
+      if (typeof props.getToken === 'function') props.getToken()
+    } catch (e) {
+      // 忽略：token 回填失败时按未登录处理
+    }
+    const response = await props.fetchWithAuth(buildApiUrl(`/api/llms/${encodeURIComponent(name)}/test`), {
+      method: 'POST',
+    })
+    const result = await response.json()
+    if (!response.ok || !result?.success) {
+      const message = result?.error?.message || result?.error?.detail?.message || `测试失败（HTTP ${response.status}）`
+      props.showToast(`模型「${name}」连接测试失败：${message}`, 'error')
+      return
+    }
+    const data = result.data || {}
+    const preview = String(data.response_preview || '').trim()
+    const previewText = preview ? `，响应：${preview.slice(0, 60)}` : ''
+    props.showToast(`模型「${name}」连接正常（${data.elapsed_ms ?? '?'}ms${previewText}）`, 'success')
+  } catch (error) {
+    console.warn('[LLM TEST] Test connection failed:', error)
+    props.showToast(`模型「${name}」连接测试失败，请检查网络或权限`, 'error')
+  } finally {
+    llmTesting.value = null
+  }
+}
+// 删除模型前的引用检查：被任何模型组引用时不允许删除（防悬空引用）
+function llmDeleteBlockReason(name) {
+  const referencing = Object.keys(llmGroupsConfig.value).filter((g) => {
+    const group = llmGroupsConfig.value[g] || {}
+    return [group.normal_llm, group.cheap_llm, group.smart_llm, group.eval_llm]
+      .some((ref) => String(ref || '').trim() === name)
+  })
+  if (referencing.length) return `被模型组引用：${referencing.join('、')}`
+  return ''
+}
+
+// 删除模型组前的检查：不允许删除当前生效组
+function llmGroupDeleteBlockReason(name) {
+  if (name === currentLlmGroup.value) return '当前生效的模型组，不可删除'
+  return ''
+}
+
+// 提交 llms + llm_groups 两节的完整内容（整节替换，先确认配置已加载）
+async function submitLlmConfigSections(actionLabel) {
+  if (!llmConfigLoaded.value) {
+    props.showToast('配置尚未加载完成，请稍后重试', 'error')
+    return false
+  }
+  configSaving.value = true
+  try {
+    const response = await props.fetchWithAuth(buildApiUrl('/api/nodes/master/config'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        config_sections: ['llms', 'llm_groups'],
+        config_data: {
+          llms: JSON.parse(JSON.stringify(llmsConfig.value)),
+          llm_groups: JSON.parse(JSON.stringify(llmGroupsConfig.value)),
+        },
+      }),
+    })
+    const result = await response.json()
+    if (!response.ok || !result?.success) {
+      const details = Array.isArray(result?.error?.details) && result.error.details.length
+        ? `：${result.error.details.map((d) => d?.message || '').filter(Boolean).join('; ')}`
+        : ''
+      const message = (result?.error?.message || result?.error?.detail?.message || `${actionLabel}失败（HTTP ${response.status}）`) + details
+      props.showToast(message, 'error')
+      return false
+    }
+    const data = result.data || {}
+    if (data.config_reloaded === false) {
+      // 配置已落盘但热重载失败：提示需重启网关
+      const detail = data.reload_error ? `：${data.reload_error}` : ''
+      props.showToast(`${actionLabel}已保存但热重载失败${detail}，请重启网关后生效`, 'error')
+    } else {
+      props.showToast(`${actionLabel}（热生效）`, 'success')
+    }
+    // 保存后重新拉取：网关每次请求重读磁盘，能反映最新配置（含其他终端的并发修改）
+    fetchLlmConfig()
+    fetchModelGroupsForSettings()
+    return true
+  } catch (error) {
+    console.warn('[MODEL CONFIG] Save failed:', error)
+    props.showToast(`${actionLabel}失败，请检查网络或权限`, 'error')
+    return false
+  } finally {
+    configSaving.value = false
+  }
+}
+
+// 构造模型编辑表单副本（retry_policy 拍平便于表单绑定：exponential 用 base_delay，fixed 用 delay）
+function makeLlmEditorData(source) {
+  const src = source || {}
+  const rp = src.retry_policy && typeof src.retry_policy === 'object' ? src.retry_policy : {}
+  const type = rp.type === 'exponential' || rp.type === 'fixed' ? rp.type : ''
+  return {
+    platform: String(src.platform || ''),
+    model: String(src.model || ''),
+    max_input_token_count: src.max_input_token_count == null ? '' : String(src.max_input_token_count),
+    retry_policy: {
+      type,
+      base_delay: rp.base_delay == null ? '' : String(rp.base_delay),
+      delay: rp.delay == null ? '' : String(rp.delay),
+      max_retries: rp.max_retries == null ? '' : String(rp.max_retries),
+    },
+  }
+}
+
+// 构造模型组编辑表单副本（空引用统一为 ''，对应「不配置」选项）
+function makeGroupEditorData(source) {
+  const src = source || {}
+  return {
+    normal_llm: String(src.normal_llm || ''),
+    cheap_llm: String(src.cheap_llm || ''),
+    smart_llm: String(src.smart_llm || ''),
+    eval_llm: String(src.eval_llm || ''),
+    fallback_group: String(src.fallback_group || ''),
+  }
+}
+
+function startAddLlm() {
+  if (configSaving.value) return
+  configEditor.value = { visible: true, type: 'llm', name: '', isEdit: false, data: makeLlmEditorData(null), original: null }
+}
+function startEditLlm(name) {
+  if (configSaving.value) return
+  const entry = llmsConfig.value[name]
+  if (!entry) return
+  configEditor.value = { visible: true, type: 'llm', name, isEdit: true, data: makeLlmEditorData(entry), original: JSON.parse(JSON.stringify(entry)) }
+}
+function startAddLlmGroup() {
+  if (configSaving.value) return
+  configEditor.value = { visible: true, type: 'group', name: '', isEdit: false, data: makeGroupEditorData(null), original: null }
+}
+function startEditLlmGroup(name) {
+  if (configSaving.value) return
+  const entry = llmGroupsConfig.value[name]
+  if (!entry) return
+  configEditor.value = { visible: true, type: 'group', name, isEdit: true, data: makeGroupEditorData(entry), original: JSON.parse(JSON.stringify(entry)) }
+}
+function cancelConfigEditor() {
+  if (configSaving.value) return
+  configEditor.value = { visible: false, type: 'llm', name: '', isEdit: false, data: {}, original: null }
+}
+
+// 数字输入：空串回填 null（写回时删除该字段），非法输入忽略
+function onMaxTokensInput(value) {
+  const trimmed = String(value || '').trim()
+  configEditor.value.data.max_input_token_count = trimmed === '' ? null : trimmed
+}
+function onRetryNumberInput(field, value) {
+  const trimmed = String(value || '').trim()
+  configEditor.value.data.retry_policy[field] = trimmed === '' ? null : trimmed
+}
+
+// 由表单副本构造要写回的模型条目（保留编辑前条目中的未知字段如 llm_config/ENV）
+function buildLlmEntryFromEditor() {
+  const form = configEditor.value.data
+  const entry = { ...(configEditor.value.original || {}) }
+  entry.platform = String(form.platform || '').trim()
+  entry.model = String(form.model || '').trim()
+  const tokens = Number(form.max_input_token_count)
+  if (form.max_input_token_count != null && String(form.max_input_token_count).trim() !== '' && Number.isFinite(tokens) && tokens > 0) {
+    entry.max_input_token_count = tokens
+  } else {
+    delete entry.max_input_token_count
+  }
+  if (form.retry_policy.type === 'exponential' || form.retry_policy.type === 'fixed') {
+    const policy = { type: form.retry_policy.type }
+    // 字段名随类型：exponential 用 base_delay（指数退避基数），fixed 用 delay（固定间隔）
+    const delayField = form.retry_policy.type === 'fixed' ? 'delay' : 'base_delay'
+    const delayRaw = form.retry_policy[delayField]
+    if (delayRaw != null && String(delayRaw).trim() !== '') {
+      const delay = Number(delayRaw)
+      if (Number.isFinite(delay) && delay >= 0) policy[delayField] = delay
+    }
+    if (form.retry_policy.max_retries != null && String(form.retry_policy.max_retries).trim() !== '') {
+      const retries = Number(form.retry_policy.max_retries)
+      if (Number.isFinite(retries) && retries >= 0) policy.max_retries = retries
+    }
+    entry.retry_policy = policy
+  } else {
+    delete entry.retry_policy
+  }
+  return entry
+}
+
+// 由表单副本构造要写回的模型组条目（空引用字段删除，保留未知字段如 ENV）
+function buildGroupEntryFromEditor() {
+  const form = configEditor.value.data
+  const entry = { ...(configEditor.value.original || {}) }
+  const fields = ['normal_llm', 'cheap_llm', 'smart_llm', 'eval_llm', 'fallback_group']
+  for (const field of fields) {
+    const value = String(form[field] || '').trim()
+    if (value) {
+      entry[field] = value
+    } else {
+      delete entry[field]
+    }
+  }
+  return entry
+}
+
+// 保存编辑器：校验 → 内存改写对应节 → 整节提交
+async function saveConfigEditor() {
+  if (configSaving.value) return
+  const editor = configEditor.value
+  const name = String(editor.name || '').trim()
+  if (!name) {
+    props.showToast('请填写名称', 'error')
+    return
+  }
+  if (!editor.isEdit && editor.type === 'llm' && llmsConfig.value[name]) {
+    props.showToast(`模型「${name}」已存在`, 'error')
+    return
+  }
+  if (!editor.isEdit && editor.type === 'group' && llmGroupsConfig.value[name]) {
+    props.showToast(`模型组「${name}」已存在`, 'error')
+    return
+  }
+  if (editor.type === 'llm') {
+    if (!String(editor.data.platform || '').trim() || !String(editor.data.model || '').trim()) {
+      props.showToast('请填写平台与模型名', 'error')
+      return
+    }
+    llmsConfig.value = { ...llmsConfig.value, [name]: buildLlmEntryFromEditor() }
+  } else {
+    if (!String(editor.data.normal_llm || '').trim()) {
+      props.showToast('请选择常规模型 normal_llm', 'error')
+      return
+    }
+    llmGroupsConfig.value = { ...llmGroupsConfig.value, [name]: buildGroupEntryFromEditor() }
+  }
+  const label = editor.type === 'llm' ? (editor.isEdit ? '模型已更新' : '模型已新增') : (editor.isEdit ? '模型组已更新' : '模型组已新增')
+  const ok = await submitLlmConfigSections(label)
+  if (ok) {
+    configEditor.value = { visible: false, type: 'llm', name: '', isEdit: false, data: {}, original: null }
+  }
+}
+
+// 删除模型：被模型组引用时阻止；确认后内存删除并整节提交
+async function deleteLlm(name) {
+  if (configSaving.value) return
+  const blockReason = llmDeleteBlockReason(name)
+  if (blockReason) {
+    props.showToast(`无法删除模型「${name}」：${blockReason}`, 'error')
+    return
+  }
+  if (!window.confirm(`确定删除模型「${name}」吗？`)) return
+  const next = { ...llmsConfig.value }
+  delete next[name]
+  llmsConfig.value = next
+  const ok = await submitLlmConfigSections(`模型「${name}」已删除`)
+  if (!ok) {
+    // 保存失败时回滚本地状态（以网关磁盘为准重新拉取）
+    fetchLlmConfig()
+  }
+}
+
+// 删除模型组：当前生效组阻止；确认后内存删除并整节提交
+async function deleteLlmGroup(name) {
+  if (configSaving.value) return
+  const blockReason = llmGroupDeleteBlockReason(name)
+  if (blockReason) {
+    props.showToast(`无法删除模型组「${name}」：${blockReason}`, 'error')
+    return
+  }
+  if (!window.confirm(`确定删除模型组「${name}」吗？`)) return
+  const next = { ...llmGroupsConfig.value }
+  delete next[name]
+  llmGroupsConfig.value = next
+  const ok = await submitLlmConfigSections(`模型组「${name}」已删除`)
+  if (!ok) {
+    fetchLlmConfig()
   }
 }
 
@@ -942,6 +1472,8 @@ watch(() => props.visible, (visible) => {
     fetchGatewayWallpaper()
     // 同时刷新模型组列表（网关每次请求重读磁盘，能反映其他终端的修改）
     fetchModelGroupsForSettings()
+    // 有 admin:config 权限时同时加载 llms/llm_groups 完整配置（供模型/模型组管理区块）
+    fetchLlmConfig()
   }
 }, { immediate: true })
 
@@ -1699,6 +2231,81 @@ async function changePassword() {
   padding: 4px 12px;
   font-size: 12px;
   border-radius: var(--tile-radius-xs);
+}
+/* 模型/模型组管理：新增按钮与删除按钮 */
+.model-add-btn {
+  width: auto;
+  margin: 10px 0 0;
+  padding: 6px 14px;
+  font-size: 12px;
+  border-radius: var(--tile-radius-xs);
+}
+.model-delete-btn {
+  color: #e08080;
+  border-color: color-mix(in srgb, #e08080 35%, transparent);
+}
+/* 模型/模型组编辑弹层 */
+.config-editor-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+}
+.config-editor-modal {
+  width: min(480px, calc(100vw - 48px));
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  padding: 18px;
+  border-radius: var(--tile-radius);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.config-editor-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.config-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.config-editor-field label {
+  font-size: 12px;
+  color: var(--text-secondary, #8ba3b8);
+}
+.config-editor-field input,
+.config-editor-select {
+  width: 100%;
+  padding: 7px 10px;
+  font-size: 13px;
+  border-radius: var(--tile-radius-xs, 8px);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  box-sizing: border-box;
+}
+.config-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.config-editor-actions .ghost-btn {
+  width: auto;
+  margin: 0;
+  padding: 6px 16px;
+  font-size: 12px;
+}
+.config-editor-save-btn {
+  border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
+  color: var(--color-accent);
 }
 
 /* 网关壁纸库缩略图 */

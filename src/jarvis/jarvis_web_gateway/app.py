@@ -137,6 +137,9 @@ logger = logging.getLogger(__name__)
 # Key: group_id, Value: {"name": str, "members": set()}
 groups: Dict[str, Dict[str, Any]] = {}
 
+# LLM 连接测试期间临时交换全局配置的互斥锁，防止并发请求互相污染配置
+_llm_test_config_lock = threading.Lock()
+
 # 导入 agent 状态管理器（用于处理 get_status 消息）
 try:
     from jarvis.jarvis_agent.jarvis import get_agent_status_manager
@@ -7560,6 +7563,124 @@ def create_app(
                 "success": False,
                 "error": {
                     "code": "SET_CONFIG_FAILED",
+                    "message": error_message,
+                },
+            }
+
+    @app.post("/api/llms/{llm_name}/test", dependencies=[Depends(verify_token)])
+    async def test_llm_connection(
+        llm_name: str, request: Request
+    ) -> Dict[str, Any]:
+        """测试指定 LLM 定义的真实连通性（需要admin:config权限）。
+
+        用配置中的 platform/model/llm_config 构造平台实例，发送一条 "ping"
+        消息并消费响应，返回耗时与响应预览。真实调用付费 API，因此沿用
+        admin:config 权限。
+        """
+        from fastapi import HTTPException
+        user_info = getattr(request.state, "user_info", None)
+        if (
+            user_info
+            and user_info.get("user_id") != "system"
+            and not permission_manager.check_permission(
+                user_info["user_id"], "admin:config"
+            )
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "PERMISSION_DENIED",
+                    "message": "Permission denied: admin:config",
+                },
+            )
+        from jarvis.jarvis_platform.registry import PlatformRegistry
+        from jarvis.jarvis_utils.collections import CaseInsensitiveDict
+        from jarvis.jarvis_utils.config import get_global_config_data
+        llm_def = get_global_config_data().get("llms", {}).get(llm_name)
+        if not llm_def or not isinstance(llm_def, dict):
+            return {
+                "success": False,
+                "error": {
+                    "code": "LLM_NOT_FOUND",
+                    "message": f"LLM definition not found: {llm_name}",
+                },
+            }
+        platform_name = str(llm_def.get("platform", "openai"))
+        registry = PlatformRegistry.get_global_platform_registry()
+        if platform_name not in registry.platforms:
+            return {
+                "success": False,
+                "error": {
+                    "code": "PLATFORM_NOT_AVAILABLE",
+                    "message": f"Platform not available: {platform_name}",
+                },
+            }
+        # 临时交换全局配置：注入仅含被测 LLM 的临时模型组并缩短请求超时，
+        # 构造平台实例的窗口极短；用锁防止并发请求互相污染配置。
+        original_config = dict(get_global_config_data())
+        tmp_config = CaseInsensitiveDict(original_config)
+        tmp_config["llm_group"] = "jarvis-test-tmp"
+        tmp_config["llm_groups"] = {"jarvis-test-tmp": {"normal_llm": llm_name}}
+        tmp_config["request_timeout"] = 30
+        with _llm_test_config_lock:
+            try:
+                get_global_config_data().clear()
+                get_global_config_data().update(tmp_config)
+                platform = registry.create_platform(
+                    platform_type="normal", silent=True
+                )
+            finally:
+                get_global_config_data().clear()
+                get_global_config_data().update(original_config)
+        if platform is None:
+            return {
+                "success": False,
+                "error": {
+                    "code": "PLATFORM_CREATE_FAILED",
+                    "message": f"Failed to create platform: {platform_name}",
+                },
+            }
+        try:
+            platform.set_model_name(str(llm_def.get("model", "")))
+            platform.suppress_output = True
+            # 缩短平台内部重试：测试连接应快速失败，而非按用户策略反复重试
+            platform._retry_policy = {
+                "type": "fixed",
+                "delay": 0.1,
+                "max_retries": 1,
+            }
+            start = time.monotonic()
+            response_text = ""
+            for tag, piece in platform.chat("ping"):
+                if tag == "content":
+                    response_text += piece
+            elapsed_ms = int((time.monotonic() - start) * 1000)
+            if not response_text.strip():
+                return {
+                    "success": False,
+                    "error": {
+                        "code": "TEST_FAILED",
+                        "message": "模型返回空响应",
+                    },
+                }
+            return {
+                "success": True,
+                "data": {
+                    "elapsed_ms": elapsed_ms,
+                    "model": str(llm_def.get("model", "")),
+                    "platform": platform_name,
+                    "response_preview": response_text[:200],
+                },
+            }
+        except Exception as e:
+            error_message = str(e).strip() or f"Test failed for llm: {llm_name}"
+            logger.error(
+                "[LLM TEST] failed llm=%s error=%s", llm_name, error_message
+            )
+            return {
+                "success": False,
+                "error": {
+                    "code": "TEST_FAILED",
                     "message": error_message,
                 },
             }

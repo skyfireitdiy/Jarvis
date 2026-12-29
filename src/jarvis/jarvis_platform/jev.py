@@ -53,6 +53,7 @@ DEFAULT_BASE_URL = "https://api.typesafe.ai"
 DEFAULT_MODEL_NAME = "jev-latest"
 
 # 重试策略：429（限流）/ 529（服务过载）时指数退避
+# 未配置 retry_policy 时的默认值；配置了 llms.<name>.retry_policy 后按策略执行
 MAX_RETRIES = 4
 RETRY_BACKOFF_BASE = 1.0  # 秒，实际等待为 base * 2**attempt
 
@@ -136,6 +137,17 @@ class JevPlatform(BasePlatform):
         # 请求超时：优先 request_timeout 配置，未配置时使用默认值
         self.timeout: float = get_request_timeout() or DEFAULT_TIMEOUT
 
+        # 重试参数：配置了 retry_policy 时按策略覆盖默认的 4 次指数退避
+        self._max_retries = self._retry_max_attempts(MAX_RETRIES)
+        self._retry_backoff_base = RETRY_BACKOFF_BASE
+        self._retry_fixed = False
+        if self._retry_policy:
+            self._retry_fixed = self._retry_policy.get("type") == "fixed"
+            key = "delay" if self._retry_fixed else "base_delay"
+            self._retry_backoff_base = float(
+                self._retry_policy.get(key, RETRY_BACKOFF_BASE)
+            )
+
     # ------------------------------------------------------------------
     # 内部工具
     # ------------------------------------------------------------------
@@ -152,6 +164,15 @@ class JevPlatform(BasePlatform):
         return isinstance(model_name, str) and model_name.strip().lower().startswith(
             "jev"
         )
+
+    def _retry_backoff(self, attempt: int) -> float:
+        """第 attempt 次重试（0-based）前的等待秒数。
+
+        fixed 策略固定等待 delay；exponential 等待 base_delay * 2**attempt。
+        """
+        if self._retry_fixed:
+            return self._retry_backoff_base
+        return self._retry_backoff_base * (2**attempt)
 
     def _get_next_api_key(self) -> Optional[str]:
         """轮询获取下一个 API Key，用于多 Key 负载均衡。"""
@@ -450,8 +471,9 @@ class JevPlatform(BasePlatform):
         """
         url = f"{self.base_url}/v1/systemone"
         last_error: Optional[str] = None
+        max_retries = self._max_retries
 
-        for attempt in range(MAX_RETRIES):
+        for attempt in range(max_retries):
             # 每轮轮询 API Key，实现多 Key 负载均衡
             next_key = self._get_next_api_key()
             if next_key:
@@ -466,16 +488,16 @@ class JevPlatform(BasePlatform):
             except Exception as e:
                 # 网络层异常：同样按退避重试
                 last_error = f"请求异常: {e}"
-                if attempt < MAX_RETRIES - 1:
-                    time.sleep(RETRY_BACKOFF_BASE * (2**attempt))
+                if attempt < max_retries - 1:
+                    time.sleep(self._retry_backoff(attempt))
                     continue
                 raise RuntimeError(f"Jev 请求失败（{url}）：{last_error}")
 
             # 限流/过载：指数退避重试，优先尊重 retry-after 头
             if resp.status_code in (429, 529):
                 last_error = f"HTTP {resp.status_code}: {resp.text[:500]}"
-                if attempt < MAX_RETRIES - 1:
-                    wait = RETRY_BACKOFF_BASE * (2**attempt)
+                if attempt < max_retries - 1:
+                    wait = self._retry_backoff(attempt)
                     retry_after = resp.headers.get("retry-after")
                     if retry_after:
                         try:
@@ -484,12 +506,12 @@ class JevPlatform(BasePlatform):
                             pass
                     PrettyOutput.auto_print(
                         f"⚠️ Jev 限流/过载（HTTP {resp.status_code}），"
-                        f"{wait:.0f}s 后重试 ({attempt + 1}/{MAX_RETRIES})"
+                        f"{wait:.0f}s 后重试 ({attempt + 1}/{max_retries})"
                     )
                     time.sleep(wait)
                     continue
                 raise RuntimeError(
-                    f"Jev 请求失败（限流/过载，已重试 {MAX_RETRIES} 次）：{last_error}"
+                    f"Jev 请求失败（限流/过载，已重试 {max_retries} 次）：{last_error}"
                 )
 
             # 认证/参数错误：不可重试，直接抛出带响应体的异常
