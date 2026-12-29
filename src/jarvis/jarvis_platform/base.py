@@ -550,7 +550,10 @@ class BasePlatform(ABC):
                         message, start_time, max_output, raise_on_error=True
                     )
                 )
-
+            # 计算响应时间并打印总结（与原生工具路径共用 _print_response_stats）
+            self._print_response_stats(
+                response, reasoning_content, first_token_time, start_time
+            )
         else:
             response, reasoning_content = self._chat_with_suppressed_output(
                 message, max_output, raise_on_error=True
