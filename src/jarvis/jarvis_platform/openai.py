@@ -294,6 +294,19 @@ class OpenAIModel(BasePlatform):
 
         _req_timeout = get_request_timeout()
 
+        # 内网地址（私有 IP / loopback / 命中 no_proxy）应绕过代理直连。
+        # 背景：httpx/urllib3 的 no_proxy 匹配不支持 CIDR（如 10.0.0.0/8），
+        # 环境里配了 http_proxy 时内网 LLM 网关会被错误地交给代理而超时。
+        # 仅在未走 proxy_node 转发时生效（走 proxy_node 时 base_url 已被改写成网关地址）。
+        _bypass_proxy = False
+        if not (jglobals.proxy_node and jglobals.master_url):
+            try:
+                from jarvis.jarvis_mcp.proxy_utils import is_internal_url
+
+                _bypass_proxy = is_internal_url(self.base_url)
+            except Exception:
+                _bypass_proxy = False
+
         def _build_client(**overrides: Any) -> OpenAI:
             # 用 Dict[str, Any] 承载可选参数，避免类型检查器对 **kwargs 展开的误报
             params: Dict[str, Any] = {
@@ -302,6 +315,14 @@ class OpenAIModel(BasePlatform):
             }
             if _req_timeout is not None:
                 params["timeout"] = _req_timeout
+            if _bypass_proxy:
+                # trust_env=False：忽略 HTTP_PROXY/HTTPS_PROXY 等环境变量，直连内网
+                import httpx
+
+                params["http_client"] = httpx.Client(
+                    trust_env=False,
+                    timeout=_req_timeout if _req_timeout is not None else httpx.Timeout(600.0),
+                )
             params.update(overrides)
             return OpenAI(**params)
 
