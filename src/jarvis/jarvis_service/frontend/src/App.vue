@@ -3880,6 +3880,7 @@ const {
   topologyExtensionSessions: () => topologyExtensionSessions,
   getWorkspaceTargetNodeId: () => getWorkspaceTargetNodeId,
   pluginFileLinkHandlers: () => pluginFileLinkHandlers,
+  copyTextToClipboard: () => copyTextToClipboard,
 })
 // 副侧边栏标题（只承载内置视图，插件视图不进副栏）
 const workspaceSecondarySidebarTitle = computed(() => {

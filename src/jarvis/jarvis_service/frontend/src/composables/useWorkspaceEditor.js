@@ -156,6 +156,8 @@ export function useWorkspaceEditor({
   getWorkspaceTargetNodeId: getWorkspaceTargetNodeIdGetter,
   // 插件文件链接处理器清单（file_link_handlers 扩展点，usePlugins 提供）
   pluginFileLinkHandlers: pluginFileLinkHandlersGetter,
+  // 复制文本到剪贴板（useFileTree 提供，含非安全上下文降级）
+  copyTextToClipboard: copyTextToClipboardGetter,
 }) {
   // 侧边栏布局常量：活动栏固定 44px；侧边栏最小宽度与 App.vue 的 EDITOR_SIDEBAR_MIN_WIDTH 保持一致。
   const WORKSPACE_ACTIVITY_BAR_WIDTH = 44
@@ -180,6 +182,7 @@ export function useWorkspaceEditor({
   const topologyDaemonSessions = () => topologyDaemonSessionsGetter()
   const topologyExtensionSessions = () => topologyExtensionSessionsGetter()
   const getWorkspaceTargetNodeId = (...args) => { const fn = getWorkspaceTargetNodeIdGetter(); if (fn) return fn(...args) }
+  const copyTextToClipboard = (...args) => { const fn = copyTextToClipboardGetter?.(); if (fn) return fn(...args) }
   // 定义在调用点之后的函数（App.vue 以 getter 形式传入，内部二次求值）
   const showToast = (...args) => { const fn = showToastGetter(); if (fn) return fn(...args) }
   const showConfirm = (...args) => { const fn = showConfirmGetter(); if (fn) return fn(...args) }
@@ -2286,6 +2289,17 @@ function resolveAgentForPath(path) {
   return best ? { agentId: best.agent_id, agent: best } : null
 }
 
+// 绝对路径转相对 working_dir 的路径（不在工作目录内时返回空串）
+function toWorkingDirRelativePath(agentId, absPath) {
+  const agent = resolveFileTreeAgent(agentId)
+  const workingDir = String(agent?.working_dir || '').replace(/\/+$/, '')
+  const normalized = String(absPath || '').replace(/\/+$/, '')
+  if (!workingDir || !normalized) return ''
+  if (normalized === workingDir) return ''
+  if (!normalized.startsWith(workingDir + '/')) return ''
+  return normalized.slice(workingDir.length + 1)
+}
+
 // 读取持久化的「已打开目录」记录
 function loadVirtualWorkspaceDirs() {
   try {
@@ -2606,9 +2620,15 @@ const tabContextActions = computed(() => {
   const index = paths.indexOf(tabContextMenu.value.path)
   const hasRight = index >= 0 && index < paths.length - 1
   const hasOthers = paths.length > 1
-  const canReveal = !!resolveAgentForPath(tabContextMenu.value.path)
+  const resolved = resolveAgentForPath(tabContextMenu.value.path)
+  const canReveal = !!resolved
+  const relativePath = resolved
+    ? toWorkingDirRelativePath(resolved.agentId, tabContextMenu.value.path)
+    : ''
   return [
     { id: 'reveal-in-tree', icon: '⌖', label: '在文件树中显示', enabled: canReveal },
+    { id: 'copy-path', icon: '⧉', label: '复制路径', enabled: !!tabContextMenu.value.path },
+    { id: 'copy-relative-path', icon: '↳', label: '复制相对路径', enabled: !!relativePath },
     { id: 'close-right', icon: '⇥', label: '关闭右侧所有', enabled: hasRight },
     { id: 'close-all', icon: '✕', label: '关闭所有', enabled: hasOthers },
     { id: 'keep-current', icon: '◎', label: '仅保留当前', enabled: hasOthers },
@@ -2630,6 +2650,25 @@ async function runTabContextAction(act) {
   if (act.id === 'reveal-in-tree') {
     closeTabContextMenu()
     await revealTabInFileTree(menu.path)
+    return
+  }
+  if (act.id === 'copy-path' || act.id === 'copy-relative-path') {
+    closeTabContextMenu()
+    let text = menu.path
+    if (act.id === 'copy-relative-path') {
+      const resolved = resolveAgentForPath(menu.path)
+      text = resolved ? toWorkingDirRelativePath(resolved.agentId, menu.path) : ''
+      if (!text) {
+        showToast('该路径不在工作目录内，无法生成相对路径', 'error')
+        return
+      }
+    }
+    try {
+      await copyTextToClipboard(text)
+      showToast(act.id === 'copy-path' ? '路径已复制' : '相对路径已复制', 'success')
+    } catch (error) {
+      showToast(act.id === 'copy-path' ? '复制路径失败' : '复制相对路径失败', 'error')
+    }
     return
   }
   if (act.id === 'close-right') {

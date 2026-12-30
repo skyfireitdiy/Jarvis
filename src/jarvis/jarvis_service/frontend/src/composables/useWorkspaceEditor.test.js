@@ -173,6 +173,7 @@ function makeHarness(overrides = {}) {
   const getWorkspaceTargetNodeId = vi.fn(() => 'master')
   // 插件文件链接处理器（file_link_handlers 扩展点）：默认无注册
   const pluginFileLinkHandlers = ref([])
+  const copyTextToClipboard = vi.fn(async () => {})
 
   const api = useWorkspaceEditor({
     // 直传
@@ -288,6 +289,7 @@ function makeHarness(overrides = {}) {
     topologyExtensionSessions: () => topologyExtensionSessions,
     getWorkspaceTargetNodeId: () => getWorkspaceTargetNodeId,
     pluginFileLinkHandlers: () => pluginFileLinkHandlers,
+    copyTextToClipboard: () => copyTextToClipboard,
     ...overrides,
   })
 
@@ -316,7 +318,7 @@ function makeHarness(overrides = {}) {
       findWorkspacePaneByView, ensureEditorPaneForFileOpen, ensurePaneForView, setMainViewOnLeaf,
       setActivePaneView, setActivePaneViewForPane, normalizeWorkspaceSidebarWidth, saveWorkspaceSidebarWidth,
       saveWorkspacePanelRect, refreshManageTimers, fetchWithAuth, getGatewayAddress,
-      buildNodeHttpUrl, getLanguageFromFilename, getLanguageExtension,
+      buildNodeHttpUrl, getLanguageFromFilename, getLanguageExtension, copyTextToClipboard,
     },
   }
 }
@@ -764,6 +766,55 @@ describe('useWorkspaceEditor', () => {
       expect(writeCall).toBeTruthy()
       const body = JSON.parse(writeCall[1].body)
       expect(body.content).toBe('new content')
+    })
+  })
+
+  describe('编辑器标签栏右键菜单：复制路径 / 复制相对路径', () => {
+    function setupTabMenu() {
+      const harness = makeHarness()
+      const { api, refs } = harness
+      refs.agentList.value = [{ agent_id: 'a1', working_dir: '/repo/jarvis' }]
+      refs.workspaceTabs.value = [
+        { path: '/repo/jarvis/src/a.py', name: 'a.py' },
+        { path: '/repo/jarvis/src/b.py', name: 'b.py' },
+      ]
+      api.openTabContextMenu(null, '/repo/jarvis/src/a.py', { clientX: 10, clientY: 10 })
+      return harness
+    }
+
+    it('菜单包含复制路径与复制相对路径项', () => {
+      const { api } = setupTabMenu()
+      const ids = api.tabContextActions.value.map(a => a.id)
+      expect(ids).toContain('copy-path')
+      expect(ids).toContain('copy-relative-path')
+      const rel = api.tabContextActions.value.find(a => a.id === 'copy-relative-path')
+      expect(rel.enabled).toBe(true)
+    })
+
+    it('复制路径：复制绝对路径并提示成功', async () => {
+      const { api, mocks } = setupTabMenu()
+      const act = api.tabContextActions.value.find(a => a.id === 'copy-path')
+      await api.runTabContextAction(act)
+      expect(mocks.copyTextToClipboard).toHaveBeenCalledWith('/repo/jarvis/src/a.py')
+      expect(mocks.showToast).toHaveBeenCalledWith('路径已复制', 'success')
+    })
+
+    it('复制相对路径：复制相对 working_dir 的路径', async () => {
+      const { api, mocks } = setupTabMenu()
+      const act = api.tabContextActions.value.find(a => a.id === 'copy-relative-path')
+      await api.runTabContextAction(act)
+      expect(mocks.copyTextToClipboard).toHaveBeenCalledWith('src/a.py')
+      expect(mocks.showToast).toHaveBeenCalledWith('相对路径已复制', 'success')
+    })
+
+    it('文件不在任何 Agent 工作目录内时，复制相对路径项禁用', () => {
+      const harness = makeHarness()
+      const { api, refs } = harness
+      refs.agentList.value = [{ agent_id: 'a1', working_dir: '/repo/jarvis' }]
+      refs.workspaceTabs.value = [{ path: '/other/x.py', name: 'x.py' }]
+      api.openTabContextMenu(null, '/other/x.py', { clientX: 10, clientY: 10 })
+      const rel = api.tabContextActions.value.find(a => a.id === 'copy-relative-path')
+      expect(rel.enabled).toBe(false)
     })
   })
 })
