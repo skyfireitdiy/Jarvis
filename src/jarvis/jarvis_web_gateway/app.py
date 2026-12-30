@@ -7895,12 +7895,49 @@ def create_app(
                         timeout=60,
                     )
                     if result.returncode == 0:
+                        # 代码更新成功后自动重装依赖（与远程节点 code-update 流程一致）。
+                        # 失败仅告警，不改变 code-update 的 success 判定。
+                        deps_reinstall = {}
+                        try:
+                            from jarvis.jarvis_utils import git_utils
+
+                            is_child = bool(
+                                getattr(
+                                    getattr(node_runtime, "config", None),
+                                    "is_child",
+                                    False,
+                                )
+                            )
+                            deps_reinstall = git_utils.reinstall_deps_after_update(
+                                src_dir,
+                                include_frontend=not is_child,
+                            )
+                        except Exception as exc:  # 失败仅警告，不影响主流程
+                            logger.warning(
+                                "[CODE UPDATE] local deps reinstall failed node_id=%s error=%s",
+                                node_id,
+                                exc,
+                            )
+                            deps_reinstall = {
+                                "uv": {
+                                    "attempted": False,
+                                    "method": "skipped",
+                                    "success": False,
+                                    "detail": f"依赖重装异常: {exc}",
+                                },
+                                "npm": {
+                                    "attempted": False,
+                                    "success": False,
+                                    "detail": f"依赖重装异常: {exc}",
+                                },
+                            }
                         return {
                             "success": True,
                             "data": {
                                 "node_id": node_id,
                                 "message": "代码更新成功",
                                 "output": result.stdout,
+                                "deps_reinstall": deps_reinstall,
                             },
                         }
                     else:

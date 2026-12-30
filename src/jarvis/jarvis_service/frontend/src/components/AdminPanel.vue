@@ -1500,11 +1500,37 @@ const maskedNodeSecret = computed(() => {
   .config-backup-actions {
     flex-wrap: wrap;
   }
-  /* 侧边 tab 导航不透明：移动端弹窗全屏，半透明背景会透出下层内容 */
+  /* 导航由左侧竖排改为顶部横向滚动条：避免 132px 侧栏挤占窄屏内容区 */
+  .settings-body {
+    flex-direction: column;
+    gap: 10px;
+  }
+
   .settings-nav {
+    flex: 0 0 auto;
+    flex-direction: row;
+    align-self: stretch;
+    gap: 6px;
+    padding: 6px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    /* 侧边 tab 导航不透明：移动端弹窗全屏，半透明背景会透出下层内容 */
     background: var(--color-bg-base);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+
+  .settings-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .settings-tab {
+    width: auto;
+    flex: 0 0 auto;
+    padding: 9px 12px;
+    white-space: nowrap;
+    text-align: center;
   }
 }
 </style>

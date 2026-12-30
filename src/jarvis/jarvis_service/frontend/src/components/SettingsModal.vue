@@ -2553,11 +2553,59 @@ async function changePassword() {
 
 /* ========== 移动端适配 ========== */
 @media (max-width: 768px) {
-  /* 侧边 tab 导航不透明：移动端弹窗近全屏，半透明背景会透出下层内容 */
+  /* 弹窗全屏：窄屏下不再留 20px 遮罩边距，充分利用空间 */
+  .modal-overlay {
+    padding: 0;
+  }
+
+  .settings-modal {
+    width: 100%;
+    max-width: none;
+    height: 100vh;
+    max-height: 100vh;
+    border-radius: 0;
+    padding: 14px 14px 10px;
+  }
+
+  .settings-modal h2 {
+    font-size: 20px;
+  }
+
+  /* 导航由左侧竖排改为顶部横向滚动条：避免 132px 侧栏挤占窄屏内容区 */
+  .settings-body {
+    flex-direction: column;
+    gap: 10px;
+  }
+
   .settings-nav {
+    flex: 0 0 auto;
+    flex-direction: row;
+    align-self: stretch;
+    gap: 6px;
+    padding: 6px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    /* 侧边 tab 导航不透明：移动端弹窗近全屏，半透明背景会透出下层内容 */
     background: var(--color-bg-base);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+
+  .settings-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .settings-tab {
+    width: auto;
+    flex: 0 0 auto;
+    padding: 9px 12px;
+    white-space: nowrap;
+    text-align: center;
+  }
+
+  .settings-content {
+    padding: 0;
   }
 }
 </style>

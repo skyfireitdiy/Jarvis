@@ -36,15 +36,36 @@ def _fake_run(returncode=0, stdout="", stderr=""):
     return _run
 
 
+def _fake_reinstall(uv_success=True, npm_success=True):
+    return {
+        "uv": {
+            "attempted": True,
+            "method": "uv_tool_install",
+            "success": uv_success,
+            "detail": "uv tool install -e . --force 执行成功"
+            if uv_success
+            else "uv tool install 失败",
+        },
+        "npm": {
+            "attempted": True,
+            "success": npm_success,
+            "detail": "npm install 执行成功" if npm_success else "npm install 失败",
+        },
+    }
+
+
 def test_local_code_update_uses_jarvis_src_dir_as_cwd(auth_token):
-    """本地节点 git pull 必须带 cwd=Jarvis 源码目录。"""
+    """本地节点 git pull 必须带 cwd=Jarvis 源码目录，成功后重装依赖。"""
     client, headers = _client(auth_token)
     with patch(
         "jarvis.jarvis_utils.template_utils.get_jarvis_src_dir",
         return_value="/repo/jarvis",
     ), patch(
         "subprocess.run", side_effect=_fake_run(stdout="Already up to date.")
-    ) as mock_run:
+    ) as mock_run, patch(
+        "jarvis.jarvis_utils.git_utils.reinstall_deps_after_update",
+        return_value=_fake_reinstall(),
+    ) as mock_reinstall:
         resp = client.post("/api/nodes/master/code-update", headers=headers)
 
     body = resp.json()
@@ -53,10 +74,38 @@ def test_local_code_update_uses_jarvis_src_dir_as_cwd(auth_token):
     args, kwargs = mock_run.call_args
     assert args[0] == ["git", "pull", "origin", "main"]
     assert kwargs.get("cwd") == "/repo/jarvis"
+    # 本地节点 git 成功后同样自动重装依赖（uv + 前端 npm install）
+    mock_reinstall.assert_called_once()
+    r_args, r_kwargs = mock_reinstall.call_args
+    assert r_args[0] == "/repo/jarvis"
+    assert r_kwargs.get("include_frontend") is True
+    assert body["data"]["deps_reinstall"]["uv"]["success"] is True
+    assert body["data"]["deps_reinstall"]["npm"]["success"] is True
+
+
+def test_local_code_update_reinstall_failure_does_not_affect_success(auth_token):
+    """本地节点依赖重装失败不影响外层 success。"""
+    client, headers = _client(auth_token)
+    with patch(
+        "jarvis.jarvis_utils.template_utils.get_jarvis_src_dir",
+        return_value="/repo/jarvis",
+    ), patch(
+        "subprocess.run", side_effect=_fake_run(stdout="Already up to date.")
+    ), patch(
+        "jarvis.jarvis_utils.git_utils.reinstall_deps_after_update",
+        return_value=_fake_reinstall(uv_success=False, npm_success=False),
+    ):
+        resp = client.post("/api/nodes/master/code-update", headers=headers)
+
+    body = resp.json()
+    assert body["success"] is True, body
+    deps = body["data"]["deps_reinstall"]
+    assert deps["uv"]["success"] is False
+    assert deps["npm"]["success"] is False
 
 
 def test_local_code_update_reports_git_error(auth_token):
-    """git 失败时返回 UPDATE_FAILED 并透出 stderr。"""
+    """git 失败时返回 UPDATE_FAILED 并透出 stderr，不调用依赖重装。"""
     client, headers = _client(auth_token)
     with patch(
         "jarvis.jarvis_utils.template_utils.get_jarvis_src_dir",
@@ -64,10 +113,14 @@ def test_local_code_update_reports_git_error(auth_token):
     ), patch(
         "subprocess.run",
         side_effect=_fake_run(returncode=128, stderr="fatal: not a git repository"),
-    ):
+    ), patch(
+        "jarvis.jarvis_utils.git_utils.reinstall_deps_after_update",
+        return_value={},
+    ) as mock_reinstall:
         resp = client.post("/api/nodes/master/code-update", headers=headers)
 
     body = resp.json()
     assert body["success"] is False
     assert body["error"]["code"] == "UPDATE_FAILED"
     assert "not a git repository" in body["error"]["message"]
+    mock_reinstall.assert_not_called()
